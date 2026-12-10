@@ -37,7 +37,7 @@ jobs:
           chmod 755 $PKG/usr/bin/A_Media_Cronometro
           cat > $PKG/DEBIAN/control <<'EOF'
           Package: a-media-cronometro
-          Version: 1.2.1
+          Version: 1.3.0
           Section: utils
           Priority: optional
           Architecture: amd64
