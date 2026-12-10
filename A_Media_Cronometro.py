@@ -758,7 +758,9 @@ CANVAS_W, CANVAS_H = 1920, 1080
 
 # Versão do app (exibida no título da janela) — v1.1.0: log de erros em
 # arquivo e configurações da janela salvas em JSON (settings.json).
-APP_VERSION = "1.1.0"
+# v1.2.0: abertura no macOS em janela (~50% da tela, lado a lado 50/50)
+# para os painéis não cortarem; geometria restaurada limitada à tela.
+APP_VERSION = "1.2.0"
 
 
 def _app_data_dir():
@@ -2847,7 +2849,9 @@ class CronometroApp(QMainWindow):
         super().__init__()
         self.setWindowTitle(f"A Media Presenter — Cronômetro & Relógio  v{APP_VERSION}")
         self.resize(1440, 900)
-        self._restored_maximized = True  # padrão: abrir maximizado (v1.0)
+        # v1.2.0: no macOS abre em janela (~50% da tela, lado a lado) para
+        # os painéis não cortarem; no Windows/Linux mantém maximizado.
+        self._restored_maximized = sys.platform != "darwin"
         try:
             self.setStyleSheet(APP_CONTROL_QSS)
         except Exception:
@@ -4600,8 +4604,15 @@ class CronometroApp(QMainWindow):
             scr = self.screen() or QGuiApplication.primaryScreen()
             if scr:
                 ag = scr.availableGeometry()
-                w = min(max(820, int(ag.width() * 0.72)), ag.width() - 40)
-                h = min(max(560, int(ag.height() * 0.82)), ag.height() - 40)
+                if sys.platform == "darwin":
+                    # macOS (v1.2.0): abre em janela com ~50% da largura da
+                    # tela e 80% da altura, controles e painéis lado a lado
+                    # 50/50, sem cortar nada (nunca maximizado na abertura).
+                    w = min(max(900, int(ag.width() * 0.50)), max(900, ag.width() - 40))
+                    h = min(max(600, int(ag.height() * 0.80)), max(600, ag.height() - 40))
+                else:
+                    w = min(max(820, int(ag.width() * 0.72)), ag.width() - 40)
+                    h = min(max(560, int(ag.height() * 0.82)), ag.height() - 40)
                 self.resize(w, h)
                 self.move(
                     ag.x() + (ag.width() - w) // 2,
@@ -11429,7 +11440,9 @@ class CronometroApp(QMainWindow):
                 if w0 is not None:
                     w0.setMinimumWidth(360)
                     w0.setMaximumWidth(16777215)
-                total_w = max(800, self._splitter.width())
+                # v1.2.0: usa a largura real do splitter (sem piso de 800 px
+                # que estourava janelas menores e cortava os painéis).
+                total_w = self._splitter.width() or 800
                 half = max(360, total_w // 2)
                 # garante 50/50 (diferença de 1 px se ímpar)
                 left_w = half
@@ -11552,7 +11565,17 @@ class CronometroApp(QMainWindow):
             data = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 return False
-            maximized = data.get("maximized", True)
+            # v1.2.0: no macOS o padrão é abrir em janela (não maximizado).
+            maximized = data.get("maximized", sys.platform != "darwin")
+            # v1.2.0: no macOS, quem tinha o app maximizado na v1.1.0 passa
+            # a abrir em janela uma vez, para os painéis não cortarem;
+            # depois o app respeita a escolha do usuário normalmente.
+            if sys.platform == "darwin":
+                try:
+                    if str(data.get("version") or "") < "1.2.0":
+                        maximized = False
+                except Exception:
+                    pass
             self._restored_maximized = bool(maximized)
             geo = data.get("geometry")
             if (not maximized) and isinstance(geo, (list, tuple)) and len(geo) == 4:
@@ -11562,6 +11585,12 @@ class CronometroApp(QMainWindow):
                     h = max(600, min(h, 2160))
                     try:
                         avail = QGuiApplication.primaryScreen().availableGeometry()
+                        # v1.2.0: a janela restaurada nunca pode ser maior que
+                        # a área visível (evita painéis cortados ao trocar de
+                        # monitor, ex.: geometria salva no Windows e aberta
+                        # num Mac menor).
+                        w = min(w, max(800, avail.width() - 40))
+                        h = min(h, max(600, avail.height() - 40))
                         x = max(avail.x() - w + 80, min(x, avail.x() + avail.width() - 80))
                         y = max(avail.y(), min(y, avail.y() + avail.height() - 80))
                     except Exception:
