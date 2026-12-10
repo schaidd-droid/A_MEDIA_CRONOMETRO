@@ -773,7 +773,7 @@ CANVAS_W, CANVAS_H = 1920, 1080
 # v1.3.1: layout responsivo no Mac — janela de 50% de verdade, dígitos e
 # fileiras de controles se ajustam à largura do painel (sem cortar nem
 # sobrepor controles e monitores); migração única da geometria antiga.
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.3.2"
 
 
 def _app_data_dir():
@@ -11951,30 +11951,20 @@ class CronometroApp(QMainWindow):
                 if sp is not None and isinstance(sp.widget(0), QScrollArea):
                     host = sp.widget(0).widget()
                 if host is not None:
-                    if not hasattr(self, "_compact_orig"):
-                        self._compact_orig = {}
-                    for spin in host.findChildren(QSpinBox):
-                        key = id(spin)
-                        if key not in self._compact_orig:
-                            self._compact_orig[key] = ("spin", spin.width())
-                        if compact:
+                    if compact:
+                        for spin in host.findChildren(QSpinBox):
                             spin.setFixedWidth(64)
-                        else:
-                            try:
-                                spin.setFixedWidth(int(self._compact_orig[key][1]))
-                            except Exception:
-                                pass
-                    for cb in host.findChildren(QComboBox):
-                        key = id(cb)
-                        if key not in self._compact_orig:
-                            self._compact_orig[key] = ("combo", cb.minimumWidth())
-                        if compact:
+                        for cb in host.findChildren(QComboBox):
                             cb.setMinimumWidth(64)
-                        else:
-                            try:
-                                cb.setMinimumWidth(int(self._compact_orig[key][1]))
-                            except Exception:
-                                pass
+                    else:
+                        # v1.3.2: restaura a largura polida (78/88 px conforme o
+                        # sufixo). NUNCA restaurar spin.width(): antes do layout
+                        # ele vale 640 px, e o spin ficava com 640 px de largura
+                        # — o conteúdo do painel ia para 1377 px e os monitores
+                        # cortavam os controles no Mac em tela cheia.
+                        self._polish_spinboxes(host)
+                        for cb in host.findChildren(QComboBox):
+                            cb.setMinimumWidth(120)
             except Exception:
                 pass
         except Exception:
@@ -12041,7 +12031,7 @@ class CronometroApp(QMainWindow):
             skip_geo = False
             if sys.platform == "darwin":
                 try:
-                    if str(data.get("version") or "") < "1.3.1":
+                    if str(data.get("version") or "") < "1.3.2":
                         maximized = True
                         skip_geo = True
                 except Exception:
