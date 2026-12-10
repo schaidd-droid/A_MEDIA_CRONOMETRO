@@ -760,7 +760,9 @@ CANVAS_W, CANVAS_H = 1920, 1080
 # arquivo e configurações da janela salvas em JSON (settings.json).
 # v1.2.0: abertura no macOS em janela (~50% da tela, lado a lado 50/50)
 # para os painéis não cortarem; geometria restaurada limitada à tela.
-APP_VERSION = "1.2.0"
+# v1.2.1: pasta de dados do usuário no Linux quando instalado via .deb
+# (executável em /usr/bin não é gravável).
+APP_VERSION = "1.2.1"
 
 
 def _app_data_dir():
@@ -780,7 +782,16 @@ def _app_data_dir():
             except Exception:
                 base = Path.cwd()
         d = base / "A_Media_Presenter_Data"
-        d.mkdir(parents=True, exist_ok=True)
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            # v1.2.1: executável instalado em pasta só de leitura (ex.: .deb
+            # em /usr/bin) — no Linux usa a pasta de dados do usuário.
+            if sys.platform.startswith("linux"):
+                d = Path.home() / ".local" / "share" / "A_Media_Presenter"
+                d.mkdir(parents=True, exist_ok=True)
+                return d
+            raise
         return d
     except Exception:
         try:
