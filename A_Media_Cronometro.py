@@ -770,7 +770,10 @@ CANVAS_W, CANVAS_H = 1920, 1080
 # v1.3.0: controle remoto pelo iPhone — o app serve uma página de controle
 # na rede local (Wi-Fi) em http://<IP-do-PC>:8765 para iniciar/pausar,
 # zerar, ajustar o tempo, blackout e o modo regressiva/progressiva.
-APP_VERSION = "1.3.0"
+# v1.3.1: layout responsivo no Mac — janela de 50% de verdade, dígitos e
+# fileiras de controles se ajustam à largura do painel (sem cortar nem
+# sobrepor controles e monitores); migração única da geometria antiga.
+APP_VERSION = "1.3.1"
 
 
 def _app_data_dir():
@@ -1090,10 +1093,13 @@ class DigitoCronometro(QWidget):
             pass
 
     def applySize(self, dw, dh, fs):
+        # v1.3.1: pisos baixos — o piso antigo (64 px) impedia os dígitos
+        # da captura de caberem na mesma linha do botão ▶ em janelas de
+        # 50% (~325 px de viewport) e a fileira cortava os controles.
         try:
-            dh = max(80, int(dh))
-            dw = max(64, int(dw))
-            self._font_px = max(36, int(fs))
+            dh = max(56, int(dh))
+            dw = max(48, int(dw))
+            self._font_px = max(28, int(fs))
             self.setFixedSize(dw, dh)
             self._apply_digit_style()
         except Exception:
@@ -3014,7 +3020,7 @@ class CronometroApp(QMainWindow):
         self.resize(1440, 900)
         # v1.2.0: no macOS abre em janela (~50% da tela, lado a lado) para
         # os painéis não cortarem; no Windows/Linux mantém maximizado.
-        self._restored_maximized = sys.platform != "darwin"
+        self._restored_maximized = True  # v1.3.1: abre maximizado (tela cheia)
         try:
             self.setStyleSheet(APP_CONTROL_QSS)
         except Exception:
@@ -3616,6 +3622,11 @@ class CronometroApp(QMainWindow):
         box = QFrame()
         box.setStyleSheet("QFrame{border:1px solid #2A3A4A; border-radius:8px;}")
         bg = QGridLayout(box)
+        # v1.3.1 (responsivo): margens menores — com as margens padrão do
+        # grid (11 px) a caixa tinha ~326 px e estourava o painel de
+        # controles em janelas de 50% (~325 px de viewport).
+        bg.setContentsMargins(6, 6, 6, 6)
+        bg.setSpacing(4)
         _spin_side = (
             "QSpinBox{"
             "  min-height:28px; max-width:92px; padding:2px 20px 2px 6px;"
@@ -3774,7 +3785,7 @@ class CronometroApp(QMainWindow):
         left.addLayout(row_k)
 
         row_b = QHBoxLayout()
-        row_b.addWidget(QLabel("Os dois juntos →"))
+        row_b.addWidget(QLabel("Juntos →"))
         row_b.addWidget(self.combo_both_mon, 1)
         self.combo_output_fill = QComboBox()
         self.combo_output_fill.setMinimumWidth(96)
@@ -3796,11 +3807,15 @@ class CronometroApp(QMainWindow):
         self.btn_close = QPushButton("Fechar saídas")
         self.btn_center = QPushButton("Centralizar PVW")
         self.btn_center.setToolTip("Centraliza textos no PVW (cronômetro / aviso / relógio)")
+        # v1.3.1 (responsivo): 2 linhas de 2 botões — numa só linha a fileira
+        # tinha ~450 px e cortava o painel de controles em janelas estreitas.
         act.addWidget(self.btn_refresh_mon)
         act.addWidget(self.btn_blackout)
-        act.addWidget(self.btn_close)
-        act.addWidget(self.btn_center)
         left.addLayout(act)
+        act2 = QHBoxLayout()
+        act2.addWidget(self.btn_close)
+        act2.addWidget(self.btn_center)
+        left.addLayout(act2)
         # Setup estilo vMix — salva/carrega cena completa com mídias
         setup_row = QHBoxLayout()
         self.btn_save_setup = QPushButton("💾 Salvar setup…")
@@ -3827,7 +3842,7 @@ class CronometroApp(QMainWindow):
         exp = QHBoxLayout()
         self.btn_show_expired = QPushButton("Tempo esgotado")
         self.btn_show_expired.setToolTip("Força tela vermelha TEMPO ESGOTADO")
-        self.btn_aviso = QPushButton("✉ Aviso (texto)")
+        self.btn_aviso = QPushButton("✉ Aviso")
         self.btn_aviso.setCheckable(True)
         self.btn_aviso.setStyleSheet(
             "QPushButton{background:#5A3A10; color:#FFE8A0; font-weight:800; border:1px solid #C09040;}"
@@ -3847,10 +3862,15 @@ class CronometroApp(QMainWindow):
         avl = QVBoxLayout(av)
         avl.setContentsMargins(6, 6, 6, 6)
         avl.setSpacing(4)
+        # v1.3.1 (responsivo): duas linhas — numa só linha a fileira tinha
+        # ~425 px e cortava os controles em janelas estreitas.
         av_top = QHBoxLayout()
-        av_top.addWidget(QLabel("Aviso / texto no telão (ao vivo · parágrafos)"))
-        av_top.addStretch(1)
-        av_top.addWidget(QLabel("Idioma do aviso"))
+        lbl_aviso_title = QLabel("Aviso / texto no telão (ao vivo · parágrafos)")
+        lbl_aviso_title.setWordWrap(True)
+        av_top.addWidget(lbl_aviso_title, 1)
+        avl.addLayout(av_top)
+        av_top2 = QHBoxLayout()
+        av_top2.addWidget(QLabel("Idioma do aviso"))
         self.combo_aviso_lang = QComboBox()
         for code, pack in LANG_PACKS.items():
             self.combo_aviso_lang.addItem(pack["name"], code)
@@ -3858,8 +3878,8 @@ class CronometroApp(QMainWindow):
         self.combo_aviso_lang.setToolTip(
             "Idioma das frases do Aviso — independente do idioma do dia da semana"
         )
-        av_top.addWidget(self.combo_aviso_lang)
-        avl.addLayout(av_top)
+        av_top2.addWidget(self.combo_aviso_lang, 1)
+        avl.addLayout(av_top2)
         self.edit_aviso = QTextEdit()
         self.edit_aviso.setPlaceholderText("Escreva aqui… PVW ao vivo (telão opcional).\nEnter = nova linha / parágrafo.")
         self.edit_aviso.setMinimumHeight(72)
@@ -3879,7 +3899,8 @@ class CronometroApp(QMainWindow):
         self.btn_aviso_color.setStyleSheet(f"background:{self.aviso_color}; color:#111; font-weight:800;")
         avrow.addWidget(self.btn_aviso_color)
         # texto do aviso sempre ao vivo no PVW (sem checkbox)
-        self.btn_aviso_telao = QPushButton("→ Telão aviso")
+        self.btn_aviso_telao = QPushButton("→ Telão")
+        self.btn_aviso_telao.setToolTip("Mostra o texto do aviso no telão")
         avrow.addWidget(self.btn_aviso_telao)
         self.btn_aviso_hide = QPushButton("Ocultar")
         avrow.addWidget(self.btn_aviso_hide)
@@ -3904,7 +3925,7 @@ class CronometroApp(QMainWindow):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         scroll.setWidget(left_host)
-        scroll.setMinimumWidth(400)
+        scroll.setMinimumWidth(280)
         scroll.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
         # polimento final dos controles (evita corte de % / px)
         try:
@@ -4348,18 +4369,24 @@ class CronometroApp(QMainWindow):
         self.btn_vidq_add.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.combo_vidq_mode.setFixedHeight(_row_h)
         self.combo_vidq_mode.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        # v1.3.1 (responsivo): duas linhas — numa só linha a fileira tinha
+        # ~500 px e cortava os controles em janelas estreitas.
         vrow.addWidget(self.btn_vidq_add)
         vrow.addWidget(self.combo_vidq_mode)
+        self.lbl_vidq.setFixedHeight(_row_h)
+        vrow.addWidget(self.lbl_vidq, 1)
+        right.addLayout(vrow)
+        vrow2 = QHBoxLayout()
+        vrow2.setSpacing(4)
         for b in (self.btn_vidq_prev, self.btn_vidq_play, self.btn_vidq_pause,
                   self.btn_vidq_stop, self.btn_vidq_next, self.btn_vidq_clear):
             b.setFixedHeight(_row_h)
             b.setMinimumWidth(32)
             b.setMaximumWidth(40)
             b.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-            vrow.addWidget(b)
-        self.lbl_vidq.setFixedHeight(_row_h)
-        vrow.addWidget(self.lbl_vidq, 1)
-        right.addLayout(vrow)
+            vrow2.addWidget(b)
+        vrow2.addStretch(1)
+        right.addLayout(vrow2)
         # Tempo total da fila + regressivo (discreto)
         # Timeline: soma das durações dos vídeos em sequência (largura total)
         tl_row = QHBoxLayout()
@@ -4406,13 +4433,17 @@ class CronometroApp(QMainWindow):
             " border:1px solid #A6FFF0; border-radius:4px;}"
         )
         self.bar_vidq_timeline.setToolTip("Progresso da fila sequencial (posição no tempo total)")
+        # v1.3.1 (responsivo): rótulos empilhados — lado a lado a fileira
+        # tinha ~540 px e cortava os controles em janelas estreitas.
+        self.lbl_vidq_total.setWordWrap(True)
+        self.lbl_vidq_total.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.lbl_vidq_current.setWordWrap(True)
+        self.lbl_vidq_current.setMinimumWidth(0)
+        self.lbl_vidq_current.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         tl_col = QVBoxLayout()
         tl_col.setSpacing(3)
-        tl_head = QHBoxLayout()
-        tl_head.setSpacing(6)
-        tl_head.addWidget(self.lbl_vidq_total, 3)
-        tl_head.addWidget(self.lbl_vidq_current, 2)
-        tl_col.addLayout(tl_head)
+        tl_col.addWidget(self.lbl_vidq_total)
+        tl_col.addWidget(self.lbl_vidq_current)
         tl_col.addWidget(self.bar_vidq_timeline)
         tl_row.addLayout(tl_col, 1)
         right.addLayout(tl_row)
@@ -4665,24 +4696,32 @@ class CronometroApp(QMainWindow):
                 "color:#F2F6FA;", "color:#9AD0FF;"
             )
         )
-        # Linha: play + dígitos MM:SS + cores + zoom + slider + PiP
+        # v1.3.1 (responsivo): três linhas — numa só linha a fileira tinha
+        # ~825 px (play + dígitos da captura + cores + zoom + slider + PiP)
+        # e cortava os controles em janelas estreitas.
         crow = QHBoxLayout()
         crow.setSpacing(4)
         crow.addWidget(self.btn_cap_play)
         crow.addWidget(dig_cap_wrap)
+        right.addLayout(crow)
+        crow2 = QHBoxLayout()
+        crow2.setSpacing(4)
         for w in (self.btn_color_crono_cap, self.btn_color_clock_cap,
                   self.btn_cap_zoom_out, self.btn_cap_zoom_in, self.btn_cap_reset_media):
             try:
                 w.setFixedHeight(_cap_h)
             except Exception:
                 pass
-            crow.addWidget(w)
-        crow.addWidget(lbl_sz)
+            crow2.addWidget(w)
+        crow2.addWidget(self.btn_cam_pip)
+        right.addLayout(crow2)
+        crow3 = QHBoxLayout()
+        crow3.setSpacing(4)
+        crow3.addWidget(lbl_sz)
         self.slider_cam_size.setFixedHeight(22)
-        crow.addWidget(self.slider_cam_size, 1)
-        crow.addWidget(self.lbl_cam_size)
-        crow.addWidget(self.btn_cam_pip)
-        right.addLayout(crow)
+        crow3.addWidget(self.slider_cam_size, 1)
+        crow3.addWidget(self.lbl_cam_size)
+        right.addLayout(crow3)
 
         # --- Dia da semana (após captura, alinhado ao 3º PVW) ---
         left.addWidget(self._h("DIA DA SEMANA (independente)", highlight=True, tone="green"))
@@ -4890,15 +4929,19 @@ class CronometroApp(QMainWindow):
         self.combo_weekday_text_align.addItem("Centro", "center")
         self.combo_weekday_text_align.addItem("Esq.", "left")
         self.combo_weekday_text_align.addItem("Dir.", "right")
+        # v1.3.1 (responsivo): duas linhas — numa só linha a fileira tinha
+        # ~415 px e cortava os controles em janelas estreitas.
         wt_row.addWidget(QLabel("Tam."))
         wt_row.addWidget(self.spin_weekday_text_font)
         wt_row.addWidget(self.btn_weekday_text_color)
         wt_row.addWidget(self.combo_weekday_text_font, 1)
-        wt_row.addWidget(self.chk_weekday_text_bold)
-        wt_row.addWidget(self.chk_weekday_text_italic)
-        wt_row.addWidget(self.chk_weekday_text_underline)
-        wt_row.addWidget(self.combo_weekday_text_align)
         wd_txt_lay.addLayout(wt_row)
+        wt_row2 = QHBoxLayout()
+        wt_row2.addWidget(self.chk_weekday_text_bold)
+        wt_row2.addWidget(self.chk_weekday_text_italic)
+        wt_row2.addWidget(self.chk_weekday_text_underline)
+        wt_row2.addWidget(self.combo_weekday_text_align, 1)
+        wd_txt_lay.addLayout(wt_row2)
         left.addWidget(wd_txt_box)
 
         # sem stretch extra: evita empurrar rodapé para fora e forçar scroll
@@ -4906,7 +4949,7 @@ class CronometroApp(QMainWindow):
 
         # Splitter principal: ESQUERDA controles | DIREITA só PVWs (redimensionável com o mouse)
         pvw_host.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        pvw_host.setMinimumWidth(280)
+        pvw_host.setMinimumWidth(240)
         self._splitter.addWidget(scroll)     # controles existentes, preservados
         self._splitter.addWidget(pvw_host)   # central de monitores redimensionável
         # Divisória vertical responsiva — 45% controles | 55% janelas
@@ -4915,9 +4958,10 @@ class CronometroApp(QMainWindow):
         self._splitter.setSizes([500, 500])  # 50% / 50% — lados iguais
         self._splitter.setHandleWidth(8)
         try:
-            scroll.setMinimumWidth(320)
+            # v1.3.1: mínimos baixos para o 50/50 caber em janelas estreitas.
+            scroll.setMinimumWidth(280)
             scroll.setMaximumWidth(16777215)
-            pvw_host.setMinimumWidth(280)
+            pvw_host.setMinimumWidth(240)
         except Exception:
             pass
         main.addWidget(self._splitter, 1)
@@ -4925,18 +4969,20 @@ class CronometroApp(QMainWindow):
         self.btn_studio_blackout.toggled.connect(self.btn_blackout.setChecked)
         self.btn_blackout.toggled.connect(self.btn_studio_blackout.setChecked)
 
-        self.setMinimumSize(720, 480)
+        # v1.3.1: no Mac o mínimo é 640 px de largura para o 50% caber
+        # em telas menores (ex.: 1280 px → janela de 640 px).
+        self.setMinimumSize(640 if sys.platform == "darwin" else 720, 480)
         try:
             # encaixa na área disponível do monitor
             scr = self.screen() or QGuiApplication.primaryScreen()
             if scr:
                 ag = scr.availableGeometry()
                 if sys.platform == "darwin":
-                    # macOS (v1.2.0): abre em janela com ~50% da largura da
-                    # tela e 80% da altura, controles e painéis lado a lado
-                    # 50/50, sem cortar nada (nunca maximizado na abertura).
-                    w = min(max(900, int(ag.width() * 0.50)), max(900, ag.width() - 40))
-                    h = min(max(600, int(ag.height() * 0.80)), max(600, ag.height() - 40))
+                    # macOS (v1.3.1): o app abre maximizado (tela cheia);
+                    # este tamanho é só o de reserva para quando o usuário
+                    # sair do maximizado — 50% da largura e 80% da altura.
+                    w = max(640, min(int(ag.width() * 0.50), ag.width() - 40))
+                    h = max(480, min(int(ag.height() * 0.80), ag.height() - 40))
                 else:
                     w = min(max(820, int(ag.width() * 0.72)), ag.width() - 40)
                     h = min(max(560, int(ag.height() * 0.82)), ag.height() - 40)
@@ -11749,6 +11795,12 @@ class CronometroApp(QMainWindow):
             self._adapt_layout_to_size()
         except Exception:
             pass
+        try:
+            # segunda passada após o layout: a largura do viewport do
+            # scroll só fica correta depois da redistribuição dos painéis.
+            QTimer.singleShot(0, self._adapt_layout_to_size)
+        except Exception:
+            pass
 
     def _apply_balanced_splitters(self):
         """Abre controles + PVWs equilibrados, sem cortar painéis."""
@@ -11765,12 +11817,13 @@ class CronometroApp(QMainWindow):
             if hasattr(self, "_splitter") and self._splitter is not None:
                 w0 = self._splitter.widget(0)
                 if w0 is not None:
-                    w0.setMinimumWidth(360)
+                    # v1.3.1: mínimo baixo — o piso de 360 px impedia o 50/50
+                    # real em janelas estreitas e espremia os monitores.
+                    w0.setMinimumWidth(280)
                     w0.setMaximumWidth(16777215)
-                # v1.2.0: usa a largura real do splitter (sem piso de 800 px
-                # que estourava janelas menores e cortava os painéis).
+                # v1.3.1: metade exata da largura real do splitter, sem piso.
                 total_w = self._splitter.width() or 800
-                half = max(360, total_w // 2)
+                half = total_w // 2
                 # garante 50/50 (diferença de 1 px se ímpar)
                 left_w = half
                 right_w = total_w - half
@@ -11810,35 +11863,120 @@ class CronometroApp(QMainWindow):
 
 
     def _adapt_layout_to_size(self):
-        """Ajusta dígitos conforme a janela (estilo limpo, só o número)."""
-        w = max(1, self.width())
-        h = max(1, self.height())
-        if h < 700 or w < 900:
-            dw, dh, fs, sep_h, sep_fs = 88, 104, 64, 104, 64
-        elif w < 1200:
-            dw, dh, fs, sep_h, sep_fs = 96, 112, 70, 112, 70
-        else:
-            dw, dh, fs, sep_h, sep_fs = 104, 120, 77, 120, 77
-        for dig in (
-            getattr(self, "dig_min_dez", None),
-            getattr(self, "dig_min_uni", None),
-            getattr(self, "dig_seg_dez", None),
-            getattr(self, "dig_seg_uni", None),
-        ):
-            if dig is None:
-                continue
-            try:
-                dig.applySize(dw, dh, fs)
-            except Exception:
-                dig.setFixedSize(dw, dh)
+        """Ajusta dígitos e controles à largura real do painel (responsivo).
+
+        v1.3.1: os dígitos e os controles são dimensionados pela largura do
+        painel de controles (viewport do scroll), não pela janela inteira —
+        numa janela de 50% da tela os dígitos antigos (96 px) não cabiam no
+        painel de ~340 px e cortavam. Em janelas estreitas os spins/combos
+        também encolhem (modo compacto) e o rótulo da timeline pode quebrar
+        linha, para nenhuma fileira estourar o painel.
+        """
         try:
-            sep = getattr(self, "_sep_colon", None)
-            if sep is not None:
-                sep.setFixedSize(max(12, dw // 3), sep_h)
-                col = getattr(self, "color_crono", "#00FFCC") or "#00FFCC"
-                sep.setStyleSheet(f"color:{col}; font: bold {sep_fs}px Consolas;")
-            if hasattr(self, "lbl_hour_h") and self.lbl_hour_h is not None:
-                self.lbl_hour_h.setFixedSize(max(22, dw // 3), dh)
+            avail = 0
+            try:
+                sp = getattr(self, "_splitter", None)
+                if sp is not None and sp.widget(0) is not None:
+                    left_w = sp.widget(0)
+                    if isinstance(left_w, QScrollArea):
+                        avail = left_w.viewport().width()
+                    else:
+                        avail = left_w.width()
+            except Exception:
+                avail = 0
+            if avail <= 0:
+                avail = max(280, self.width() // 2)
+            # largura útil para a fileira de dígitos (margens + segurança)
+            budget = max(200, avail - 12)
+            # fileira: 4 dígitos + ":" + "h" (reserva) + espaçamentos
+            dw = int((budget - 15) / 4.67)
+            dw = max(52, min(104, dw))
+            dh = int(dw * 1.15)
+            fs = int(dw * 0.74)
+            sep_w = max(12, dw // 3)
+            for dig in (
+                getattr(self, "dig_min_dez", None),
+                getattr(self, "dig_min_uni", None),
+                getattr(self, "dig_seg_dez", None),
+                getattr(self, "dig_seg_uni", None),
+            ):
+                if dig is None:
+                    continue
+                try:
+                    dig.applySize(dw, dh, fs)
+                except Exception:
+                    dig.setFixedSize(dw, dh)
+            try:
+                sep = getattr(self, "_sep_colon", None)
+                if sep is not None:
+                    sep.setFixedSize(sep_w, dh)
+                    col = getattr(self, "color_crono", "#00FFCC") or "#00FFCC"
+                    sep.setStyleSheet(
+                        f"color:{col}; font: bold {max(24, int(fs * 0.9))}px Consolas;"
+                    )
+                if hasattr(self, "lbl_hour_h") and self.lbl_hour_h is not None:
+                    self.lbl_hour_h.setFixedSize(sep_w, dh)
+            except Exception:
+                pass
+            # dígitos da captura: mesma lógica, na linha com o botão ▶
+            try:
+                cap_budget = max(160, avail - 60)
+                dwc = int((cap_budget - 15) / 4.67)
+                dwc = max(48, min(77, dwc))
+                dhc = dwc + 13
+                fsc = int(dwc * 0.75)
+                for dig in (
+                    getattr(self, "dig_cap_min_dez", None),
+                    getattr(self, "dig_cap_min_uni", None),
+                    getattr(self, "dig_cap_seg_dez", None),
+                    getattr(self, "dig_cap_seg_uni", None),
+                ):
+                    if dig is None:
+                        continue
+                    try:
+                        dig.applySize(dwc, dhc, fsc)
+                    except Exception:
+                        dig.setFixedSize(dwc, dhc)
+                sep_cap = getattr(self, "_sep_cap_colon", None)
+                if sep_cap is not None:
+                    sep_cap.setFixedSize(max(10, dwc // 3), dhc)
+            except Exception:
+                pass
+            # modo compacto: spins/combos mais estreitos + rótulo da timeline
+            # pode quebrar linha, para nenhuma fileira estourar o painel.
+            try:
+                compact = avail < 420
+                host = None
+                sp = getattr(self, "_splitter", None)
+                if sp is not None and isinstance(sp.widget(0), QScrollArea):
+                    host = sp.widget(0).widget()
+                if host is not None:
+                    if not hasattr(self, "_compact_orig"):
+                        self._compact_orig = {}
+                    for spin in host.findChildren(QSpinBox):
+                        key = id(spin)
+                        if key not in self._compact_orig:
+                            self._compact_orig[key] = ("spin", spin.width())
+                        if compact:
+                            spin.setFixedWidth(64)
+                        else:
+                            try:
+                                spin.setFixedWidth(int(self._compact_orig[key][1]))
+                            except Exception:
+                                pass
+                    for cb in host.findChildren(QComboBox):
+                        key = id(cb)
+                        if key not in self._compact_orig:
+                            self._compact_orig[key] = ("combo", cb.minimumWidth())
+                        if compact:
+                            cb.setMinimumWidth(64)
+                        else:
+                            try:
+                                cb.setMinimumWidth(int(self._compact_orig[key][1]))
+                            except Exception:
+                                pass
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -11892,32 +12030,37 @@ class CronometroApp(QMainWindow):
             data = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 return False
-            # v1.2.0: no macOS o padrão é abrir em janela (não maximizado).
-            maximized = data.get("maximized", sys.platform != "darwin")
-            # v1.2.0: no macOS, quem tinha o app maximizado na v1.1.0 passa
-            # a abrir em janela uma vez, para os painéis não cortarem;
-            # depois o app respeita a escolha do usuário normalmente.
+            # v1.3.1: o padrão é abrir maximizado (tela cheia) em todas as
+            # plataformas, inclusive no Mac — a janela de 50% da v1.2.0
+            # parecia minimizada e os painéis cortavam.
+            maximized = data.get("maximized", True)
+            # v1.3.1: no macOS, quem vem de versão anterior a 1.3.1 abre
+            # maximizado (tela cheia) uma vez e ignora a geometria antiga
+            # (que era a que cortava os painéis); depois o app respeita a
+            # escolha do usuário normalmente.
+            skip_geo = False
             if sys.platform == "darwin":
                 try:
-                    if str(data.get("version") or "") < "1.2.0":
-                        maximized = False
+                    if str(data.get("version") or "") < "1.3.1":
+                        maximized = True
+                        skip_geo = True
                 except Exception:
                     pass
             self._restored_maximized = bool(maximized)
             geo = data.get("geometry")
-            if (not maximized) and isinstance(geo, (list, tuple)) and len(geo) == 4:
+            if (not maximized) and isinstance(geo, (list, tuple)) and len(geo) == 4 and not skip_geo:
                 try:
                     x, y, w, h = (int(v) for v in geo)
-                    w = max(800, min(w, 3840))
-                    h = max(600, min(h, 2160))
+                    w = max(640 if sys.platform == "darwin" else 800, min(w, 3840))
+                    h = max(480 if sys.platform == "darwin" else 600, min(h, 2160))
                     try:
                         avail = QGuiApplication.primaryScreen().availableGeometry()
                         # v1.2.0: a janela restaurada nunca pode ser maior que
                         # a área visível (evita painéis cortados ao trocar de
                         # monitor, ex.: geometria salva no Windows e aberta
                         # num Mac menor).
-                        w = min(w, max(800, avail.width() - 40))
-                        h = min(h, max(600, avail.height() - 40))
+                        w = min(w, max(640 if sys.platform == "darwin" else 800, avail.width() - 40))
+                        h = min(h, max(480 if sys.platform == "darwin" else 600, avail.height() - 40))
                         x = max(avail.x() - w + 80, min(x, avail.x() + avail.width() - 80))
                         y = max(avail.y(), min(y, avail.y() + avail.height() - 80))
                     except Exception:
