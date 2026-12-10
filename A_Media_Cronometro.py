@@ -1,0 +1,12382 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+A Media Presenter — Cronômetro & Relógio (standalone completo)
+
+• Dígitos clicáveis, PVW, roteamento, cores/fontes, blackout
+• PVW CAPTURA 1920x1080: câmera/placa, imagem, cor de fundo
+• Overlay cronômetro/relógio sobre a captura (2º layer)
+• Saídas externas em canvas lógico 1920x1080 (não estoura fonte)
+"""
+
+from __future__ import annotations
+
+import sys
+from datetime import datetime
+import time
+
+
+# ---------------------------------------------------------------------------
+# Idiomas (dia da semana) — sem dependências externas
+# ---------------------------------------------------------------------------
+LANG_PACKS = {
+    "pt": {
+        "name": "Português",
+        "months": ["", "JANEIRO", "FEVEREIRO", "MARÇO", "ABRIL", "MAIO", "JUNHO",
+                   "JULHO", "AGOSTO", "SETEMBRO", "OUTUBRO", "NOVEMBRO", "DEZEMBRO"],
+        "months_lower": ["", "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+                         "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"],
+        "weekdays_short": ["SEG", "TER", "QUA", "QUI", "SEX", "SÁB", "DOM"],
+        "weekdays_mini": ["S", "T", "Q", "Q", "S", "S", "D"],
+        "weekdays_full": [
+            "SEGUNDA-FEIRA", "TERÇA-FEIRA", "QUARTA-FEIRA", "QUINTA-FEIRA",
+            "SEXTA-FEIRA", "SÁBADO", "DOMINGO",
+        ],
+        "of": "de",
+    },
+    "en": {
+        "name": "English",
+        "months": ["", "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
+                   "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"],
+        "months_lower": ["", "January", "February", "March", "April", "May", "June",
+                         "July", "August", "September", "October", "November", "December"],
+        "weekdays_short": ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"],
+        "weekdays_mini": ["M", "T", "W", "T", "F", "S", "S"],
+        "weekdays_full": [
+            "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY",
+            "FRIDAY", "SATURDAY", "SUNDAY",
+        ],
+        "of": "of",
+    },
+    "es": {
+        "name": "Español",
+        "months": ["", "ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO",
+                   "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"],
+        "months_lower": ["", "enero", "febrero", "marzo", "abril", "mayo", "junio",
+                         "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"],
+        "weekdays_short": ["LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM"],
+        "weekdays_mini": ["L", "M", "X", "J", "V", "S", "D"],
+        "weekdays_full": [
+            "LUNES", "MARTES", "MIÉRCOLES", "JUEVES",
+            "VIERNES", "SÁBADO", "DOMINGO",
+        ],
+        "of": "de",
+    },
+    "fr": {
+        "name": "Français",
+        "months": ["", "JANVIER", "FÉVRIER", "MARS", "AVRIL", "MAI", "JUIN",
+                   "JUILLET", "AOÛT", "SEPTEMBRE", "OCTOBRE", "NOVEMBRE", "DÉCEMBRE"],
+        "months_lower": ["", "janvier", "février", "mars", "avril", "mai", "juin",
+                         "juillet", "août", "septembre", "octobre", "novembre", "décembre"],
+        "weekdays_short": ["LUN", "MAR", "MER", "JEU", "VEN", "SAM", "DIM"],
+        "weekdays_mini": ["L", "M", "M", "J", "V", "S", "D"],
+        "weekdays_full": [
+            "LUNDI", "MARDI", "MERCREDI", "JEUDI",
+            "VENDREDI", "SAMEDI", "DIMANCHE",
+        ],
+        "of": "de",
+    },
+    "de": {
+        "name": "Deutsch",
+        "months": ["", "JANUAR", "FEBRUAR", "MÄRZ", "APRIL", "MAI", "JUNI",
+                   "JULI", "AUGUST", "SEPTEMBER", "OKTOBER", "NOVEMBER", "DEZEMBER"],
+        "months_lower": ["", "Januar", "Februar", "März", "April", "Mai", "Juni",
+                         "Juli", "August", "September", "Oktober", "November", "Dezember"],
+        "weekdays_short": ["MO", "DI", "MI", "DO", "FR", "SA", "SO"],
+        "weekdays_mini": ["M", "D", "M", "D", "F", "S", "S"],
+        "weekdays_full": [
+            "MONTAG", "DIENSTAG", "MITTWOCH", "DONNERSTAG",
+            "FREITAG", "SAMSTAG", "SONNTAG",
+        ],
+        "of": "",
+    },
+    "it": {
+        "name": "Italiano",
+        "months": ["", "GENNAIO", "FEBBRAIO", "MARZO", "APRILE", "MAGGIO", "GIUGNO",
+                   "LUGLIO", "AGOSTO", "SETTEMBRE", "OTTOBRE", "NOVEMBRE", "DICEMBRE"],
+        "months_lower": ["", "gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno",
+                         "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"],
+        "weekdays_short": ["LUN", "MAR", "MER", "GIO", "VEN", "SAB", "DOM"],
+        "weekdays_mini": ["L", "M", "M", "G", "V", "S", "D"],
+        "weekdays_full": [
+            "LUNEDÌ", "MARTEDÌ", "MERCOLEDÌ", "GIOVEDÌ",
+            "VENERDÌ", "SABATO", "DOMENICA",
+        ],
+        "of": "di",
+    },
+    "zh": {
+        "name": "中文",
+        "months": ["", "一月", "二月", "三月", "四月", "五月", "六月",
+                   "七月", "八月", "九月", "十月", "十一月", "十二月"],
+        "months_lower": ["", "一月", "二月", "三月", "四月", "五月", "六月",
+                         "七月", "八月", "九月", "十月", "十一月", "十二月"],
+        "weekdays_short": ["一", "二", "三", "四", "五", "六", "日"],
+        "weekdays_mini": ["一", "二", "三", "四", "五", "六", "日"],
+        "weekdays_full": [
+            "星期一", "星期二", "星期三", "星期四",
+            "星期五", "星期六", "星期日",
+        ],
+        "of": "",
+    },
+}
+
+
+def lang_pack(code):
+    return LANG_PACKS.get(code) or LANG_PACKS["pt"]
+
+
+# Textos de sistema / overlay por idioma
+SYSTEM_STRINGS = {
+    "pt": {
+        "expired": "TEMPO ESGOTADO",
+        "aviso_ph": "Escreva aqui… aparece no PVW e no telão",
+        "cap_ph": "Texto da captura — parágrafos, quebra automática…",
+        "aviso_default": "AVISO",
+    },
+    "en": {
+        "expired": "TIME'S UP",
+        "aviso_ph": "Type here… shows on PVW and screen",
+        "cap_ph": "Capture text — paragraphs, auto wrap…",
+        "aviso_default": "NOTICE",
+    },
+    "es": {
+        "expired": "TIEMPO AGOTADO",
+        "aviso_ph": "Escriba aquí… aparece en PVW y pantalla",
+        "cap_ph": "Texto de captura — párrafos, ajuste automático…",
+        "aviso_default": "AVISO",
+    },
+    "fr": {
+        "expired": "TEMPS ÉCOULÉ",
+        "aviso_ph": "Écrivez ici… s'affiche sur PVW et écran",
+        "cap_ph": "Texte capture — paragraphes, retour auto…",
+        "aviso_default": "AVIS",
+    },
+    "de": {
+        "expired": "ZEIT ABGELAUFEN",
+        "aviso_ph": "Hier tippen… erscheint auf PVW und Leinwand",
+        "cap_ph": "Capture-Text — Absätze, automatischer Umbruch…",
+        "aviso_default": "HINWEIS",
+    },
+    "it": {
+        "expired": "TEMPO SCADUTO",
+        "aviso_ph": "Scrivi qui… appare su PVW e schermo",
+        "cap_ph": "Testo cattura — paragrafi, a capo automatico…",
+        "aviso_default": "AVVISO",
+    },
+    "zh": {
+        "expired": "时间到",
+        "aviso_ph": "在此输入…显示在预览和大屏",
+        "cap_ph": "采集文字 — 段落自动换行…",
+        "aviso_default": "提示",
+    },
+}
+
+
+def sys_str(code, key):
+    pack = SYSTEM_STRINGS.get(code) or SYSTEM_STRINGS["pt"]
+    return pack.get(key) or SYSTEM_STRINGS["pt"].get(key, key)
+
+
+# Códigos de idioma → Google Translate
+_LANG_GT = {
+    "pt": "pt", "en": "en", "es": "es", "fr": "fr",
+    "de": "de", "it": "it", "zh": "zh-CN",
+}
+
+
+# ---------------------------------------------------------------------------
+# Tradução OFFLINE (frases comuns) + online como reforço
+# ---------------------------------------------------------------------------
+_OFFLINE_PHRASES = {
+    # chave canônica em português → traduções
+    "intervalo": {
+        "pt": "INTERVALO", "en": "INTERMISSION", "es": "INTERVALO",
+        "fr": "ENTRACTE", "de": "PAUSE", "it": "INTERVALLO", "zh": "休息",
+    },
+    "intervalo de 5 minutos": {
+        "pt": "INTERVALO DE 5 MINUTOS", "en": "5 MINUTE BREAK", "es": "INTERVALO DE 5 MINUTOS",
+        "fr": "PAUSE DE 5 MINUTES", "de": "5 MINUTEN PAUSE", "it": "PAUSA DI 5 MINUTI", "zh": "休息5分钟",
+    },
+    "intervalo de 10 minutos": {
+        "pt": "INTERVALO DE 10 MINUTOS", "en": "10 MINUTE BREAK", "es": "INTERVALO DE 10 MINUTOS",
+        "fr": "PAUSE DE 10 MINUTES", "de": "10 MINUTEN PAUSE", "it": "PAUSA DI 10 MINUTI", "zh": "休息10分钟",
+    },
+    "intervalo de 15 minutos": {
+        "pt": "INTERVALO DE 15 MINUTOS", "en": "15 MINUTE BREAK", "es": "INTERVALO DE 15 MINUTOS",
+        "fr": "PAUSE DE 15 MINUTES", "de": "15 MINUTEN PAUSE", "it": "PAUSA DI 15 MINUTI", "zh": "休息15分钟",
+    },
+    "bem-vindos": {
+        "pt": "BEM-VINDOS", "en": "WELCOME", "es": "BIENVENIDOS",
+        "fr": "BIENVENUE", "de": "WILLKOMMEN", "it": "BENVENUTI", "zh": "欢迎",
+    },
+    "bem vindos": {
+        "pt": "BEM-VINDOS", "en": "WELCOME", "es": "BIENVENIDOS",
+        "fr": "BIENVENUE", "de": "WILLKOMMEN", "it": "BENVENUTI", "zh": "欢迎",
+    },
+    "seja bem-vindo": {
+        "pt": "SEJA BEM-VINDO", "en": "WELCOME", "es": "SEA BIENVENIDO",
+        "fr": "SOYEZ LES BIENVENUS", "de": "HERZLICH WILLKOMMEN", "it": "BENVENUTO", "zh": "欢迎",
+    },
+    "culto": {
+        "pt": "CULTO", "en": "SERVICE", "es": "CULTO",
+        "fr": "CULTE", "de": "GOTTESDIENST", "it": "CULTO", "zh": "礼拜",
+    },
+    "oração": {
+        "pt": "ORAÇÃO", "en": "PRAYER", "es": "ORACIÓN",
+        "fr": "PRIÈRE", "de": "GEBET", "it": "PREGHIERA", "zh": "祷告",
+    },
+    "oracao": {
+        "pt": "ORAÇÃO", "en": "PRAYER", "es": "ORACIÓN",
+        "fr": "PRIÈRE", "de": "GEBET", "it": "PREGHIERA", "zh": "祷告",
+    },
+    "louvor": {
+        "pt": "LOUVOR", "en": "PRAISE", "es": "ALABANZA",
+        "fr": "LOUANGE", "de": "LOBPREIS", "it": "LODE", "zh": "赞美",
+    },
+    "oferta": {
+        "pt": "OFERTA", "en": "OFFERING", "es": "OFRENDA",
+        "fr": "OFFRANDE", "de": "OPFERGABE", "it": "OFFERTA", "zh": "奉献",
+    },
+    "dízimo": {
+        "pt": "DÍZIMO", "en": "TITHE", "es": "DIEZMO",
+        "fr": "DÎME", "de": "ZEHNTE", "it": "DECIMA", "zh": "十一奉献",
+    },
+    "mensagem": {
+        "pt": "MENSAGEM", "en": "MESSAGE", "es": "MENSAJE",
+        "fr": "MESSAGE", "de": "BOTSCHAFT", "it": "MESSAGGIO", "zh": "信息",
+    },
+    "pregação": {
+        "pt": "PREGAÇÃO", "en": "SERMON", "es": "PREDICACIÓN",
+        "fr": "PRÉDICATION", "de": "PREDIGT", "it": "PREDICA", "zh": "讲道",
+    },
+    "tempo esgotado": {
+        "pt": "TEMPO ESGOTADO", "en": "TIME'S UP", "es": "TIEMPO AGOTADO",
+        "fr": "TEMPS ÉCOULÉ", "de": "ZEIT ABGELAUFEN", "it": "TEMPO SCADUTO", "zh": "时间到",
+    },
+    "aguarde": {
+        "pt": "AGUARDE", "en": "PLEASE WAIT", "es": "ESPERE",
+        "fr": "VEUILLEZ PATIENTER", "de": "BITTE WARTEN", "it": "ATTENDERE", "zh": "请稍候",
+    },
+    "silêncio": {
+        "pt": "SILÊNCIO", "en": "SILENCE", "es": "SILENCIO",
+        "fr": "SILENCE", "de": "STILLE", "it": "SILENZIO", "zh": "安静",
+    },
+    "silencio": {
+        "pt": "SILÊNCIO", "en": "SILENCE", "es": "SILENCIO",
+        "fr": "SILENCE", "de": "STILLE", "it": "SILENZIO", "zh": "安静",
+    },
+    "bom dia": {
+        "pt": "BOM DIA", "en": "GOOD MORNING", "es": "BUENOS DÍAS",
+        "fr": "BONJOUR", "de": "GUTEN MORGEN", "it": "BUONGIORNO", "zh": "早上好",
+    },
+    "boa tarde": {
+        "pt": "BOA TARDE", "en": "GOOD AFTERNOON", "es": "BUENAS TARDES",
+        "fr": "BON APRÈS-MIDI", "de": "GUTEN TAG", "it": "BUON POMERIGGIO", "zh": "下午好",
+    },
+    "boa noite": {
+        "pt": "BOA NOITE", "en": "GOOD EVENING", "es": "BUENAS NOCHES",
+        "fr": "BONSOIR", "de": "GUTEN ABEND", "it": "BUONASERA", "zh": "晚上好",
+    },
+    "obrigado": {
+        "pt": "OBRIGADO", "en": "THANK YOU", "es": "GRACIAS",
+        "fr": "MERCI", "de": "DANKE", "it": "GRAZIE", "zh": "谢谢",
+    },
+    "obrigada": {
+        "pt": "OBRIGADA", "en": "THANK YOU", "es": "GRACIAS",
+        "fr": "MERCI", "de": "DANKE", "it": "GRAZIE", "zh": "谢谢",
+    },
+    "atenção": {
+        "pt": "ATENÇÃO", "en": "ATTENTION", "es": "ATENCIÓN",
+        "fr": "ATTENTION", "de": "ACHTUNG", "it": "ATTENZIONE", "zh": "注意",
+    },
+    "atencao": {
+        "pt": "ATENÇÃO", "en": "ATTENTION", "es": "ATENCIÓN",
+        "fr": "ATTENTION", "de": "ACHTUNG", "it": "ATTENZIONE", "zh": "注意",
+    },
+    "aviso": {
+        "pt": "AVISO", "en": "NOTICE", "es": "AVISO",
+        "fr": "AVIS", "de": "HINWEIS", "it": "AVVISO", "zh": "提示",
+    },
+    "próximo hino": {
+        "pt": "PRÓXIMO HINO", "en": "NEXT HYMN", "es": "PRÓXIMO HIMNO",
+        "fr": "PROCHAIN CANTIQUE", "de": "NÄCHSTES LIED", "it": "PROSSIMO INNO", "zh": "下一首圣诗",
+    },
+    "proximo hino": {
+        "pt": "PRÓXIMO HINO", "en": "NEXT HYMN", "es": "PRÓXIMO HIMNO",
+        "fr": "PROCHAIN CANTIQUE", "de": "NÄCHSTES LIED", "it": "PROSSIMO INNO", "zh": "下一首圣诗",
+    },
+    "santa ceia": {
+        "pt": "SANTA CEIA", "en": "HOLY COMMUNION", "es": "SANTA CENA",
+        "fr": "SAINTE CÈNE", "de": "ABENDMAHL", "it": "SANTA CENA", "zh": "圣餐",
+    },
+    "batismo": {
+        "pt": "BATISMO", "en": "BAPTISM", "es": "BAUTISMO",
+        "fr": "BAPTÊME", "de": "TAUFE", "it": "BATTESIMO", "zh": "洗礼",
+    },
+}
+
+_OFFLINE_WORDS = {
+    "intervalo": {"en": "break", "es": "intervalo", "fr": "pause", "de": "pause", "it": "pausa", "zh": "休息", "pt": "intervalo"},
+    "minutos": {"en": "minutes", "es": "minutos", "fr": "minutes", "de": "minuten", "it": "minuti", "zh": "分钟", "pt": "minutos"},
+    "minuto": {"en": "minute", "es": "minuto", "fr": "minute", "de": "minute", "it": "minuto", "zh": "分钟", "pt": "minuto"},
+    "horas": {"en": "hours", "es": "horas", "fr": "heures", "de": "stunden", "it": "ore", "zh": "小时", "pt": "horas"},
+    "hora": {"en": "hour", "es": "hora", "fr": "heure", "de": "stunde", "it": "ora", "zh": "小时", "pt": "hora"},
+    "segundo": {"en": "second", "es": "segundo", "fr": "seconde", "de": "sekunde", "it": "secondo", "zh": "秒", "pt": "segundo"},
+    "segundos": {"en": "seconds", "es": "segundos", "fr": "secondes", "de": "sekunden", "it": "secondi", "zh": "秒", "pt": "segundos"},
+    "tempo": {"en": "time", "es": "tiempo", "fr": "temps", "de": "zeit", "it": "tempo", "zh": "时间", "pt": "tempo"},
+    "hoje": {"en": "today", "es": "hoy", "fr": "aujourd'hui", "de": "heute", "it": "oggi", "zh": "今天", "pt": "hoje"},
+    "amanhã": {"en": "tomorrow", "es": "mañana", "fr": "demain", "de": "morgen", "it": "domani", "zh": "明天", "pt": "amanhã"},
+    "agora": {"en": "now", "es": "ahora", "fr": "maintenant", "de": "jetzt", "it": "ora", "zh": "现在", "pt": "agora"},
+    "culto": {"en": "service", "es": "culto", "fr": "culte", "de": "gottesdienst", "it": "culto", "zh": "礼拜", "pt": "culto"},
+    "oração": {"en": "prayer", "es": "oración", "fr": "prière", "de": "gebet", "it": "preghiera", "zh": "祷告", "pt": "oração"},
+    "oracao": {"en": "prayer", "es": "oración", "fr": "prière", "de": "gebet", "it": "preghiera", "zh": "祷告", "pt": "oracao"},
+    "louvor": {"en": "praise", "es": "alabanza", "fr": "louange", "de": "lobpreis", "it": "lode", "zh": "赞美", "pt": "louvor"},
+    "mensagem": {"en": "message", "es": "mensaje", "fr": "message", "de": "botschaft", "it": "messaggio", "zh": "信息", "pt": "mensagem"},
+    "pregação": {"en": "sermon", "es": "predicación", "fr": "prédication", "de": "predigt", "it": "predica", "zh": "讲道", "pt": "pregação"},
+    "pregacao": {"en": "sermon", "es": "predicación", "fr": "prédication", "de": "predigt", "it": "predica", "zh": "讲道", "pt": "pregacao"},
+    "oferta": {"en": "offering", "es": "ofrenda", "fr": "offrande", "de": "opfergabe", "it": "offerta", "zh": "奉献", "pt": "oferta"},
+    "dízimo": {"en": "tithe", "es": "diezmo", "fr": "dîme", "de": "zehnte", "it": "decima", "zh": "十一奉献", "pt": "dízimo"},
+    "dizimo": {"en": "tithe", "es": "diezmo", "fr": "dîme", "de": "zehnte", "it": "decima", "zh": "十一奉献", "pt": "dizimo"},
+    "hino": {"en": "hymn", "es": "himno", "fr": "cantique", "de": "lied", "it": "inno", "zh": "圣诗", "pt": "hino"},
+    "música": {"en": "music", "es": "música", "fr": "musique", "de": "musik", "it": "musica", "zh": "音乐", "pt": "música"},
+    "musica": {"en": "music", "es": "música", "fr": "musique", "de": "musik", "it": "musica", "zh": "音乐", "pt": "musica"},
+    "igreja": {"en": "church", "es": "iglesia", "fr": "église", "de": "kirche", "it": "chiesa", "zh": "教会", "pt": "igreja"},
+    "pastor": {"en": "pastor", "es": "pastor", "fr": "pasteur", "de": "pfarrer", "it": "pastore", "zh": "牧师", "pt": "pastor"},
+    "deus": {"en": "god", "es": "dios", "fr": "dieu", "de": "gott", "it": "dio", "zh": "神", "pt": "deus"},
+    "jesus": {"en": "jesus", "es": "jesús", "fr": "jésus", "de": "jesus", "it": "gesù", "zh": "耶稣", "pt": "jesus"},
+    "bíblia": {"en": "bible", "es": "biblia", "fr": "bible", "de": "bibel", "it": "bibbia", "zh": "圣经", "pt": "bíblia"},
+    "biblia": {"en": "bible", "es": "biblia", "fr": "bible", "de": "bibel", "it": "bibbia", "zh": "圣经", "pt": "biblia"},
+    "batismo": {"en": "baptism", "es": "bautismo", "fr": "baptême", "de": "taufe", "it": "battesimo", "zh": "洗礼", "pt": "batismo"},
+    "comunhão": {"en": "communion", "es": "comunión", "fr": "communion", "de": "gemeinschaft", "it": "comunione", "zh": "圣餐", "pt": "comunhão"},
+    "comunhao": {"en": "communion", "es": "comunión", "fr": "communion", "de": "gemeinschaft", "it": "comunione", "zh": "圣餐", "pt": "comunhao"},
+    "bem-vindos": {"en": "welcome", "es": "bienvenidos", "fr": "bienvenue", "de": "willkommen", "it": "benvenuti", "zh": "欢迎", "pt": "bem-vindos"},
+    "bem-vindo": {"en": "welcome", "es": "bienvenido", "fr": "bienvenue", "de": "willkommen", "it": "benvenuto", "zh": "欢迎", "pt": "bem-vindo"},
+    "obrigado": {"en": "thank you", "es": "gracias", "fr": "merci", "de": "danke", "it": "grazie", "zh": "谢谢", "pt": "obrigado"},
+    "obrigada": {"en": "thank you", "es": "gracias", "fr": "merci", "de": "danke", "it": "grazie", "zh": "谢谢", "pt": "obrigada"},
+    "aguarde": {"en": "wait", "es": "espere", "fr": "attendez", "de": "warten", "it": "attendi", "zh": "等待", "pt": "aguarde"},
+    "atenção": {"en": "attention", "es": "atención", "fr": "attention", "de": "achtung", "it": "attenzione", "zh": "注意", "pt": "atenção"},
+    "atencao": {"en": "attention", "es": "atención", "fr": "attention", "de": "achtung", "it": "attenzione", "zh": "注意", "pt": "atencao"},
+    "silêncio": {"en": "silence", "es": "silencio", "fr": "silence", "de": "stille", "it": "silenzio", "zh": "安静", "pt": "silêncio"},
+    "silencio": {"en": "silence", "es": "silencio", "fr": "silence", "de": "stille", "it": "silenzio", "zh": "安静", "pt": "silencio"},
+    "aviso": {"en": "notice", "es": "aviso", "fr": "avis", "de": "hinweis", "it": "avviso", "zh": "提示", "pt": "aviso"},
+    "bom": {"en": "good", "es": "buen", "fr": "bon", "de": "gut", "it": "buon", "zh": "好", "pt": "bom"},
+    "boa": {"en": "good", "es": "buena", "fr": "bonne", "de": "gute", "it": "buona", "zh": "好", "pt": "boa"},
+    "dia": {"en": "day", "es": "día", "fr": "jour", "de": "tag", "it": "giorno", "zh": "天", "pt": "dia"},
+    "tarde": {"en": "afternoon", "es": "tarde", "fr": "après-midi", "de": "nachmittag", "it": "pomeriggio", "zh": "下午", "pt": "tarde"},
+    "noite": {"en": "night", "es": "noche", "fr": "nuit", "de": "nacht", "it": "notte", "zh": "夜", "pt": "noite"},
+    "manhã": {"en": "morning", "es": "mañana", "fr": "matin", "de": "morgen", "it": "mattina", "zh": "早上", "pt": "manhã"},
+    "manha": {"en": "morning", "es": "mañana", "fr": "matin", "de": "morgen", "it": "mattina", "zh": "早上", "pt": "manha"},
+    "próximo": {"en": "next", "es": "próximo", "fr": "prochain", "de": "nächste", "it": "prossimo", "zh": "下一个", "pt": "próximo"},
+    "proximo": {"en": "next", "es": "próximo", "fr": "prochain", "de": "nächste", "it": "prossimo", "zh": "下一个", "pt": "proximo"},
+    "anterior": {"en": "previous", "es": "anterior", "fr": "précédent", "de": "vorherige", "it": "precedente", "zh": "上一个", "pt": "anterior"},
+    "início": {"en": "start", "es": "inicio", "fr": "début", "de": "anfang", "it": "inizio", "zh": "开始", "pt": "início"},
+    "inicio": {"en": "start", "es": "inicio", "fr": "début", "de": "anfang", "it": "inizio", "zh": "开始", "pt": "inicio"},
+    "fim": {"en": "end", "es": "fin", "fr": "fin", "de": "ende", "it": "fine", "zh": "结束", "pt": "fim"},
+    "pausa": {"en": "pause", "es": "pausa", "fr": "pause", "de": "pause", "it": "pausa", "zh": "暂停", "pt": "pausa"},
+    "continuar": {"en": "continue", "es": "continuar", "fr": "continuer", "de": "fortsetzen", "it": "continua", "zh": "继续", "pt": "continuar"},
+    "parar": {"en": "stop", "es": "parar", "fr": "arrêter", "de": "stoppen", "it": "fermare", "zh": "停止", "pt": "parar"},
+    "sim": {"en": "yes", "es": "sí", "fr": "oui", "de": "ja", "it": "sì", "zh": "是", "pt": "sim"},
+    "não": {"en": "no", "es": "no", "fr": "non", "de": "nein", "it": "no", "zh": "不", "pt": "não"},
+    "nao": {"en": "no", "es": "no", "fr": "non", "de": "nein", "it": "no", "zh": "不", "pt": "nao"},
+    "todos": {"en": "all", "es": "todos", "fr": "tous", "de": "alle", "it": "tutti", "zh": "所有", "pt": "todos"},
+    "irmão": {"en": "brother", "es": "hermano", "fr": "frère", "de": "bruder", "it": "fratello", "zh": "兄弟", "pt": "irmão"},
+    "irmao": {"en": "brother", "es": "hermano", "fr": "frère", "de": "bruder", "it": "fratello", "zh": "兄弟", "pt": "irmao"},
+    "irmã": {"en": "sister", "es": "hermana", "fr": "sœur", "de": "schwester", "it": "sorella", "zh": "姐妹", "pt": "irmã"},
+    "irma": {"en": "sister", "es": "hermana", "fr": "sœur", "de": "schwester", "it": "sorella", "zh": "姐妹", "pt": "irma"},
+    "família": {"en": "family", "es": "familia", "fr": "famille", "de": "familie", "it": "famiglia", "zh": "家庭", "pt": "família"},
+    "familia": {"en": "family", "es": "familia", "fr": "famille", "de": "familie", "it": "famiglia", "zh": "家庭", "pt": "familia"},
+    "crianças": {"en": "children", "es": "niños", "fr": "enfants", "de": "kinder", "it": "bambini", "zh": "儿童", "pt": "crianças"},
+    "criancas": {"en": "children", "es": "niños", "fr": "enfants", "de": "kinder", "it": "bambini", "zh": "儿童", "pt": "criancas"},
+    "jovens": {"en": "youth", "es": "jóvenes", "fr": "jeunes", "de": "jugendliche", "it": "giovani", "zh": "青年", "pt": "jovens"},
+    "telão": {"en": "screen", "es": "pantalla", "fr": "écran", "de": "leinwand", "it": "schermo", "zh": "大屏", "pt": "telão"},
+    "telao": {"en": "screen", "es": "pantalla", "fr": "écran", "de": "leinwand", "it": "schermo", "zh": "大屏", "pt": "telao"},
+    "câmera": {"en": "camera", "es": "cámara", "fr": "caméra", "de": "kamera", "it": "camera", "zh": "相机", "pt": "câmera"},
+    "camera": {"en": "camera", "es": "cámara", "fr": "caméra", "de": "kamera", "it": "camera", "zh": "相机", "pt": "camera"},
+    "vídeo": {"en": "video", "es": "vídeo", "fr": "vidéo", "de": "video", "it": "video", "zh": "视频", "pt": "vídeo"},
+    "video": {"en": "video", "es": "vídeo", "fr": "vidéo", "de": "video", "it": "video", "zh": "视频", "pt": "video"},
+    "imagem": {"en": "image", "es": "imagen", "fr": "image", "de": "bild", "it": "immagine", "zh": "图像", "pt": "imagem"},
+    "salvar": {"en": "save", "es": "guardar", "fr": "enregistrer", "de": "speichern", "it": "salva", "zh": "保存", "pt": "salvar"},
+    "carregar": {"en": "load", "es": "cargar", "fr": "charger", "de": "laden", "it": "carica", "zh": "加载", "pt": "carregar"},
+    "apagar": {"en": "delete", "es": "borrar", "fr": "effacer", "de": "löschen", "it": "cancella", "zh": "删除", "pt": "apagar"},
+    "esgotado": {"en": "expired", "es": "agotado", "fr": "écoulé", "de": "abgelaufen", "it": "scaduto", "zh": "用尽", "pt": "esgotado"},
+    "cronômetro": {"en": "timer", "es": "cronómetro", "fr": "chronomètre", "de": "stoppuhr", "it": "cronometro", "zh": "计时器", "pt": "cronômetro"},
+    "cronometro": {"en": "timer", "es": "cronómetro", "fr": "chronomètre", "de": "stoppuhr", "it": "cronometro", "zh": "计时器", "pt": "cronometro"},
+    "relógio": {"en": "clock", "es": "reloj", "fr": "horloge", "de": "uhr", "it": "orologio", "zh": "时钟", "pt": "relógio"},
+    "relogio": {"en": "clock", "es": "reloj", "fr": "horloge", "de": "uhr", "it": "orologio", "zh": "时钟", "pt": "relogio"},
+    "paz": {"en": "peace", "es": "paz", "fr": "paix", "de": "frieden", "it": "pace", "zh": "和平", "pt": "paz"},
+    "amor": {"en": "love", "es": "amor", "fr": "amour", "de": "liebe", "it": "amore", "zh": "爱", "pt": "amor"},
+    "fé": {"en": "faith", "es": "fe", "fr": "foi", "de": "glaube", "it": "fede", "zh": "信仰", "pt": "fé"},
+    "fe": {"en": "faith", "es": "fe", "fr": "foi", "de": "glaube", "it": "fede", "zh": "信仰", "pt": "fe"},
+    "esperança": {"en": "hope", "es": "esperanza", "fr": "espoir", "de": "hoffnung", "it": "speranza", "zh": "希望", "pt": "esperança"},
+    "esperanca": {"en": "hope", "es": "esperanza", "fr": "espoir", "de": "hoffnung", "it": "speranza", "zh": "希望", "pt": "esperanca"},
+    "graça": {"en": "grace", "es": "gracia", "fr": "grâce", "de": "gnade", "it": "grazia", "zh": "恩典", "pt": "graça"},
+    "graca": {"en": "grace", "es": "gracia", "fr": "grâce", "de": "gnade", "it": "grazia", "zh": "恩典", "pt": "graca"},
+    "amém": {"en": "amen", "es": "amén", "fr": "amen", "de": "amen", "it": "amen", "zh": "阿们", "pt": "amém"},
+    "amem": {"en": "amen", "es": "amén", "fr": "amen", "de": "amen", "it": "amen", "zh": "阿们", "pt": "amem"},
+    "glória": {"en": "glory", "es": "gloria", "fr": "gloire", "de": "herrlichkeit", "it": "gloria", "zh": "荣耀", "pt": "glória"},
+    "gloria": {"en": "glory", "es": "gloria", "fr": "gloire", "de": "herrlichkeit", "it": "gloria", "zh": "荣耀", "pt": "gloria"},
+    "aleluia": {"en": "hallelujah", "es": "aleluya", "fr": "alléluia", "de": "halleluja", "it": "alleluia", "zh": "哈利路亚", "pt": "aleluia"},
+    "senhor": {"en": "lord", "es": "señor", "fr": "seigneur", "de": "herr", "it": "signore", "zh": "主", "pt": "senhor"},
+    "evento": {"en": "event", "es": "evento", "fr": "événement", "de": "veranstaltung", "it": "evento", "zh": "活动", "pt": "evento"},
+    "programa": {"en": "program", "es": "programa", "fr": "programme", "de": "programm", "it": "programma", "zh": "节目", "pt": "programa"},
+    "feliz": {"en": "happy", "es": "feliz", "fr": "heureux", "de": "glücklich", "it": "felice", "zh": "快乐", "pt": "feliz"},
+    "natal": {"en": "christmas", "es": "navidad", "fr": "noël", "de": "weihnachten", "it": "natale", "zh": "圣诞", "pt": "natal"},
+    "com": {"en": "with", "es": "con", "fr": "avec", "de": "mit", "it": "con", "zh": "与", "pt": "com"},
+    "sem": {"en": "without", "es": "sin", "fr": "sans", "de": "ohne", "it": "senza", "zh": "没有", "pt": "sem"},
+    "para": {"en": "for", "es": "para", "fr": "pour", "de": "für", "it": "per", "zh": "为", "pt": "para"},
+}
+
+
+def _build_reverse_lexicon():
+    """Índice reverso: palavra/frase em qualquer idioma → mapa de traduções."""
+    rev = {}
+    for entry in list(_OFFLINE_WORDS.values()) + list(_OFFLINE_PHRASES.values()):
+        if not isinstance(entry, dict):
+            continue
+        for word in entry.values():
+            if word:
+                rev.setdefault(str(word).lower(), entry)
+    return rev
+
+
+_REVERSE_LEX = None
+
+
+def _lexicon():
+    global _REVERSE_LEX
+    if _REVERSE_LEX is None:
+        try:
+            _REVERSE_LEX = _build_reverse_lexicon()
+        except Exception:
+            _REVERSE_LEX = {}
+    return _REVERSE_LEX
+
+
+def _offline_translate(text, src_lang, dst_lang):
+    """Tradução offline instantânea (frases + léxico)."""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    src_lang = str(src_lang or "pt")
+    dst_lang = str(dst_lang or "en")
+    if src_lang == dst_lang:
+        return raw
+    key = " ".join(raw.lower().split())
+    entry = _OFFLINE_PHRASES.get(key)
+    if entry and dst_lang in entry:
+        out = entry[dst_lang]
+        return out.upper() if raw.isupper() else out
+    lex = _lexicon()
+    hit = lex.get(key)
+    if hit and dst_lang in hit:
+        out = hit[dst_lang]
+        return out.upper() if raw.isupper() else out
+    import re as _re
+    parts = _re.findall(r"\w+|[^\w\s]+|\s+", raw, flags=_re.UNICODE)
+    out_parts = []
+    changed = False
+    for part in parts:
+        if not part.strip() or part.isdigit() or not any(c.isalpha() for c in part):
+            out_parts.append(part)
+            continue
+        lk = part.lower()
+        wmap = _OFFLINE_WORDS.get(lk) or lex.get(lk)
+        if isinstance(wmap, dict) and dst_lang in wmap:
+            w = wmap[dst_lang]
+            if part.isupper():
+                w = w.upper()
+            elif part[0].isupper():
+                w = w[:1].upper() + w[1:]
+            out_parts.append(w)
+            changed = True
+        else:
+            out_parts.append(part)
+    if not changed:
+        return None
+    return "".join(out_parts)
+
+
+def translate_text(text, src_lang, dst_lang, prefer_offline=True, online=True):
+    """Traduz texto: offline primeiro (rápido). Online só se online=True (usar em thread)."""
+    text = (text or "").strip()
+    if not text:
+        return ""
+    src_lang = str(src_lang or "pt")
+    dst_lang = str(dst_lang or "en")
+    if src_lang == dst_lang:
+        return text
+
+    def _ok(out):
+        out = (out or "").strip()
+        return out if out else None
+
+    # --- OFFLINE (sempre, instantâneo, não trava) ---
+    try:
+        off = _offline_translate(text, src_lang, dst_lang)
+        if _ok(off):
+            return off
+    except Exception as e:
+        print("[translate offline]", e)
+
+    # Argos Translate (local) — pode ser pesado; só se online permitido
+    if online:
+        try:
+            import argostranslate.package
+            import argostranslate.translate
+            s = _LANG_GT.get(src_lang, src_lang)
+            d = _LANG_GT.get(dst_lang, dst_lang)
+            if s.startswith("zh"):
+                s = "zh"
+            if d.startswith("zh"):
+                d = "zh"
+            out = _ok(argostranslate.translate.translate(text, s, d))
+            if out:
+                return out
+        except Exception:
+            pass
+
+    if prefer_offline and not online:
+        return text  # não bloqueia UI com rede
+
+    s = _LANG_GT.get(src_lang, src_lang)
+    d = _LANG_GT.get(dst_lang, dst_lang)
+
+    # --- ONLINE reforço ---
+    try:
+        from deep_translator import GoogleTranslator
+        out = _ok(GoogleTranslator(source=s, target=d).translate(text))
+        if out:
+            return out
+    except Exception:
+        pass
+
+    try:
+        import json
+        import urllib.parse
+        import urllib.request
+        for sl in (s, "auto"):
+            q = urllib.parse.quote(text)
+            url = (
+                "https://translate.googleapis.com/translate_a/single"
+                f"?client=gtx&sl={sl}&tl={d}&dt=t&q={q}"
+            )
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": (
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                    )
+                },
+            )
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            parts = []
+            try:
+                for block in data[0] or []:
+                    if block and block[0]:
+                        parts.append(block[0])
+            except Exception:
+                pass
+            out = _ok("".join(parts))
+            if out:
+                return out
+    except Exception as e:
+        print("[translate gtx]", e)
+
+    try:
+        import json
+        import urllib.parse
+        import urllib.request
+        langpair = f"{s}|{d}"
+        url = (
+            "https://api.mymemory.translated.net/get?"
+            + urllib.parse.urlencode({"q": text, "langpair": langpair})
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        out = _ok((data.get("responseData") or {}).get("translatedText"))
+        if out and not out.startswith("MYMEMORY WARNING"):
+            return out
+    except Exception as e:
+        print("[translate mymemory]", e)
+
+    return text
+
+
+def find_app_logo():
+    """Procura o logo ao lado do .py, no Desktop, Documents, etc."""
+    from pathlib import Path as _P
+    names = (
+        "a_media_presenter_logo.png",
+        "a_media_presenter_logo.jpg",
+        "A_Media_Presenter_logo.png",
+        "logo.png",
+        "logo.jpg",
+    )
+    candidates = []
+    try:
+        if getattr(sys, "frozen", False):
+            candidates.append(_P(sys.executable).resolve().parent)
+            meipass = getattr(sys, "_MEIPASS", None)
+            if meipass:
+                candidates.append(_P(meipass))
+        else:
+            candidates.append(_P(__file__).resolve().parent)
+    except Exception:
+        pass
+    try:
+        candidates.append(_P.cwd())
+    except Exception:
+        pass
+    try:
+        home = _P.home()
+        candidates += [
+            home / "Desktop",
+            home / "Desktop" / "TESTE 1 fusão",
+            home / "OneDrive" / "Desktop",
+            home / "Documents",
+            home / "Documents" / "A_Media_Presenter",
+            home / "Downloads",
+        ]
+    except Exception:
+        pass
+    for extra in (
+        _P("/home/workdir/artifacts"),
+        _P("/home/workdir/attachments"),
+    ):
+        candidates.append(extra)
+
+    seen = set()
+    found = None
+    for folder in candidates:
+        try:
+            key = str(folder.resolve())
+        except Exception:
+            key = str(folder)
+        if key in seen or not folder:
+            continue
+        seen.add(key)
+        for name in names:
+            try:
+                fp = folder / name
+                if fp.is_file() and fp.stat().st_size > 100:
+                    found = fp
+                    break
+            except Exception:
+                continue
+        if found:
+            break
+        # um nível abaixo (pastas no Desktop)
+        try:
+            if folder.is_dir():
+                for sub in folder.iterdir():
+                    if not sub.is_dir():
+                        continue
+                    for name in names:
+                        try:
+                            fp = sub / name
+                            if fp.is_file() and fp.stat().st_size > 100:
+                                found = fp
+                                break
+                        except Exception:
+                            continue
+                    if found:
+                        break
+        except Exception:
+            pass
+        if found:
+            break
+
+    if found is None:
+        return None
+
+    # Copia para a pasta do .py para próximas execuções
+    try:
+        dest_dir = _P(__file__).resolve().parent
+        dest = dest_dir / "a_media_presenter_logo.png"
+        if not dest.is_file() or dest.resolve() != found.resolve():
+            import shutil
+            shutil.copy2(str(found), str(dest))
+            return dest
+    except Exception:
+        pass
+    return found
+
+
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer, QRect, QRectF, QSize, QUrl, QPoint
+from PySide6.QtGui import (
+    QFont, QColor, QPainter, QGuiApplication, QKeySequence, QShortcut,
+    QFontMetrics, QPen, QPixmap, QIcon, QImage, QBrush, QPainterPath, QMovie, QPolygon,
+)
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
+    QLabel, QPushButton, QSpinBox, QComboBox, QCheckBox, QFrame, QColorDialog,
+    QSizePolicy, QMessageBox, QDialog, QScrollArea, QSplitter, QFileDialog, QSlider, QTextEdit,
+    QProgressBar, QMenu,
+)
+
+try:
+    from PySide6.QtMultimedia import (
+        QMediaDevices, QCamera, QMediaCaptureSession, QVideoSink, QVideoFrame,
+        QMediaPlayer, QAudioOutput, QAudioInput,
+    )
+    QT_CAMERA_OK = True
+    QT_PLAYER_OK = True
+    QT_AUDIO_IN_OK = True
+except Exception:
+    QAudioInput = None
+    QT_AUDIO_IN_OK = False
+    try:
+        from PySide6.QtMultimedia import (
+            QMediaDevices, QCamera, QMediaCaptureSession, QVideoSink, QVideoFrame,
+            QMediaPlayer, QAudioOutput,
+        )
+        QT_CAMERA_OK = True
+        QT_PLAYER_OK = True
+    except Exception:
+        try:
+            from PySide6.QtMultimedia import (
+                QMediaDevices, QCamera, QMediaCaptureSession, QVideoSink, QVideoFrame,
+            )
+            QT_CAMERA_OK = True
+            QMediaPlayer = None
+            QAudioOutput = None
+            QT_PLAYER_OK = False
+        except Exception:
+            QMediaDevices = QCamera = QMediaCaptureSession = QVideoSink = QVideoFrame = None
+            QMediaPlayer = QAudioOutput = None
+            QT_CAMERA_OK = False
+            QT_PLAYER_OK = False
+
+# Canvas lógico fixo: entrada e saída em 1920×1080 (16:9)
+CANVAS_W, CANVAS_H = 1920, 1080
+
+# Versão do app (exibida no título da janela) — v1.1.0: log de erros em
+# arquivo e configurações da janela salvas em JSON (settings.json).
+APP_VERSION = "1.1.0"
+
+
+def _app_data_dir():
+    """Pasta de dados 100% portátil: ao lado do .exe / .py (sem instalação).
+    No macOS em .app, o pacote pode estar em local só de leitura, então usa
+    ~/Library/Application Support (padrão do macOS)."""
+    try:
+        if getattr(sys, "frozen", False) and sys.platform == "darwin":
+            d = Path.home() / "Library" / "Application Support" / "A_Media_Presenter"
+            d.mkdir(parents=True, exist_ok=True)
+            return d
+        if getattr(sys, "frozen", False):
+            base = Path(sys.executable).resolve().parent
+        else:
+            try:
+                base = Path(__file__).resolve().parent
+            except Exception:
+                base = Path.cwd()
+        d = base / "A_Media_Presenter_Data"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+    except Exception:
+        try:
+            d = Path.cwd() / "A_Media_Presenter_Data"
+            d.mkdir(parents=True, exist_ok=True)
+            return d
+        except Exception:
+            return Path(".")
+
+
+def log_error(tag, exc=None, text=""):
+    """Registra um erro em A_Media_Presenter_Data/app_errors.log (sem travar
+    o app se o log falhar). Mantém só os últimos ~200 KB do arquivo."""
+    try:
+        import traceback
+        d = _app_data_dir()
+        path = d / "app_errors.log"
+        stamp = datetime.now().isoformat(timespec="seconds")
+        lines = [f"[{stamp}] {tag}"]
+        if text:
+            lines.append(str(text))
+        if exc is not None:
+            lines.append("".join(traceback.format_exception(type(exc), exc, exc.__traceback__)))
+        try:
+            if path.is_file() and path.stat().st_size > 200 * 1024:
+                old = path.read_text(encoding="utf-8", errors="replace")
+                path.write_text(old[-(150 * 1024):], encoding="utf-8")
+        except Exception:
+            pass
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+    except Exception:
+        pass
+
+
+# Estilo global — spins/% legíveis, sem corte, nítidos em DPI alto
+APP_CONTROL_QSS = """
+QWidget {
+    font-family: "Segoe UI";
+    font-size: 12px;
+}
+/* Spins: espaço reservado às setas para o valor/% não ficar por baixo */
+QSpinBox, QDoubleSpinBox {
+    min-height: 28px;
+    min-width: 96px;
+    padding: 2px 4px 2px 8px;
+    border: 1px solid #3A4A5A;
+    border-radius: 5px;
+    background: #121820;
+    color: #E8F0F8;
+    selection-background-color: #2A6080;
+}
+QSpinBox:focus, QDoubleSpinBox:focus {
+    border: 1px solid #4A90C0;
+}
+QSpinBox::up-button, QDoubleSpinBox::up-button {
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 20px;
+    border-left: 1px solid #3A4A5A;
+    border-bottom: 1px solid #2A3A4A;
+    border-top-right-radius: 4px;
+    background: #1A2430;
+}
+QSpinBox::down-button, QDoubleSpinBox::down-button {
+    subcontrol-origin: border;
+    subcontrol-position: bottom right;
+    width: 20px;
+    border-left: 1px solid #3A4A5A;
+    border-bottom-right-radius: 4px;
+    background: #1A2430;
+}
+QSpinBox::up-button:hover, QSpinBox::down-button:hover,
+QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {
+    background: #2A3A4A;
+}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {
+    width: 9px;
+    height: 9px;
+}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {
+    width: 9px;
+    height: 9px;
+}
+QComboBox {
+    min-height: 28px;
+    padding: 2px 28px 2px 8px;
+    border: 1px solid #3A4A5A;
+    border-radius: 5px;
+    background: #121820;
+    color: #E8F0F8;
+}
+QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 22px;
+    border-left: 1px solid #3A4A5A;
+}
+QComboBox QAbstractItemView {
+    background: #121820;
+    color: #E8F0F8;
+    selection-background-color: #2A6080;
+    border: 1px solid #3A4A5A;
+}
+QCheckBox {
+    spacing: 6px;
+    color: #D0DCE8;
+    min-height: 22px;
+}
+QLabel {
+    color: #C8D4E0;
+}
+QPushButton {
+    min-height: 26px;
+    padding: 3px 8px;
+}
+QScrollArea {
+    border: none;
+    background: transparent;
+}
+QScrollBar:vertical {
+    width: 10px;
+    background: #0A1018;
+}
+QScrollBar::handle:vertical {
+    background: #3A5068;
+    border-radius: 4px;
+    min-height: 24px;
+}
+"""
+
+
+
+def draw_monitor_limit_guides(painter, controller, fx, fy, fw, fh, kind="crono"):
+    """Guias discretas: monitores ligados + limite geométrico do alvo selecionado.
+
+    Desenha no frame 16:9 do PVW:
+      • badges dos monitores (resolução)
+      • retângulo interno = área útil do monitor-alvo (aspecto real)
+      • aviso se a fonte atual estouraria a largura naquele monitor
+    """
+    try:
+        infos = controller.list_output_screens_info()
+    except Exception:
+        infos = []
+    if not infos:
+        return
+
+    # badges no topo do frame
+    painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+    bx = fx + 6
+    by = fy + 4
+    for inf in infos:
+        label = f"{inf['name']} {inf['w']}×{inf['h']}"
+        if inf.get("primary"):
+            label += "·PC"
+        fm = painter.fontMetrics()
+        tw = fm.horizontalAdvance(label) + 8
+        th = fm.height() + 2
+        # destaque se é o alvo atual
+        tgt = None
+        try:
+            tgt = controller.selected_target_screen(kind)
+        except Exception:
+            tgt = None
+        is_target = tgt and (tgt.get("index") == inf["index"] or tgt.get("all"))
+        if is_target:
+            painter.setBrush(QColor(40, 90, 140, 200))
+            painter.setPen(QPen(QColor(120, 180, 255), 1))
+        else:
+            painter.setBrush(QColor(20, 30, 40, 180))
+            painter.setPen(QPen(QColor(80, 100, 120), 1))
+        painter.drawRoundedRect(bx, by, tw, th, 3, 3)
+        painter.setPen(QColor("#D0E8FF") if is_target else QColor("#8A9AAA"))
+        painter.drawText(bx + 4, by + fm.ascent() + 1, label)
+        bx += tw + 4
+        if bx > fx + fw - 40:
+            break
+
+    # retângulo do aspecto do monitor-alvo (limite geométrico)
+    try:
+        tgt = controller.selected_target_screen(kind)
+    except Exception:
+        tgt = None
+    if not tgt:
+        return
+    tw_s, th_s = max(1, int(tgt["w"])), max(1, int(tgt["h"]))
+    ar_mon = tw_s / float(th_s)
+    ar_frame = fw / float(max(1, fh))
+    # encaixa o aspecto do monitor dentro do frame do PVW
+    if ar_mon > ar_frame:
+        lim_w = fw
+        lim_h = int(fw / ar_mon)
+    else:
+        lim_h = fh
+        lim_w = int(fh * ar_mon)
+    lx = fx + (fw - lim_w) // 2
+    ly = fy + (fh - lim_h) // 2
+    painter.setBrush(Qt.NoBrush)
+    painter.setPen(QPen(QColor(255, 160, 60, 140), 1, Qt.DashLine))
+    painter.drawRect(lx, ly, lim_w, lim_h)
+    # margem interna 92% = “não estoure”
+    mx, my = int(lim_w * 0.04), int(lim_h * 0.04)
+    painter.setPen(QPen(QColor(255, 120, 80, 100), 1, Qt.DotLine))
+    painter.drawRect(lx + mx, ly + my, lim_w - 2 * mx, lim_h - 2 * my)
+
+    # legenda discreta
+    painter.setFont(QFont("Segoe UI", 7))
+    painter.setPen(QColor(255, 180, 100, 180))
+    tag = f"limite M{tgt['index']+1 if tgt.get('index', -1) >= 0 else '…'} {tw_s}×{th_s}"
+    if tgt.get("all"):
+        tag = f"limite (maior) {tw_s}×{th_s}"
+    painter.drawText(lx + 4, ly + lim_h - 4, tag)
+
+
+
+class DigitoCronometro(QWidget):
+    """Dígito limpo: número grande no centro (clique cima/baixo e scroll ajustam).
+    seconds_attr: 'total_seconds' (principal) ou 'total_seconds_cap' (captura).
+    Fonte via stylesheet (QSS global não pode reduzir o tamanho).
+    """
+
+    def __init__(self, peso, owner, parent=None, seconds_attr="total_seconds"):
+        super().__init__(parent)
+        self.peso = int(peso)
+        self.owner = owner
+        self.seconds_attr = str(seconds_attr or "total_seconds")
+        self._digit_color = "#00FFCC"
+        self._font_px = 77
+        self.setFixedSize(104, 120)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.setToolTip("Clique em cima: +  ·  embaixo: −  ·  Scroll: ±")
+        self.setCursor(Qt.PointingHandCursor)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(0)
+
+        self.lbl = QLabel("0")
+        self.lbl.setAlignment(Qt.AlignCenter)
+        self.lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.lbl.setCursor(Qt.PointingHandCursor)
+        self.lbl.mousePressEvent = self._on_lbl_click
+        lay.addWidget(self.lbl, 1)
+
+        self.setObjectName("DigitoCronometro")
+        self._apply_digit_style()
+
+    def _apply_digit_style(self):
+        """Aplica cor + font-size no QSS (garante número grande)."""
+        col = self._digit_color or "#00FFCC"
+        fs = max(24, int(self._font_px))
+        try:
+            self.lbl.setStyleSheet(
+                f"QLabel{{"
+                f"  color:{col};"
+                f"  background:transparent;"
+                f"  border:none;"
+                f"  padding:0;"
+                f"  font-family: Consolas, 'Courier New', monospace;"
+                f"  font-size: {fs}px;"
+                f"  font-weight: 900;"
+                f"}}"
+            )
+            self.lbl.setFont(QFont("Consolas", fs, QFont.Bold))
+        except Exception:
+            pass
+        try:
+            self.setStyleSheet(
+                "QWidget#DigitoCronometro{"
+                "  background:#0A1218; border:2px solid #1A3A40; border-radius:14px;"
+                "}"
+            )
+        except Exception:
+            pass
+
+    def setText(self, t):
+        try:
+            self.lbl.setText(str(t))
+        except Exception:
+            pass
+
+    def setDigitColor(self, col):
+        try:
+            self._digit_color = str(col or "#00FFCC")
+            self._apply_digit_style()
+        except Exception:
+            pass
+
+    def applySize(self, dw, dh, fs):
+        try:
+            dh = max(80, int(dh))
+            dw = max(64, int(dw))
+            self._font_px = max(36, int(fs))
+            self.setFixedSize(dw, dh)
+            self._apply_digit_style()
+        except Exception:
+            pass
+
+    def text(self):
+        try:
+            return self.lbl.text()
+        except Exception:
+            return "0"
+
+    def _get_sec(self):
+        return int(getattr(self.owner, self.seconds_attr, 0) or 0)
+
+    def _set_sec(self, v):
+        setattr(self.owner, self.seconds_attr, max(0, min(359999, int(v))))
+
+    def _notify(self):
+        if self.seconds_attr == "total_seconds_cap":
+            try:
+                self.owner.atualizar_texto_cronometro_cap()
+            except Exception:
+                pass
+            try:
+                self.owner.preview_capture.update()
+            except Exception:
+                pass
+            try:
+                for w in getattr(self.owner, "capture_outputs", {}).values():
+                    w.update()
+            except Exception:
+                pass
+            try:
+                self.owner._update_vidq_total_label()
+            except Exception:
+                pass
+        else:
+            self.owner.atualizar_texto_cronometro()
+            self.owner.refresh_outputs()
+
+    def _inc(self):
+        self._set_sec(self._get_sec() + self.peso)
+        self._notify()
+
+    def _dec(self):
+        self._set_sec(self._get_sec() - self.peso)
+        self._notify()
+
+    def _on_lbl_click(self, event):
+        try:
+            if event.button() != Qt.LeftButton:
+                return
+            y = event.position().y() if hasattr(event, "position") else event.y()
+            if y < self.lbl.height() / 2:
+                self._inc()
+            else:
+                self._dec()
+        except Exception:
+            pass
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y()
+        if delta == 0:
+            delta = event.pixelDelta().y()
+        if delta > 0:
+            self._inc()
+        elif delta < 0:
+            self._dec()
+        event.accept()
+
+
+class OutputDisplay(QWidget):
+    """Saída fullscreen em um monitor (role: crono | clock | both)."""
+
+    def __init__(self, controller, role="both", parent=None):
+        super().__init__(parent)
+        self.controller = controller
+        self.role = role
+        self.setWindowTitle(f"Saída — {role}")
+        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setStyleSheet("background:#000;")
+        self._blackout = False
+        self._timer = QTimer(self)
+        self._timer.setInterval(50)
+        self._timer.timeout.connect(self.update)
+        self._timer.start()
+
+    def set_blackout(self, on: bool):
+        self._blackout = bool(on)
+        self.update()
+
+    def show_on_screen(self, screen_index: int, fullscreen: bool = True):
+        screens = QGuiApplication.screens()
+        if not screens:
+            return
+        idx = max(0, min(int(screen_index), len(screens) - 1))
+        self._screen_idx = idx
+        geo = screens[idx].geometry()
+        try:
+            if self.isFullScreen():
+                self.showNormal()
+        except Exception:
+            pass
+        self.setGeometry(geo)
+        try:
+            self.setScreen(screens[idx])
+        except Exception:
+            pass
+        if fullscreen:
+            self.showFullScreen()
+        else:
+            self.show()
+        self.raise_()
+
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            try:
+                self.controller.emergency_escape()
+            except Exception:
+                try:
+                    self.close()
+                except Exception:
+                    pass
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, event):
+        """Sempre desenha cena lógica 1920×1080 e encaixa (letterbox) no monitor."""
+        if getattr(self, "_paint_busy", False):
+            return
+        self._paint_busy = True
+        try:
+            p = QPainter(self)
+            p.fillRect(self.rect(), QColor(0, 0, 0))
+            if self._blackout:
+                p.end()
+                return
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.TextAntialiasing)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            c = self.controller
+            img = QImage(CANVAS_W, CANVAS_H, QImage.Format_ARGB32_Premultiplied)
+            img.setDevicePixelRatio(1.0)
+            img.fill(QColor(0, 0, 0).rgb())
+            ip = QPainter(img)
+            ip.setRenderHint(QPainter.Antialiasing)
+            ip.setRenderHint(QPainter.TextAntialiasing)
+            try:
+                c.paint_crono_clock_scene(ip, CANVAS_W, CANVAS_H, self.role)
+            finally:
+                ip.end()
+            mode = getattr(self.controller, "output_fill_mode", "fit") or "fit"
+            ox, oy, dw, dh = place_1080(self.width(), self.height(), mode)
+            p.drawImage(QRect(ox, oy, dw, dh), img)
+            p.end()
+        except Exception:
+            pass
+        finally:
+            self._paint_busy = False
+
+
+class PreviewCanvas(QWidget):
+    """Preview 16:9 com cruz de centro e área segura — o que você vê é o que projeta."""
+
+    def __init__(self, controller, parent=None):
+        super().__init__(parent)
+        self.controller = controller
+        self.setMinimumSize(180, 120)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setStyleSheet("background:#0A0E14; border:1px solid #2A4050; border-radius:8px;")
+        self.setCursor(Qt.SizeAllCursor)
+        self.setToolTip("Arraste textos · Scroll = tamanho · Cruz = centro da projeção")
+        self._drag_which = None
+        self._frame = (0, 0, 1, 1)
+        self._timer = QTimer(self)
+        self._timer.setInterval(80)
+        self._timer.timeout.connect(self.update)
+        self._timer.start()
+
+    def _content_frame(self):
+        """Área do canvas 1920×1080 dentro do widget (letterbox)."""
+        W, H = max(1, self.width()), max(1, self.height())
+        ar = CANVAS_W / float(CANVAS_H)
+        if W / float(H) > ar:
+            fh = H
+            fw = int(fh * ar)
+        else:
+            fw = W
+            fh = int(fw / ar)
+        fx, fy = (W - fw) // 2, (H - fh) // 2
+        self._frame = (fx, fy, fw, fh)
+        return self._frame
+
+    def _hit(self, pos):
+        """Hit-test independente do tamanho: escolhe o elemento cujo centro
+        está mais perto do clique (assim dá para clicar em cronômetro, relógio
+        ou aviso mesmo quando um está bem expandido sobre o outro)."""
+        c = self.controller
+        fx, fy, fw, fh = self._content_frame()
+        scale = fw / float(CANVAS_W)
+        # ordem de desenho (topo por cima): aviso → relógio → cronômetro
+        items = []
+        if getattr(c, "aviso_active", False) and (getattr(c, "aviso_text", "") or "").strip():
+            items.append(("aviso", c.aviso_text, c.aviso_font, c.pos_aviso))
+        if getattr(c, "footer_active", False) and (getattr(c, "footer_text", "") or "").strip():
+            items.append(("footer", c.footer_text, c.footer_font, c.pos_footer))
+        if c.show_clock:
+            items.append(("clock", c.clock_text(), c.font_clock, c.pos_clock))
+        if c.show_crono:
+            items.append(("crono", c.crono_text(), c.font_crono, c.pos_crono))
+        hits = []
+        for which, text, size, npos in items:
+            if not text:
+                continue
+            if which == "aviso":
+                try:
+                    bw, bh = aviso_block_size(text, size, CANVAS_W)
+                    tw = max(40, int(bw * scale))
+                    th = max(20, int(bh * scale))
+                except Exception:
+                    ps = max(8, int(size * scale))
+                    fm = QFontMetrics(QFont("Segoe UI", ps, QFont.Bold))
+                    tw, th = fm.horizontalAdvance(str(text).split("\n")[0]), fm.height() * 2
+            else:
+                ps = max(8, int(size * scale))
+                fm = QFontMetrics(QFont("Segoe UI", ps, QFont.Bold))
+                tw, th = fm.horizontalAdvance(text), fm.height()
+            cx = fx + int(npos[0] * fw)
+            cy = fy + int(npos[1] * fh)
+            # padding generoso para facilitar clique em textos grandes
+            pad = max(16, int(min(tw, th) * 0.08))
+            r = QRect(cx - tw // 2 - pad, cy - th // 2 - pad, tw + 2 * pad, th + 2 * pad)
+            if r.contains(pos):
+                # distância do clique ao centro do elemento
+                dx = pos.x() - cx
+                dy = pos.y() - cy
+                dist2 = dx * dx + dy * dy
+                # área menor = prioridade se distâncias parecidas
+                area = max(1, tw * th)
+                hits.append((dist2, area, which))
+        if not hits:
+            return None
+        # prioriza o mais próximo do centro; em empate, o de menor área
+        hits.sort(key=lambda t: (t[0], t[1]))
+        return hits[0][2]
+
+    def paintEvent(self, event):
+        """PVW = exatamente a cena 1920×1080 que vai ao telão (WYSIWYG)."""
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.fillRect(self.rect(), QColor(10, 14, 20))
+        ox, oy, dw, dh = letterbox_1080(p, self.width(), self.height())
+        img = QImage(CANVAS_W, CANVAS_H, QImage.Format_ARGB32_Premultiplied)
+        img.setDevicePixelRatio(1.0)
+        img.fill(QColor(0, 0, 0).rgb())
+        ip = QPainter(img)
+        ip.setRenderHint(QPainter.Antialiasing)
+        ip.setRenderHint(QPainter.TextAntialiasing)
+        try:
+            self.controller.paint_crono_clock_scene(ip, CANVAS_W, CANVAS_H, "both")
+        finally:
+            ip.end()
+        p.drawImage(QRect(ox, oy, dw, dh), img)
+        # moldura + etiqueta
+        p.setPen(QPen(QColor(50, 80, 110), 2))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(ox, oy, dw, dh)
+        # cruz de centro no frame 1080
+        cx, cy = ox + dw // 2, oy + dh // 2
+        p.setPen(QPen(QColor(255, 200, 60, 120), 1, Qt.DotLine))
+        p.drawLine(ox + 8, cy, ox + dw - 8, cy)
+        p.drawLine(cx, oy + 8, cx, oy + dh - 8)
+        # safe 90%
+        sx, sy = int(dw * 0.05), int(dh * 0.05)
+        p.setPen(QPen(QColor(40, 90, 60, 160), 1, Qt.DashLine))
+        p.drawRect(ox + sx, oy + sy, dw - 2 * sx, dh - 2 * sy)
+        p.setPen(QColor(120, 160, 200))
+        p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        p.end()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self._drag_which = self._hit(e.position().toPoint())
+
+    def mouseMoveEvent(self, e):
+        if not self._drag_which:
+            return
+        fx, fy, fw, fh = self._content_frame()
+        x = e.position().x() - fx
+        y = e.position().y() - fy
+        nx = x / max(1, fw)
+        ny = y / max(1, fh)
+        c = self.controller
+        if self._drag_which == "crono":
+            nx, ny = clamp_norm_pos(c.crono_text(), c.font_crono, nx, ny)
+            c.pos_crono = (nx, ny)
+        elif self._drag_which == "aviso":
+            nx, ny = clamp_aviso_pos(c.aviso_text, c.aviso_font, nx, ny)
+            c.pos_aviso = (nx, ny)
+        else:
+            nx, ny = clamp_norm_pos(c.clock_text(), c.font_clock, nx, ny)
+            c.pos_clock = (nx, ny)
+        c.refresh_outputs()
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        self._drag_which = None
+
+    def wheelEvent(self, e):
+        which = self._hit(e.position().toPoint()) or "crono"
+        delta = 4 if e.angleDelta().y() > 0 else -4
+        c = self.controller
+        if which == "aviso":
+            c.aviso_font = max(24, min(900, int(c.aviso_font) + delta * 4))
+            try:
+                c.spin_aviso_font.blockSignals(True)
+                c.spin_aviso_font.setValue(c.aviso_font)
+                c.spin_aviso_font.blockSignals(False)
+            except Exception:
+                pass
+            nx, ny = clamp_aviso_pos(c.aviso_text, c.aviso_font, *c.pos_aviso)
+            c.pos_aviso = (nx, ny)
+        else:
+            if which == "crono":
+                c.font_crono = max(24, min(900, c.font_crono + delta * 4))
+                c.spin_font_crono.blockSignals(True)
+                c.spin_font_crono.setValue(c.font_crono)
+                c.spin_font_crono.blockSignals(False)
+            else:
+                c.font_clock = max(16, min(900, c.font_clock + delta * 4))
+                try:
+                    c.spin_font_clock.blockSignals(True)
+                    c.spin_font_clock.setValue(c.font_clock)
+                    c.spin_font_clock.blockSignals(False)
+                except Exception:
+                    pass
+        c.refresh_outputs()
+        self.update()
+
+
+class WeekdayOutput(QWidget):
+    """Dia da semana em tela cheia."""
+
+    def __init__(self, controller, parent=None):
+        super().__init__(parent)
+        self.controller = controller
+        self.setWindowTitle("Dia da semana")
+        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setStyleSheet("background:#000;")
+        self._blackout = False
+        self._timer = QTimer(self)
+        self._timer.setInterval(500)
+        self._timer.timeout.connect(self.update)
+        self._timer.start()
+
+    def set_blackout(self, on: bool):
+        self._blackout = bool(on)
+        self.update()
+
+    def show_on_screen(self, screen_index: int, fullscreen: bool = True):
+        screens = QGuiApplication.screens()
+        if not screens:
+            return
+        idx = max(0, min(int(screen_index), len(screens) - 1))
+        self._screen_idx = idx
+        geo = screens[idx].geometry()
+        try:
+            if self.isFullScreen():
+                self.showNormal()
+        except Exception:
+            pass
+        self.setGeometry(geo)
+        try:
+            self.setScreen(screens[idx])
+        except Exception:
+            pass
+        if fullscreen:
+            self.showFullScreen()
+        else:
+            self.show()
+        self.raise_()
+
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            try:
+                self.controller.emergency_escape()
+            except Exception:
+                try:
+                    self.close()
+                except Exception:
+                    pass
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, event):
+        """Dia/data/hora em canvas 1920×1080 + letterbox (sem vazamento)."""
+        if getattr(self, "_paint_busy", False):
+            return
+        self._paint_busy = True
+        try:
+            p = QPainter(self)
+            p.fillRect(self.rect(), QColor(0, 0, 0))
+            if self._blackout:
+                p.end()
+                return
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            img = QImage(CANVAS_W, CANVAS_H, QImage.Format_ARGB32_Premultiplied)
+            img.setDevicePixelRatio(1.0)
+            img.fill(QColor(0, 0, 0).rgb())
+            ip = QPainter(img)
+            ip.setRenderHint(QPainter.Antialiasing)
+            try:
+                self.controller.paint_weekday_scene(ip, CANVAS_W, CANVAS_H)
+            finally:
+                ip.end()
+            ox, oy, dw, dh = letterbox_1080(p, self.width(), self.height())
+            p.drawImage(QRect(ox, oy, dw, dh), img)
+            p.end()
+        except Exception:
+            pass
+        finally:
+            self._paint_busy = False
+
+
+
+
+class ComposePreviewCanvas(QWidget):
+    """PVW dia/data/hora — cada elemento arrastável individualmente."""
+
+    def __init__(self, controller, parent=None):
+        super().__init__(parent)
+        self.controller = controller
+        self.setMinimumSize(180, 120)
+        self.setStyleSheet("background:#0A0E14; border:1px solid #2A4050; border-radius:6px;")
+        self.setCursor(Qt.SizeAllCursor)
+        self.setToolTip(
+            "Clique e arraste cada elemento (dia, data ou hora) separadamente.\n"
+            "Scroll = tamanho do elemento sob o cursor · PVW 1920×1080 = telão"
+        )
+        self._drag_which = None  # "name" | "date" | "time"
+        self._frame = (0, 0, 1, 1)
+        self._timer = QTimer(self)
+        self._timer.setInterval(120)
+        self._timer.timeout.connect(self.update)
+        self._timer.start()
+
+    def _content_frame(self):
+        W, H = max(1, self.width()), max(1, self.height())
+        ar = CANVAS_W / float(CANVAS_H)
+        if W / float(H) > ar:
+            fh = H
+            fw = int(fh * ar)
+        else:
+            fw = W
+            fh = int(fw / ar)
+        fx, fy = (W - fw) // 2, (H - fh) // 2
+        self._frame = (fx, fy, fw, fh)
+        return self._frame
+
+    def _hit(self, pos):
+        """Retorna 'name' | 'date' | 'time' do elemento sob o clique."""
+        c = self.controller
+        fx, fy, fw, fh = self._content_frame()
+        scale = fw / float(CANVAS_W)
+        family = getattr(c, "weekday_font_family", "Segoe UI")
+        bold = bool(getattr(c, "weekday_bold", True))
+        candidates = []
+        if getattr(c, "weekday_show_name", True):
+            candidates.append((
+                "name", c.weekday_text(),
+                max(24, int(getattr(c, "weekday_font_size", 120))),
+                getattr(c, "pos_weekday", (0.5, 0.42)),
+            ))
+        if getattr(c, "weekday_show_date", False):
+            candidates.append((
+                "date", c.weekday_date_text(),
+                max(18, int(getattr(c, "weekday_date_size", 56))),
+                getattr(c, "pos_weekday_date", (0.5, 0.58)),
+            ))
+        if getattr(c, "weekday_show_time", False):
+            candidates.append((
+                "time", c.clock_text(),
+                max(18, int(getattr(c, "weekday_time_size", 64))),
+                getattr(c, "pos_weekday_time", (0.5, 0.72)),
+            ))
+        if getattr(c, "weekday_text_active", False) and (getattr(c, "weekday_text_content", "") or "").strip():
+            candidates.append((
+                "text",
+                (getattr(c, "weekday_text_content", "") or " ")[:80],
+                max(16, int(getattr(c, "weekday_text_font", 48) or 48)),
+                getattr(c, "pos_weekday_text", (0.5, 0.88)),
+            ))
+        hits = []
+        for which, text, size, npos in candidates:
+            if not text:
+                continue
+            ps = max(8, int(size * scale))
+            font = QFont(family, ps)
+            font.setBold(bold)
+            fm = QFontMetrics(font)
+            # bloco multi-linha aproximado para o texto livre
+            if which == "text":
+                lines = str(text).split("\n")[:6] or [" "]
+                tw = max(fm.horizontalAdvance(ln) for ln in lines) if lines else fm.horizontalAdvance(" ")
+                th = fm.height() * max(1, len(lines))
+            else:
+                tw, th = fm.horizontalAdvance(str(text)), fm.height()
+            cx = fx + int(float(npos[0]) * fw)
+            cy = fy + int(float(npos[1]) * fh)
+            pad = max(12, int(min(max(tw, 40), max(th, 20)) * 0.15))
+            r = QRect(cx - tw // 2 - pad, cy - th // 2 - pad, tw + 2 * pad, th + 2 * pad)
+            if r.contains(pos):
+                dx = pos.x() - cx
+                dy = pos.y() - cy
+                hits.append((dx * dx + dy * dy, which))
+        if not hits:
+            return None
+        hits.sort(key=lambda t: t[0])
+        return hits[0][1]
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.fillRect(self.rect(), QColor(10, 14, 20))
+        ox, oy, dw, dh = letterbox_1080(p, self.width(), self.height())
+        self._frame = (ox, oy, dw, dh)
+        img = QImage(CANVAS_W, CANVAS_H, QImage.Format_ARGB32_Premultiplied)
+        img.setDevicePixelRatio(1.0)
+        img.fill(QColor(0, 0, 0).rgb())
+        ip = QPainter(img)
+        ip.setRenderHint(QPainter.Antialiasing)
+        try:
+            self.controller.paint_weekday_scene(ip, CANVAS_W, CANVAS_H)
+        finally:
+            ip.end()
+        p.drawImage(QRect(ox, oy, dw, dh), img)
+        p.setPen(QPen(QColor(50, 80, 110), 2))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(ox, oy, dw, dh)
+        p.end()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self._drag_which = self._hit(e.position().toPoint())
+
+    def mouseMoveEvent(self, e):
+        if not self._drag_which:
+            return
+        fx, fy, fw, fh = self._content_frame()
+        nx = (e.position().x() - fx) / max(1, fw)
+        ny = (e.position().y() - fy) / max(1, fh)
+        nx = max(0.02, min(0.98, nx))
+        ny = max(0.02, min(0.98, ny))
+        c = self.controller
+        which = self._drag_which
+        if which == "name":
+            try:
+                nx, ny = clamp_norm_pos(c.weekday_text(), int(getattr(c, "weekday_font_size", 120)), nx, ny)
+            except Exception:
+                pass
+            c.pos_weekday = (nx, ny)
+        elif which == "date":
+            try:
+                nx, ny = clamp_norm_pos(c.weekday_date_text(), int(getattr(c, "weekday_date_size", 56)), nx, ny)
+            except Exception:
+                pass
+            c.pos_weekday_date = (nx, ny)
+        elif which == "time":
+            try:
+                nx, ny = clamp_norm_pos(c.clock_text(), int(getattr(c, "weekday_time_size", 64)), nx, ny)
+            except Exception:
+                pass
+            c.pos_weekday_time = (nx, ny)
+        elif which == "text":
+            try:
+                nx, ny = clamp_norm_pos(
+                    getattr(c, "weekday_text_content", "") or " ",
+                    int(getattr(c, "weekday_text_font", 48) or 48),
+                    nx, ny,
+                )
+            except Exception:
+                pass
+            c.pos_weekday_text = (nx, ny)
+        try:
+            for w in c.weekday_outputs.values():
+                w.update()
+        except Exception:
+            pass
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        self._drag_which = None
+
+    def wheelEvent(self, e):
+        c = self.controller
+        delta = 6 if e.angleDelta().y() > 0 else -6
+        which = self._hit(e.position().toPoint()) if hasattr(e, "position") else None
+        if which == "date":
+            c.weekday_date_size = max(16, min(300, int(getattr(c, "weekday_date_size", 56)) + delta))
+            try:
+                c.spin_weekday_date_size.blockSignals(True)
+                c.spin_weekday_date_size.setValue(c.weekday_date_size)
+                c.spin_weekday_date_size.blockSignals(False)
+            except Exception:
+                pass
+        elif which == "time":
+            c.weekday_time_size = max(16, min(300, int(getattr(c, "weekday_time_size", 64)) + delta))
+            try:
+                c.spin_weekday_time_size.blockSignals(True)
+                c.spin_weekday_time_size.setValue(c.weekday_time_size)
+                c.spin_weekday_time_size.blockSignals(False)
+            except Exception:
+                pass
+        elif which == "text":
+            c.weekday_text_font = max(16, min(300, int(getattr(c, "weekday_text_font", 48)) + delta))
+            try:
+                c.spin_weekday_text_font.blockSignals(True)
+                c.spin_weekday_text_font.setValue(c.weekday_text_font)
+                c.spin_weekday_text_font.blockSignals(False)
+            except Exception:
+                pass
+        else:
+            c.weekday_font_size = max(24, min(900, int(getattr(c, "weekday_font_size", 120)) + delta))
+            try:
+                c.spin_weekday_size.blockSignals(True)
+                c.spin_weekday_size.setValue(c.weekday_font_size)
+                c.spin_weekday_size.blockSignals(False)
+            except Exception:
+                pass
+        try:
+            c._weekday_style()
+        except Exception:
+            pass
+        try:
+            c._weekday_compose()
+        except Exception:
+            pass
+        self.update()
+        e.accept()
+
+
+
+
+
+def letterbox_1080(painter, window_w, window_h):
+    """Retorna (ox, oy, dw, dh) para desenhar conteúdo 1920×1080 dentro da janela (fit)."""
+    ar = CANVAS_W / float(CANVAS_H)
+    if window_w / max(1, window_h) > ar:
+        dh = window_h
+        dw = int(dh * ar)
+    else:
+        dw = window_w
+        dh = int(dw / ar)
+    ox = (window_w - dw) // 2
+    oy = (window_h - dh) // 2
+    return ox, oy, dw, dh
+
+
+def place_1080(window_w, window_h, mode="fit"):
+    """Posiciona canvas 1920×1080 no monitor.
+    mode='fit' → letterbox (proporção)
+    mode='stretch' → preenche tela inteira (pode distorcer)
+    mode='fill' → cover (corta bordas, sem faixas)
+    """
+    mode = (mode or "fit").lower().strip()
+    ww, hh = max(1, int(window_w)), max(1, int(window_h))
+    ar = CANVAS_W / float(CANVAS_H)
+    if mode == "stretch":
+        return 0, 0, ww, hh
+    if mode == "fill":
+        # cover: preenche e corta
+        if ww / float(hh) < ar:
+            dh = hh
+            dw = int(dh * ar)
+        else:
+            dw = ww
+            dh = int(dw / ar)
+        ox = (ww - dw) // 2
+        oy = (hh - dh) // 2
+        return ox, oy, dw, dh
+    # fit (letterbox)
+    if ww / float(hh) > ar:
+        dh = hh
+        dw = int(dh * ar)
+    else:
+        dw = ww
+        dh = int(dw / ar)
+    ox = (ww - dw) // 2
+    oy = (hh - dh) // 2
+    return ox, oy, dw, dh
+
+
+def _font_1080(font_px, family="Segoe UI", bold=True, italic=False, underline=False):
+    """Fonte do canvas 1080p com família, estilos e nitidez."""
+    fam = str(family or "Segoe UI") or "Segoe UI"
+    f = QFont(fam)
+    # fallback se a família não existir no PC
+    try:
+        if not QFont(fam).exactMatch():
+            f = QFont("Segoe UI")
+            if not f.exactMatch():
+                f = QFont("Arial")
+    except Exception:
+        pass
+    f.setBold(bool(bold))
+    f.setItalic(bool(italic))
+    f.setUnderline(bool(underline))
+    f.setPixelSize(max(12, int(font_px)))
+    try:
+        f.setStyleStrategy(QFont.PreferAntialias)
+        f.setHintingPreference(QFont.PreferFullHinting)
+    except Exception:
+        pass
+    return f
+
+
+def text_size_1080(text, font_px, canvas_w=CANVAS_W, margin_px=32,
+                   family="Segoe UI", bold=True, italic=False, underline=False):
+    """Largura/altura do bloco de texto (com quebra de linha e parágrafos)."""
+    text = str(text or "")
+    if not text.strip():
+        fm = QFontMetrics(_font_1080(font_px, family=family, bold=bold, italic=italic, underline=underline))
+        return 1, max(1, fm.height())
+    max_w = max(80, int(canvas_w) - 2 * int(margin_px))
+    lines = wrap_text_lines(text, font_px, max_w, family=family, bold=bold, italic=italic, underline=underline)
+    fm = QFontMetrics(_font_1080(font_px, family=family, bold=bold, italic=italic, underline=underline))
+    line_h = fm.height() + max(4, int(font_px * 0.12))
+    block_w = 0
+    for ln in lines:
+        block_w = max(block_w, fm.horizontalAdvance(ln) if ln else 0)
+    block_w = min(max_w, max(block_w, 40))
+    block_h = line_h * max(1, len(lines))
+    return max(1, block_w), max(1, block_h)
+
+
+def clamp_norm_pos(text, font_px, nx, ny, canvas_w=CANVAS_W, canvas_h=CANVAS_H, margin_px=0):
+    """Centro (nx,ny): bloco inteiro dentro do canvas; margin=0 permite tocar as extremidades."""
+    try:
+        margin_px = max(0, int(margin_px))
+    except Exception:
+        margin_px = 0
+    # margin_px=0 deve permanecer 0 (não usar "or 8" — 0 é válido)
+    tw, th = text_size_1080(text, font_px, canvas_w, margin_px)
+    tw = min(float(tw), float(canvas_w))
+    th = min(float(th), float(canvas_h))
+    half_w = tw / 2.0
+    half_h = th / 2.0
+    min_cx = margin_px + half_w
+    max_cx = canvas_w - margin_px - half_w
+    min_cy = margin_px + half_h
+    max_cy = canvas_h - margin_px - half_h
+    if min_cx > max_cx:
+        nx = 0.5
+    else:
+        cx = float(nx) * canvas_w
+        cx = max(min_cx, min(max_cx, cx))
+        nx = cx / float(canvas_w)
+    if min_cy > max_cy:
+        ny = 0.5
+    else:
+        cy = float(ny) * canvas_h
+        cy = max(min_cy, min(max_cy, cy))
+        ny = cy / float(canvas_h)
+    return nx, ny
+
+
+def draw_overlay_text_1080(
+    painter, text, color, font_px, nx, ny,
+    canvas_w=CANVAS_W, canvas_h=CANVAS_H,
+    family="Segoe UI", bold=True, italic=False, underline=False, align="center",
+):
+    """Texto multi-linha com fonte/estilo (negrito, itálico, sublinhado, alinhamento).
+    margin=0 permite posicionar até as extremidades da janela 1080p."""
+    text = str(text or "")
+    if not text.strip():
+        return
+    margin = 0
+    max_w = max(80, canvas_w - 2 * max(margin, 8))
+    font = _font_1080(font_px, family=family, bold=bold, italic=italic, underline=underline)
+    painter.setFont(font)
+    fm = painter.fontMetrics()
+    lines = wrap_text_lines(
+        text, font_px, max_w, family=family, bold=bold, italic=italic, underline=underline
+    )
+    line_h = fm.height() + max(4, int(font_px * 0.12))
+    block_h = line_h * max(1, len(lines))
+    block_w = 0
+    for ln in lines:
+        block_w = max(block_w, fm.horizontalAdvance(ln) if ln else 0)
+    block_w = min(max_w, max(block_w, 40))
+    cx = float(nx) * canvas_w
+    cy = float(ny) * canvas_h
+    x0 = int(cx - block_w / 2)
+    y0 = int(cy - block_h / 2)
+    if block_w >= canvas_w:
+        x0 = (canvas_w - block_w) // 2
+    else:
+        x0 = max(0, min(canvas_w - block_w, x0))
+    if block_h >= canvas_h:
+        y0 = (canvas_h - block_h) // 2
+    else:
+        y0 = max(0, min(canvas_h - block_h, y0))
+    painter.setPen(QColor(color))
+    y = y0
+    align = (align or "center").lower()
+    for ln in lines:
+        tw = fm.horizontalAdvance(ln) if ln else 0
+        if align == "left":
+            tx = x0
+        elif align == "right":
+            tx = x0 + block_w - tw
+        else:
+            tx = x0 + (block_w - tw) // 2
+        painter.drawText(tx, y + fm.ascent(), ln)
+        y += line_h
+
+
+
+
+def wrap_text_lines(text, font_px, max_width_px, family="Segoe UI", bold=True, italic=False, underline=False):
+    """Quebra texto em linhas (parágrafos) para caber em max_width_px."""
+    font = _font_1080(font_px, family=family, bold=bold, italic=italic, underline=underline)
+    fm = QFontMetrics(font)
+    lines = []
+    for para in str(text or "").replace("\r\n", "\n").split("\n"):
+        para = para.strip() if para.strip() or lines else para
+        if not para:
+            lines.append("")
+            continue
+        words = para.split()
+        cur = ""
+        for w in words:
+            trial = (cur + " " + w).strip()
+            if fm.horizontalAdvance(trial) <= max_width_px:
+                cur = trial
+            else:
+                if cur:
+                    lines.append(cur)
+                # palavra maior que a largura: corta
+                if fm.horizontalAdvance(w) > max_width_px:
+                    chunk = ""
+                    for ch in w:
+                        if fm.horizontalAdvance(chunk + ch) <= max_width_px:
+                            chunk += ch
+                        else:
+                            if chunk:
+                                lines.append(chunk)
+                            chunk = ch
+                    cur = chunk
+                else:
+                    cur = w
+        if cur:
+            lines.append(cur)
+    return lines if lines else [""]
+
+
+def draw_aviso_block_1080(painter, text, color, font_px, nx, ny, canvas_w=CANVAS_W, canvas_h=CANVAS_H):
+    """Aviso multi-linha (parágrafos) centrado, com clamp nas bordas 1080p."""
+    text = str(text or "").strip()
+    if not text:
+        return
+    margin = 32
+    max_w = max(80, canvas_w - 2 * margin)
+    font = _font_1080(font_px)
+    painter.setFont(font)
+    fm = painter.fontMetrics()
+    lines = wrap_text_lines(text, font_px, max_w)
+    line_h = fm.height() + max(4, int(font_px * 0.12))
+    block_h = line_h * max(1, len(lines))
+    # largura real do bloco
+    block_w = 0
+    for ln in lines:
+        block_w = max(block_w, fm.horizontalAdvance(ln) if ln else 0)
+    block_w = min(max_w, max(block_w, 40))
+    cx = float(nx) * canvas_w
+    cy = float(ny) * canvas_h
+    x0 = int(cx - block_w / 2)
+    y0 = int(cy - block_h / 2)
+    x0 = max(margin, min(canvas_w - margin - block_w, x0))
+    y0 = max(margin, min(canvas_h - margin - block_h, y0))
+    # sem caixa/sombra translúcida — só o texto sobre o fundo da cena
+    painter.setPen(QColor(color))
+    y = y0
+    for ln in lines:
+        tw = fm.horizontalAdvance(ln) if ln else 0
+        painter.drawText(x0 + (block_w - tw) // 2, y + fm.ascent(), ln)
+        y += line_h
+
+
+def aviso_block_size(text, font_px, canvas_w=CANVAS_W):
+    margin = 32
+    max_w = max(80, canvas_w - 2 * margin)
+    lines = wrap_text_lines(text, font_px, max_w)
+    fm = QFontMetrics(_font_1080(font_px))
+    line_h = fm.height() + max(4, int(font_px * 0.12))
+    block_h = line_h * max(1, len(lines))
+    block_w = 0
+    for ln in lines:
+        block_w = max(block_w, fm.horizontalAdvance(ln) if ln else 0)
+    return min(max_w, max(block_w, 40)), block_h
+
+
+def clamp_aviso_pos(text, font_px, nx, ny, canvas_w=CANVAS_W, canvas_h=CANVAS_H):
+    """Aviso: pode tocar as bordas sem vazar."""
+    return clamp_norm_pos(text, font_px, nx, ny, canvas_w, canvas_h, margin_px=0)
+
+def crop_image_to_aspect(img, ar_w, ar_h):
+    """Recorte central (cópia) — use source_rect_for_aspect no paint de vídeo ao vivo."""
+    if img is None or img.isNull():
+        return img
+    r = source_rect_for_aspect(img.width(), img.height(), ar_w, ar_h)
+    try:
+        return img.copy(r)
+    except Exception:
+        return img
+
+
+def source_rect_for_aspect(iw, ih, ar_w, ar_h):
+    """Retângulo de origem centrado na proporção pedida — SEM copiar pixels."""
+    iw, ih = max(1, int(iw)), max(1, int(ih))
+    target = float(ar_w) / float(max(1, ar_h))
+    src_ar = iw / float(ih)
+    if abs(src_ar - target) < 0.02:
+        return QRect(0, 0, iw, ih)
+    if src_ar > target:
+        nw = max(1, int(ih * target))
+        x = (iw - nw) // 2
+        return QRect(x, 0, nw, ih)
+    nh = max(1, int(iw / target))
+    y = (ih - nh) // 2
+    return QRect(0, y, iw, nh)
+
+
+def draw_shaped_media(painter, src, shape, scale, pos, canvas_w, canvas_h, is_qimage=True):
+    """Desenha mídia com formato (full/circle/square/vertical) sem copiar frames."""
+    if src is None:
+        return
+    try:
+        if src.isNull():
+            return
+    except Exception:
+        return
+    shape = (shape or "full").lower()
+    iw, ih = max(1, src.width()), max(1, src.height())
+    if shape == "vertical":
+        src_r = source_rect_for_aspect(iw, ih, 9, 16)
+    elif shape in ("square", "circle"):
+        src_r = source_rect_for_aspect(iw, ih, 1, 1)
+    else:
+        src_r = QRect(0, 0, iw, ih)
+    pw, ph = max(1, src_r.width()), max(1, src_r.height())
+    sc = _clamp_shape_scale(scale)
+    rect = camera_dest_rect(pw, ph, shape, sc, pos, canvas_w, canvas_h)
+    painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+    if shape == "circle":
+        painter.save()
+        path = QPainterPath()
+        path.addEllipse(QRectF(rect))
+        painter.setClipPath(path)
+        if is_qimage:
+            painter.drawImage(rect, src, src_r)
+        else:
+            painter.drawPixmap(rect, src, src_r)
+        painter.restore()
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(QColor(255, 255, 255, 200), 3))
+        painter.drawEllipse(rect)
+    else:
+        if is_qimage:
+            painter.drawImage(rect, src, src_r)
+        else:
+            painter.drawPixmap(rect, src, src_r)
+        if shape in ("square", "vertical"):
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(QColor(255, 255, 255, 90), 2))
+            painter.drawRoundedRect(rect, 10, 10)
+
+
+def _clamp_shape_scale(scale):
+    """Zoom amplo: ~6% até preencher a tela e close-up."""
+    try:
+        return max(0.06, min(3.0, float(scale or 1.0)))
+    except Exception:
+        return 1.0
+
+
+def camera_dest_rect(pw, ph, shape, scale, pos, canvas_w, canvas_h):
+    """Retângulo de destino no canvas 1080p — scale alto preenche a tela."""
+    nx, ny = pos if pos else (0.5, 0.5)
+    scale = _clamp_shape_scale(scale)
+    shape = (shape or "full").lower()
+    if shape == "vertical":
+        dh = int(canvas_h * 1.0 * scale)
+        dw = int(dh * 9 / 16)
+    elif shape in ("square", "circle"):
+        side = int(min(canvas_w, canvas_h) * 1.0 * scale)
+        dw = dh = side
+    else:
+        ar = pw / float(max(1, ph))
+        if canvas_w / float(max(1, canvas_h)) > ar:
+            dh = int(canvas_h * scale)
+            dw = int(dh * ar)
+        else:
+            dw = int(canvas_w * scale)
+            dh = int(dw / ar)
+    dw = max(8, min(int(dw), int(canvas_w * 1.35)))
+    dh = max(8, min(int(dh), int(canvas_h * 1.35)))
+    cx = float(nx) * canvas_w
+    cy = float(ny) * canvas_h
+    x = int(cx - dw / 2)
+    y = int(cy - dh / 2)
+    if dw >= canvas_w:
+        x = max(int(canvas_w - dw), min(0, x))
+    else:
+        x = max(0, min(canvas_w - dw, x))
+    if dh >= canvas_h:
+        y = max(int(canvas_h - dh), min(0, y))
+    else:
+        y = max(0, min(canvas_h - dh, y))
+    return QRect(x, y, dw, dh)
+
+
+def camera_size_for_shape(shape, scale, canvas_w=CANVAS_W, canvas_h=CANVAS_H, frame_ar=16/9):
+    """Tamanho real (dw, dh) igual ao usado em camera_dest_rect."""
+    scale = _clamp_shape_scale(scale)
+    shape = (shape or "full").lower()
+    if shape == "vertical":
+        dh = int(canvas_h * 1.0 * scale)
+        dw = int(dh * 9 / 16)
+    elif shape in ("square", "circle"):
+        side = int(min(canvas_w, canvas_h) * 1.0 * scale)
+        dw = dh = side
+    else:
+        ar = max(0.1, float(frame_ar or (16 / 9)))
+        if canvas_w / float(max(1, canvas_h)) > ar:
+            dh = int(canvas_h * scale)
+            dw = int(dh * ar)
+        else:
+            dw = int(canvas_w * scale)
+            dh = int(dw / ar)
+    dw = max(8, min(int(dw), int(canvas_w * 1.35)))
+    dh = max(8, min(int(dh), int(canvas_h * 1.35)))
+    return dw, dh
+
+
+def clamp_camera_norm(nx, ny, scale, shape, frame_ar=16/9, canvas_w=CANVAS_W, canvas_h=CANVAS_H):
+    """Centro normalizado: movimento livre até as bordas (e pan no close-up)."""
+    dw, dh = camera_size_for_shape(shape, scale, canvas_w, canvas_h, frame_ar)
+    # no close-up (maior que a tela) permite pan; senão só até a borda
+    if dw >= canvas_w:
+        min_cx = canvas_w - dw / 2.0
+        max_cx = dw / 2.0
+        if min_cx > max_cx:
+            min_cx, max_cx = max_cx, min_cx
+        cx = float(nx) * canvas_w
+        cx = max(min_cx, min(max_cx, cx))
+        nx = cx / float(canvas_w)
+    else:
+        min_cx = dw / 2.0
+        max_cx = canvas_w - dw / 2.0
+        cx = float(nx) * canvas_w
+        cx = max(min_cx, min(max_cx, cx))
+        nx = cx / float(canvas_w)
+    if dh >= canvas_h:
+        min_cy = canvas_h - dh / 2.0
+        max_cy = dh / 2.0
+        if min_cy > max_cy:
+            min_cy, max_cy = max_cy, min_cy
+        cy = float(ny) * canvas_h
+        cy = max(min_cy, min(max_cy, cy))
+        ny = cy / float(canvas_h)
+    else:
+        min_cy = dh / 2.0
+        max_cy = canvas_h - dh / 2.0
+        cy = float(ny) * canvas_h
+        cy = max(min_cy, min(max_cy, cy))
+        ny = cy / float(canvas_h)
+    return nx, ny
+
+
+def clamp_rect_inside(x, y, dw, dh, canvas_w, canvas_h):
+    """Garante que o retângulo fique inteiro dentro do canvas (não vaza)."""
+    dw = max(1, int(dw))
+    dh = max(1, int(dh))
+    if dw >= canvas_w:
+        x = (canvas_w - dw) // 2
+    else:
+        x = max(0, min(canvas_w - dw, int(x)))
+    if dh >= canvas_h:
+        y = (canvas_h - dh) // 2
+    else:
+        y = max(0, min(canvas_h - dh, int(y)))
+    return x, y, dw, dh
+
+
+def clamp_layer_norm(nx, ny, scale, ar, canvas_w=CANVAS_W, canvas_h=CANVAS_H):
+    """Centro normalizado: toca bordas/cantos sem vazar."""
+    scale = max(0.08, min(2.0, float(scale or 0.5)))
+    ar = max(0.05, float(ar or 1.0))
+    if canvas_w / float(max(1, canvas_h)) > ar:
+        dh = canvas_h * scale
+        dw = dh * ar
+    else:
+        dw = canvas_w * scale
+        dh = dw / ar
+    dw = min(float(dw), float(canvas_w))
+    dh = min(float(dh), float(canvas_h))
+    if dw >= canvas_w - 0.5:
+        nx = 0.5
+    else:
+        min_cx = dw / 2.0
+        max_cx = canvas_w - dw / 2.0
+        cx = max(min_cx, min(max_cx, float(nx) * canvas_w))
+        nx = cx / float(canvas_w)
+    if dh >= canvas_h - 0.5:
+        ny = 0.5
+    else:
+        min_cy = dh / 2.0
+        max_cy = canvas_h - dh / 2.0
+        cy = max(min_cy, min(max_cy, float(ny) * canvas_h))
+        ny = cy / float(canvas_h)
+    return nx, ny
+
+
+
+class CaptureStage:
+    """Estado da cena de captura 1920×1080 (câmera, fundo, overlays)."""
+
+    def __init__(self):
+        self.bg_color = QColor(0, 0, 0)
+        self.bg_kind = "color"          # color | image | video | gif | slideshow
+        self.bg_path = None
+        self.bg_playing = False
+        self.bg_pos = (0.5, 0.5)
+        self.bg_scale = 1.0
+        self.image = None               # QPixmap fundo
+        self.image2 = None              # QPixmap mídia 2
+        self.show_image = True
+        self.show_image2 = True
+        self.video_frame = None         # QImage fundo vídeo
+        self.video_frame2 = None
+        self.camera_on = False
+        self.camera_frame = None        # QImage
+        self.show_camera = True
+        self.cam_shape = "full"         # full | circle | square | vertical
+        self.bg_shape = "full"          # formato do vídeo/imagem de fundo
+        self.vid2_shape = "full"        # formato do vídeo/imagem sobre
+        self.media_pos = (0.78, 0.72)
+        self.media_scale = 0.42
+        self.vid2_pos = (0.80, 0.75)
+        self.vid2_scale = 0.40
+        self.vid2_path = None
+        self.vid2_playing = False
+        self.overlay_crono = True
+        self.overlay_clock = True
+        # slideshow
+        self.slide_paths = []
+        self.slide_index = 0
+        self.slide_interval = 5
+        self.slide_running = False
+        self.slide_frame = None
+        self.slide_prev = None
+        self.slide_fade = True
+        self.slide_fade_ms = 600
+        self.slide_fading = False
+        self.slide_cache = {}
+        # fila de vídeo sobre
+        self.vid_queue = []
+        self.vid_queue_index = 0
+        self.vid_queue_mode = "one"     # one | seq | loop
+
+
+class CapturePreview(QWidget):
+    """PVW da captura + overlays (preview da cena 1080p).
+    Arrastar/scroll aqui ajusta SÓ o overlay da captura (independente do telão crono).
+    """
+
+    def __init__(self, controller, parent=None):
+        super().__init__(parent)
+        self.controller = controller
+        self.setMinimumSize(200, 180)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setStyleSheet("background:#0A0E14; border:1px solid #3A6080; border-radius:8px;")
+        self.setCursor(Qt.SizeAllCursor)
+        self.setToolTip(
+            "CAPTURA + FUNDO (mouse)\n"
+            "• Clique no vídeo 1 ou 2 = play/pause daquele vídeo\n"
+            "• Arrastar câmera = move livre até os cantos\n"
+            "• Scroll na câmera = tamanho\n"
+            "• Arrastar/scroll no vídeo = posição/tamanho\n"
+            "• Scroll no cronômetro/relógio = fonte"
+        )
+        self._drag_which = None
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)  # ~30 fps PVW — vídeo mais fluido
+        self._timer.timeout.connect(self._safe_tick)
+        self._timer.start()
+        self._tick_busy = False
+
+    def _frame(self):
+        W, H = max(1, self.width()), max(1, self.height())
+        ar = CANVAS_W / float(CANVAS_H)
+        if W / float(H) > ar:
+            fh = H
+            fw = int(fh * ar)
+        else:
+            fw = W
+            fh = int(fw / ar)
+        return (W - fw) // 2, (H - fh) // 2, fw, fh
+
+    def _hit(self, pos):
+        """Retorna 'crono' | 'clock' | 'media' | None."""
+        c = self.controller
+        fx, fy, fw, fh = self._frame()
+        scale = fw / float(CANVAS_W)
+        # overlays primeiro (prioridade de clique)
+        items = []
+        if c.capture.overlay_crono:
+            items.append(("crono", c.crono_text_cap(), c.font_crono_cap, c.pos_crono_cap))
+        if c.capture.overlay_clock and c.show_clock:
+            items.append(("clock", c.clock_text(), c.font_clock_cap, c.pos_clock_cap))
+        if getattr(c, "footer_cap_active", False) and (getattr(c, "footer_cap_text", "") or "").strip():
+            items.append(("footer_cap", c.footer_cap_text, c.footer_cap_font, c.pos_footer_cap))
+        for which, text, size, npos in items:
+            if not text:
+                continue
+            ps = max(8, int(size * scale))
+            fm = QFontMetrics(QFont("Segoe UI", ps, QFont.Bold))
+            tw, th = fm.horizontalAdvance(text), fm.height()
+            cx = fx + int(npos[0] * fw)
+            cy = fy + int(npos[1] * fh)
+            r = QRect(cx - tw // 2 - 12, cy - th // 2 - 12, tw + 24, th + 24)
+            if r.contains(pos):
+                return which
+        # área da mídia (câmera/imagem)
+        try:
+            stage = c.capture
+            has_media = (
+                (stage.camera_on and stage.camera_frame is not None and not stage.camera_frame.isNull())
+                or (stage.image is not None and not stage.image.isNull())
+            )
+            if has_media:
+                stage = c.capture
+                mscale = float(getattr(stage, "media_scale", 1.0) or 1.0)
+                nx, ny = getattr(stage, "media_pos", (0.5, 0.5))
+                shape = str(getattr(stage, "cam_shape", "full") or "full")
+                cam_on = stage.camera_on and stage.camera_frame is not None and not stage.camera_frame.isNull()
+                if cam_on:
+                    fr = stage.camera_frame
+                    r1080 = camera_dest_rect(
+                        max(1, fr.width()), max(1, fr.height()),
+                        shape, mscale, (nx, ny), CANVAS_W, CANVAS_H,
+                    )
+                    sx = fw / float(CANVAS_W)
+                    sy = fh / float(CANVAS_H)
+                    r = QRect(
+                        fx + int(r1080.x() * sx),
+                        fy + int(r1080.y() * sy),
+                        max(20, int(r1080.width() * sx)),
+                        max(20, int(r1080.height() * sy)),
+                    )
+                else:
+                    mw = int(fw * min(1.0, mscale))
+                    mh = int(fh * min(1.0, mscale))
+                    mcx = fx + int(nx * fw)
+                    mcy = fy + int(ny * fh)
+                    r = QRect(mcx - mw // 2, mcy - mh // 2, mw, mh)
+                if r.contains(pos):
+                    return "media"
+            # 2º vídeo/imagem — hit "video2" (play independente)
+            vf2 = getattr(stage, "video_frame2", None)
+            img2 = getattr(stage, "image2", None)
+            src2 = None
+            try:
+                if vf2 is not None and not vf2.isNull():
+                    src2 = vf2
+                elif img2 is not None and not img2.isNull():
+                    src2 = img2
+            except Exception:
+                src2 = img2
+            if src2 is not None and not src2.isNull() and getattr(stage, "show_image2", True):
+                sc = max(0.06, min(3.0, float(getattr(stage, "vid2_scale", 0.4) or 0.4)))
+                nx, ny = getattr(stage, "vid2_pos", (0.8, 0.75))
+                pw, ph = max(1, src2.width()), max(1, src2.height())
+                ar = pw / float(ph)
+                if fw / float(max(1, fh)) > ar:
+                    mh = max(16, int(fh * sc))
+                    mw = max(16, int(mh * ar))
+                else:
+                    mw = max(16, int(fw * sc))
+                    mh = max(16, int(mw / ar))
+                mcx = fx + int(float(nx) * fw)
+                mcy = fy + int(float(ny) * fh)
+                r2 = QRect(mcx - mw // 2, mcy - mh // 2, mw, mh)
+                if r2.contains(pos):
+                    return "video2"
+            # vídeo 1 (fundo) — hit "video1"
+            kind = str(getattr(stage, "bg_kind", "") or "")
+            vf = getattr(stage, "video_frame", None)
+            has_v1 = kind in ("video", "gif") and (
+                (vf is not None and not vf.isNull())
+                or (stage.image is not None and not stage.image.isNull())
+            )
+            if has_v1:
+                src = vf if (vf is not None and not vf.isNull()) else stage.image
+                sc = max(0.08, min(1.5, float(getattr(stage, "bg_scale", 1.0) or 1.0)))
+                nx, ny = getattr(stage, "bg_pos", (0.5, 0.5))
+                pw, ph = max(1, src.width()), max(1, src.height())
+                ar = pw / float(ph)
+                if fw / float(max(1, fh)) > ar:
+                    mh = max(16, int(fh * sc))
+                    mw = max(16, int(mh * ar))
+                else:
+                    mw = max(16, int(fw * sc))
+                    mh = max(16, int(mw / ar))
+                mcx = fx + int(float(nx) * fw)
+                mcy = fy + int(float(ny) * fh)
+                r1 = QRect(mcx - mw // 2, mcy - mh // 2, mw, mh)
+                if r1.contains(pos):
+                    return "video1"
+            if stage.image is not None and not stage.image.isNull():
+                return "bg"
+        except Exception:
+            pass
+        return None
+
+    def _watermark_rect(self):
+        """Botão discreto ▶/⏸ no canto do PVW captura (só vídeo/GIF)."""
+        kind = str(getattr(self.controller.capture, "bg_kind", "image") or "image")
+        if kind not in ("video", "gif"):
+            return None
+        fx, fy, fw, fh = self._frame()
+        s = max(26, min(40, fh // 14))
+        return QRect(fx + 10, fy + fh - s - 10, s, s)
+
+    def _watermark_hit(self, pos):
+        r = self._watermark_rect()
+        return r is not None and r.contains(pos)
+
+    def mousePressEvent(self, e):
+        if e.button() != Qt.LeftButton:
+            return
+        pos = e.position().toPoint() if hasattr(e, "position") else e.pos()
+        if self._watermark_hit(pos):
+            try:
+                self.controller._toggle_video1_play()
+            except Exception:
+                pass
+            self._drag_which = None
+            self.update()
+            return
+        which = self._hit(pos)
+        self._drag_which = which
+        self._press_pos = pos
+        self._dragged = False
+        self._pending_cap_adj = None
+        self._pending_video_toggle = None
+        if which in ("video1", "video2"):
+            self._pending_video_toggle = which
+        if which == "crono":
+            c = self.controller
+            fx, fy, fw, fh = self._frame()
+            cx = fx + int(c.pos_crono_cap[0] * fw)
+            cy = fy + int(c.pos_crono_cap[1] * fh)
+            delta = 1 if pos.y() < cy else -1
+            unit = 60 if pos.x() < cx else 1
+            self._pending_cap_adj = (delta, unit)
+
+    def mouseMoveEvent(self, e):
+        if not self._drag_which:
+            return
+        pos = e.position().toPoint() if hasattr(e, "position") else e.pos()
+        if hasattr(self, "_press_pos") and self._press_pos is not None:
+            if abs(pos.x() - self._press_pos.x()) + abs(pos.y() - self._press_pos.y()) > 6:
+                self._dragged = True
+        fx, fy, fw, fh = self._frame()
+        if fw < 1 or fh < 1:
+            return
+        nx = (pos.x() - fx) / float(fw)
+        ny = (pos.y() - fy) / float(fh)
+        c = self.controller
+        if self._drag_which == "crono":
+            nx, ny = clamp_norm_pos(c.crono_text_cap(), c.font_crono_cap, nx, ny)
+            c.pos_crono_cap = (nx, ny)
+        elif self._drag_which == "clock":
+            nx, ny = clamp_norm_pos(c.clock_text(), c.font_clock_cap, nx, ny)
+            c.pos_clock_cap = (nx, ny)
+        elif self._drag_which == "media":
+            s = float(getattr(c.capture, "media_scale", 0.42) or 0.42)
+            shape = str(getattr(c.capture, "cam_shape", "full") or "full").lower()
+            fr = getattr(c.capture, "camera_frame", None)
+            if fr is not None and not fr.isNull():
+                frame_ar = max(0.1, fr.width() / float(max(1, fr.height())))
+            else:
+                frame_ar = 16 / 9
+            nx, ny = clamp_camera_norm(nx, ny, s, shape, frame_ar)
+            c.capture.media_pos = (nx, ny)
+        elif self._drag_which in ("media2", "video2"):
+            s = float(getattr(c.capture, "vid2_scale", 0.5) or 0.5)
+            shape2 = str(getattr(c.capture, "vid2_shape", "full") or "full").lower()
+            src = getattr(c.capture, "video_frame2", None) or getattr(c.capture, "image2", None)
+            if src is not None and not src.isNull():
+                ar = max(0.1, src.width() / float(max(1, src.height())))
+            else:
+                ar = 16 / 9
+            if shape2 in ("circle", "square", "vertical"):
+                nx, ny = clamp_camera_norm(nx, ny, s, shape2, ar)
+            else:
+                nx, ny = clamp_layer_norm(nx, ny, s, ar)
+            c.capture.vid2_pos = (nx, ny)
+        elif self._drag_which in ("bg", "video1"):
+            s = float(getattr(c.capture, "bg_scale", 1.0) or 1.0)
+            shape_v = str(getattr(c.capture, "bg_shape", "full") or "full").lower()
+            src = getattr(c.capture, "video_frame", None) or getattr(c.capture, "image", None)
+            if src is not None and not src.isNull():
+                ar = max(0.1, src.width() / float(max(1, src.height())))
+            else:
+                ar = 16 / 9
+            if shape_v in ("circle", "square", "vertical"):
+                nx, ny = clamp_camera_norm(nx, ny, s, shape_v, ar)
+            else:
+                nx, ny = clamp_layer_norm(nx, ny, s, ar)
+            c.capture.bg_pos = (nx, ny)
+        elif self._drag_which == "footer_cap":
+            nx, ny = clamp_norm_pos(
+                getattr(c, "footer_cap_text", "") or " ",
+                int(getattr(c, "footer_cap_font", 42) or 42),
+                nx, ny,
+            )
+            c.pos_footer_cap = (nx, ny)
+        self.update()
+        try:
+            for w in c.capture_outputs.values():
+                w.update()
+        except Exception:
+            pass
+
+    def mouseReleaseEvent(self, e):
+        # clique simples: cronômetro OU play/pause independente do vídeo clicado
+        if not getattr(self, "_dragged", False):
+            if (
+                getattr(self, "_pending_cap_adj", None)
+                and self._drag_which == "crono"
+            ):
+                delta, unit = self._pending_cap_adj
+                c = self.controller
+                c.total_seconds_cap = max(
+                    0, min(359999, int(c.total_seconds_cap) + delta * unit)
+                )
+                # limpa esgotado se usuário ajusta tempo
+                try:
+                    c.expired_cap_active = False
+                    c.overtime_running_cap = False
+                    c.overtime_seconds_cap = 0.0
+                except Exception:
+                    pass
+                try:
+                    c.atualizar_texto_cronometro_cap()
+                except Exception:
+                    pass
+                try:
+                    c._update_vidq_total_label()
+                except Exception:
+                    pass
+                self.update()
+                try:
+                    for w in c.capture_outputs.values():
+                        w.update()
+                except Exception:
+                    pass
+            elif getattr(self, "_pending_video_toggle", None) == "video1":
+                try:
+                    self.controller._toggle_video1_play()
+                except Exception:
+                    pass
+                self.update()
+            elif getattr(self, "_pending_video_toggle", None) == "video2":
+                try:
+                    self.controller._toggle_video2_play()
+                except Exception:
+                    pass
+                self.update()
+        self._pending_cap_adj = None
+        self._pending_video_toggle = None
+        self._drag_which = None
+        self._press_pos = None
+        self._dragged = False
+
+    def wheelEvent(self, event):
+        c = self.controller
+        delta = 1 if event.angleDelta().y() > 0 else -1
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        which = self._hit(pos)
+        if which == "crono":
+            # scroll no número: tamanho da fonte do cronômetro da captura
+            c.font_crono_cap = max(24, min(900, int(c.font_crono_cap) + delta * 8))
+            try:
+                nx, ny = clamp_norm_pos(c.crono_text_cap(), c.font_crono_cap, *c.pos_crono_cap)
+                c.pos_crono_cap = (nx, ny)
+            except Exception:
+                pass
+        elif which == "clock":
+            c.font_clock_cap = max(24, min(900, int(c.font_clock_cap) + delta * 8))
+            try:
+                nx, ny = clamp_norm_pos(c.clock_text(), c.font_clock_cap, *c.pos_clock_cap)
+                c.pos_clock_cap = (nx, ny)
+            except Exception:
+                pass
+        elif which == "footer_cap":
+            c.footer_cap_font = max(16, min(300, int(c.footer_cap_font) + delta * 4))
+            try:
+                nx, ny = clamp_norm_pos(
+                    c.footer_cap_text or " ", c.footer_cap_font, *c.pos_footer_cap
+                )
+                c.pos_footer_cap = (nx, ny)
+                if hasattr(c, "spin_footer_cap_font"):
+                    c.spin_footer_cap_font.blockSignals(True)
+                    c.spin_footer_cap_font.setValue(c.footer_cap_font)
+                    c.spin_footer_cap_font.blockSignals(False)
+            except Exception:
+                pass
+        else:
+            mods = event.modifiers() if hasattr(event, "modifiers") else Qt.NoModifier
+            if which in ("media2", "video2"):
+                s = float(getattr(c.capture, "vid2_scale", 0.4) or 0.4)
+                s = max(0.06, min(3.0, s + delta * 0.06))  # até ~tela cheia / close-up
+                c.capture.vid2_scale = s
+                src = getattr(c.capture, "video_frame2", None) or getattr(c.capture, "image2", None)
+                ar = (src.width() / float(max(1, src.height()))) if src is not None and not src.isNull() else (16 / 9)
+                shape2 = str(getattr(c.capture, "vid2_shape", "full") or "full").lower()
+                nx, ny = clamp_camera_norm(*c.capture.vid2_pos, s, shape2, ar)
+                c.capture.vid2_pos = (nx, ny)
+                try:
+                    c._set_pvw_status(f"Vídeo sobre · {int(s * 100)}%")
+                except Exception:
+                    pass
+            elif which in ("video1", "bg"):
+                s = float(getattr(c.capture, "bg_scale", 1.0) or 1.0)
+                s = max(0.06, min(3.0, s + delta * 0.06))
+                c.capture.bg_scale = s
+                src = getattr(c.capture, "video_frame", None) or getattr(c.capture, "image", None)
+                ar = (src.width() / float(max(1, src.height()))) if src is not None and not src.isNull() else (16 / 9)
+                nx, ny = clamp_layer_norm(*c.capture.bg_pos, s, ar)
+                c.capture.bg_pos = (nx, ny)
+                try:
+                    c._set_pvw_status(f"Fundo · {int(s * 100)}%")
+                except Exception:
+                    pass
+            else:
+                s = float(getattr(c.capture, "media_scale", 0.42) or 0.42)
+                s = max(0.06, min(3.0, s + delta * 0.06))
+                c.capture.media_scale = s
+                shape = str(getattr(c.capture, "cam_shape", "full") or "full").lower()
+                fr = getattr(c.capture, "camera_frame", None)
+                frame_ar = (fr.width() / float(max(1, fr.height()))) if fr is not None and not fr.isNull() else (16 / 9)
+                nx, ny = clamp_camera_norm(*c.capture.media_pos, s, shape, frame_ar)
+                c.capture.media_pos = (nx, ny)
+                try:
+                    if hasattr(c, "slider_cam_size"):
+                        c.slider_cam_size.blockSignals(True)
+                        c.slider_cam_size.setValue(int(round(s * 100)))
+                        c.slider_cam_size.blockSignals(False)
+                    if hasattr(c, "lbl_cam_size"):
+                        c.lbl_cam_size.setText(f"{int(s * 100)}%")
+                    c._set_pvw_status(f"Câmera {int(s * 100)}%")
+                except Exception:
+                    pass
+        self.update()
+        try:
+            for w in c.capture_outputs.values():
+                w.update()
+        except Exception:
+            pass
+        event.accept()
+
+    def _safe_tick(self):
+        """Não empilha update; reduz FPS sob carga alta."""
+        if getattr(self, "_tick_busy", False):
+            return
+        c = getattr(self, "controller", None)
+        if c is not None and getattr(c, "_paint_cap_busy", False):
+            return
+        # sob carga extrema só, reduz ticks (vídeo já repinta em _request_cap_repaint)
+        try:
+            load = float(c._capture_media_load()) if c is not None else 0.0
+        except Exception:
+            load = 0.0
+        self._tick_n = int(getattr(self, "_tick_n", 0)) + 1
+        if load >= 3.0 and (self._tick_n % 2):
+            return
+        self._tick_busy = True
+        try:
+            self.update()
+        finally:
+            self._tick_busy = False
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor(10, 14, 20))
+        ox, oy, dw, dh = letterbox_1080(p, self.width(), self.height())
+        # frame compartilhado (1 composição 1080p por ciclo)
+        img = None
+        try:
+            img = self.controller._get_capture_composite_frame()
+        except Exception:
+            img = None
+        if img is None or img.isNull():
+            img = QImage(CANVAS_W, CANVAS_H, QImage.Format_ARGB32_Premultiplied)
+            img.setDevicePixelRatio(1.0)
+            img.fill(Qt.black)
+            ip = QPainter(img)
+            try:
+                self.controller.paint_capture_scene(ip, CANVAS_W, CANVAS_H)
+            finally:
+                ip.end()
+        p.drawImage(QRect(ox, oy, dw, dh), img)
+        # moldura
+        p.setPen(QPen(QColor(50, 80, 110), 2))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(ox, oy, dw, dh)
+        wr = self._watermark_rect()
+        if wr is not None:
+            p.setRenderHint(QPainter.Antialiasing, True)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0, 130))
+            p.drawEllipse(wr)
+            p.setPen(QPen(QColor(255, 255, 255, 210), 2))
+            p.setBrush(QColor(255, 255, 255, 210))
+            playing = bool(getattr(self.controller.capture, "bg_playing", False))
+            if playing:
+                # pausa
+                bw = max(3, wr.width() // 7)
+                gap = max(3, wr.width() // 6)
+                bh = int(wr.height() * 0.42)
+                cx, cy = wr.center().x(), wr.center().y()
+                p.fillRect(cx - gap, cy - bh // 2, bw, bh, QColor(255, 255, 255, 220))
+                p.fillRect(cx + gap - bw, cy - bh // 2, bw, bh, QColor(255, 255, 255, 220))
+            else:
+                tri = QPolygon([
+                    QPoint(wr.x() + int(wr.width() * 0.36), wr.y() + int(wr.height() * 0.28)),
+                    QPoint(wr.x() + int(wr.width() * 0.36), wr.y() + int(wr.height() * 0.72)),
+                    QPoint(wr.x() + int(wr.width() * 0.74), wr.y() + int(wr.height() * 0.50)),
+                ])
+                p.drawPolygon(tri)
+        p.end()
+
+
+class CaptureOutput(QWidget):
+    """Saída fullscreen da cena captura+overlay em monitor externo (conteúdo 1080p)."""
+
+    def __init__(self, controller, parent=None):
+        super().__init__(parent)
+        self.controller = controller
+        self._blackout = False
+        self._screen_idx = 0
+        self.setWindowTitle("Captura + Overlay")
+        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setStyleSheet("background:#000;")
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)  # ~30 fps telão — vídeo fluido
+        self._timer.timeout.connect(self._safe_tick)
+        self._timer.start()
+        self._tick_busy = False
+
+    def set_blackout(self, on):
+        self._blackout = bool(on)
+        self.update()
+
+    def show_on_screen(self, screen_index, fullscreen=True):
+        screens = QGuiApplication.screens()
+        if not screens:
+            return
+        idx = max(0, min(int(screen_index), len(screens) - 1))
+        self._screen_idx = idx
+        geo = screens[idx].geometry()
+        try:
+            if self.isFullScreen():
+                self.showNormal()
+        except Exception:
+            pass
+        try:
+            self.setScreen(screens[idx])
+        except Exception:
+            pass
+        self.setGeometry(geo)
+        if fullscreen:
+            self.showFullScreen()
+        else:
+            self.show()
+        self.raise_()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            try:
+                self.controller.emergency_escape()
+            except Exception:
+                self.close()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _safe_tick(self):
+        if getattr(self, "_tick_busy", False):
+            return
+        c = getattr(self, "controller", None)
+        if c is not None and getattr(c, "_paint_cap_busy", False):
+            return
+        editing = bool(c is not None and getattr(c, "_cap_text_edit_busy", False))
+        self._tick_n = int(getattr(self, "_tick_n", 0)) + 1
+        if editing and (self._tick_n % 3):
+            return
+        try:
+            load = float(c._capture_media_load()) if c is not None else 0.0
+        except Exception:
+            load = 0.0
+        if load >= 3.0 and (self._tick_n % 2):
+            return
+        self._tick_busy = True
+        try:
+            self.update()
+        finally:
+            self._tick_busy = False
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(0, 0, 0))
+        if self._blackout:
+            p.end()
+            return
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        # Mesmo modo do combo da captura.
+        # "fill" no telão = esticar (preenche sem faixas e SEM cortar a câmera nos cantos)
+        mode = getattr(self.controller, "cap_fill_mode", "fill") or "fill"
+        if mode == "fill":
+            mode = "stretch"  # preencher tela inteira sem fatiar o conteúdo 1080p
+        ox, oy, dw, dh = place_1080(self.width(), self.height(), mode)
+        img = None
+        try:
+            img = self.controller._get_capture_composite_frame()
+        except Exception:
+            img = None
+        if img is None or img.isNull():
+            img = QImage(CANVAS_W, CANVAS_H, QImage.Format_ARGB32_Premultiplied)
+            img.setDevicePixelRatio(1.0)
+            img.fill(Qt.black)
+            ip = QPainter(img)
+            try:
+                self.controller.paint_capture_scene(ip, CANVAS_W, CANVAS_H)
+            finally:
+                ip.end()
+        p.drawImage(QRect(ox, oy, dw, dh), img)
+        p.end()
+
+
+
+class CronometroApp(QMainWindow):
+    COLORS = [
+        "#00FFCC", "#FFFFFF", "#FFCC00", "#FF4444", "#66B2FF",
+        "#FF66CC", "#AAFF66", "#FF8800", "#CC99FF", "#00E5FF",
+    ]
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(f"A Media Presenter — Cronômetro & Relógio  v{APP_VERSION}")
+        self.resize(1440, 900)
+        self._restored_maximized = True  # padrão: abrir maximizado (v1.0)
+        try:
+            self.setStyleSheet(APP_CONTROL_QSS)
+        except Exception:
+            pass
+
+        self.total_seconds = 0
+        self.running = False
+        self.count_down = False
+        self.show_crono = True
+        self.show_clock = True
+        self.color_crono = "#00FFCC"
+        self._user_color_crono = "#00FFCC"
+        self.color_clock = "#FFFFFF"
+        # Cronômetro centralizado e expandido (proporcional ao canvas 1080p)
+        self.font_crono = 380
+        self.font_clock = 80
+        self.pos_crono = (0.50, 0.48)
+        # Relógio abaixo do centro (entre cronômetro e aviso quando aviso ativo)
+        self.pos_clock = (0.50, 0.72)
+        # posição salva do cronômetro antes do aviso subir para o topo
+        self._pos_crono_before_aviso = None
+        self._color_idx_crono = 0
+        self._color_idx_clock = 0
+        self._blackout = False
+        self.expired_active = False
+        self.auto_expired_screen = True
+        self.overtime_seconds = 0.0   # tempo excedente após zerar (crescente)
+        self.overtime_running = False
+        self.aviso_active = False
+        self.aviso_text = "AVISO"
+        # Aviso no rodapé, um pouco maior por padrão
+        self.aviso_font = 120
+        self.aviso_color = "#FFEE88"
+        self.pos_aviso = (0.50, 0.88)
+        self.aviso_lang = "pt"  # idioma SÓ do aviso (independente do dia da semana)
+        self.aviso_presets = {}  # { "pt": [frases...], "en": [...], ... }
+        self.aviso_texts = {}    # texto atual do aviso por idioma
+        self.footer_cap_lang = "pt"
+        self.footer_cap_texts = {}  # texto captura por idioma
+        self.footer_cap_presets = {}  # presets do texto captura por idioma
+        _dd = _app_data_dir()
+        self._footer_cap_presets_path = _dd / "footer_cap_presets.json"
+        self._aviso_texts_path = _dd / "aviso_texts.json"
+        self._footer_cap_texts_path = _dd / "footer_cap_texts.json"
+        self._lang_switch_lock = False
+        self._aviso_presets_path = _app_data_dir() / "aviso_presets.json"
+        # rodapé editável (sobre qualquer mídia / fundo / cena)
+        # rodapé do PVW principal (cronômetro) — independente da captura
+        self.footer_active = False
+        self.footer_text = ""
+        self.footer_font = 42
+        self.footer_color = "#FFFFFF"
+        self.pos_footer = (0.50, 0.94)
+        # texto/rodapé SÓ da captura (independente)
+        self.footer_cap_active = False
+        self.footer_cap_text = ""
+        self.footer_cap_font = 42
+        self.footer_cap_color = "#FFFFFF"
+        self.pos_footer_cap = (0.50, 0.94)
+        self.footer_cap_family = "Segoe UI"
+        self.footer_cap_bold = True
+        self.footer_cap_italic = False
+        self.footer_cap_underline = False
+        self.footer_cap_align = "center"  # left | center | right
+        # enquadramento telão 1080p
+        self.output_fill_mode = "fit"   # fit | fill | stretch
+        self.cap_fill_mode = "fill"
+        self.bg_video_loop = False  # desmarcado: vídeo para no fim
+        self.cap_volume = 80  # 0–100
+        self.cap_muted = False
+        self._vu_level = 0.0
+        # cores automáticas do regressivo (20 min amarelo / 10 min vermelho)
+        self._auto_warn_color = True
+        self._user_color_crono = "#00FFCC"
+        # fundo dos painéis A (cronômetro) e C (dia/data/hora)
+        # Painel A: duas faixas horizontais (topo = cronômetro, baixo = frase/aviso)
+        self.bg_color_a = "#000000"       # faixa superior
+        self.bg_color_a_bottom = "#111111"  # faixa inferior
+        self.bg_split_a = 0.72            # 0–1: onde termina o topo (ex.: 0.72 = 72% cima)
+        self.bg_dual_a = False            # liga/desliga duas cores
+        self.bg_color_c = "#000000"
+        self.bg_color_c_bottom = "#111111"
+        self.bg_split_c = 0.72
+        self.bg_dual_c = False
+        # imagem de fundo opcional do Painel C
+        self.bg_image_c_path = None
+        self.bg_image_c = None  # QImage
+        self.outputs = {}
+        self.weekday_outputs = {}
+        self.weekday_blackout = False
+        self.weekday_color = "#FFCC66"
+        self.weekday_font_size = 120
+        self.weekday_font_family = "Segoe UI"
+        self.weekday_bold = True
+        self.weekday_italic = False
+        self.pos_weekday = (0.50, 0.42)       # nome do dia
+        self.pos_weekday_date = (0.50, 0.58)  # data (independente)
+        self.pos_weekday_time = (0.50, 0.72)  # hora (independente)
+        self.weekday_show_name = True         # mostrar/ocultar nome do dia
+        self.weekday_show_date = False
+        self.weekday_show_time = False
+        self.weekday_date_size = 56
+        self.weekday_time_size = 64
+        # Texto livre no Painel C (mesmas atribuições do texto da captura / Painel B)
+        self.weekday_text_active = False
+        self.weekday_text_content = ""
+        self.weekday_text_font = 48
+        self.weekday_text_color = "#FFEE88"
+        self.pos_weekday_text = (0.50, 0.88)
+        self.weekday_text_family = "Segoe UI"
+        self.weekday_text_bold = True
+        self.weekday_text_italic = False
+        self.weekday_text_underline = False
+        self.weekday_text_align = "center"
+        self._color_idx_weekday = 3
+        self.ui_lang = "pt"
+        self._active_proj_btns = set()
+        self._cam_device_sig = None  # assinatura da lista de câmeras (hot-plug)
+        self._audio_device_sig = None
+
+        # Captura 1080p + overlay (ajuste INDEPENDENTE do telão só-cronômetro)
+        self.capture = CaptureStage()
+        self.capture_outputs = {}
+        self._slide_timer = QTimer(self)
+        self._slide_timer.setSingleShot(False)
+        self._slide_timer.timeout.connect(self._slideshow_tick)
+        self._slide_fade_timer = QTimer(self)
+        self._slide_fade_timer.setInterval(33)  # ~30 fps
+        self._slide_fade_timer.timeout.connect(self._slideshow_fade_step)
+        self._camera = None
+        self._cam_session = None
+        self._cam_sink = None
+        self._cap_player = None
+        self._cap_player2 = None
+        self._cap_vsink2 = None
+        self._cap_audio2 = None
+        self._last_vid_frame_t = 0.0
+        self._last_vid2_frame_t = 0.0
+        self._vid_busy = False
+        self._vid2_busy = False
+        self._cam_busy = False
+        self._last_cam_frame_t = 0.0
+        self._paint_cap_busy = False
+        self._cap_skip_frames = 0
+        self._cap_audio = None
+        self._cap_vsink = None
+        self._cap_movie = None
+        # posição/fonte/cor só do overlay sobre a captura (não mexe no telão crono)
+        self.pos_crono_cap = (0.50, 0.42)
+        self.pos_clock_cap = (0.50, 0.68)
+        self.font_crono_cap = 140
+        self.font_clock_cap = 72
+        self.color_crono_cap = "#00FFCC"
+        self.color_clock_cap = "#FFFFFF"
+        # cronômetro SÓ do overlay na captura (valor independente do principal)
+        self.total_seconds_cap = 0
+        self.count_down_cap = True  # regressivo por padrão (UI simplificada)
+        self.running_cap = False
+        self.expired_cap_active = False
+        self.overtime_seconds_cap = 0.0
+        self.overtime_running_cap = False
+        self.auto_expired_cap = True
+        self._user_color_crono_cap = "#00FFCC"
+        self._vid_dur_cache = {}  # path -> seconds
+
+        self._build_ui()
+        try:
+            self._refill_monitors()
+        except Exception:
+            pass
+        self._wire()
+        self.atualizar_texto_cronometro()
+        try:
+            self._weekday_compose()
+        except Exception:
+            pass
+
+        self._studio_header_timer = QTimer(self)
+        self._studio_header_timer.setInterval(1000)
+        self._studio_header_timer.timeout.connect(self._update_studio_header)
+        self._studio_header_timer.start()
+        self._update_studio_header()
+
+        self.tick = QTimer(self)
+        self.tick.setInterval(250)
+        self.tick.timeout.connect(self._on_tick)
+        self.tick.start()
+
+        # Timeline ao vivo: contador de tempo dos vídeos (fila + fundo)
+        self._timeline_timer = QTimer(self)
+        self._timeline_timer.setInterval(200)
+        self._timeline_timer.timeout.connect(self._update_timeline_progress)
+        self._timeline_timer.start()
+        try:
+            QTimer.singleShot(300, self._update_vidq_total_label)
+        except Exception:
+            pass
+
+        # Backup automático da cena (a cada 30s) — protege contra fechamento repentino
+        self._scene_restored_once = False
+        self._force_quit = False
+        self._scene_backup_timer = QTimer(self)
+        self._scene_backup_timer.setInterval(30000)
+        self._scene_backup_timer.timeout.connect(lambda: self._save_scene_backup(quiet=True))
+        self._scene_backup_timer.start()
+
+        # Espaço = pausar / continuar
+        QShortcut(QKeySequence(Qt.Key_Space), self, self.toggle_play)
+        QShortcut(QKeySequence(Qt.Key_R), self, self.reset)
+        # Esc = emergência: fecha TODAS as projeções (inclui se mandou para "todos"
+        # os monitores e cobriu o do moderador). Se não houver saída aberta, zera.
+        QShortcut(QKeySequence(Qt.Key_Escape), self, self.emergency_escape)
+        # F11 = alternar tela cheia da mesa
+        QShortcut(QKeySequence(Qt.Key_F11), self, self.toggle_main_fullscreen)
+
+        # Restaura as configurações do app (settings.json) por último, para
+        # não serem sobrescritas pelos valores padrão acima.
+        try:
+            self._load_settings()
+        except Exception:
+            pass
+
+    def _update_studio_header(self):
+        """Atualiza o relógio da barra operacional sem alterar o relógio projetado."""
+        try:
+            if hasattr(self, "lbl_studio_clock"):
+                self.lbl_studio_clock.setText(datetime.now().strftime("%H:%M:%S"))
+            running = bool(getattr(self, "running", False))
+            if hasattr(self, "btn_studio_start"):
+                self.btn_studio_start.setEnabled(not running)
+            if hasattr(self, "btn_studio_pause"):
+                self.btn_studio_pause.setEnabled(running)
+        except RuntimeError:
+            pass
+
+    def crono_text(self):
+        sec = max(0, int(self.total_seconds))
+        h, rem = divmod(sec, 3600)
+        m, s = divmod(rem, 60)
+        if h > 0:
+            return f"{h:d}h {m:02d}:{s:02d}"
+        return f"{m:02d}:{s:02d}"
+
+    def crono_text_cap(self):
+        """Texto do cronômetro só do overlay na captura (valor independente)."""
+        if getattr(self, "expired_cap_active", False):
+            ot = int(float(getattr(self, "overtime_seconds_cap", 0.0) or 0.0))
+            base = sys_str(getattr(self, "footer_cap_lang", None) or getattr(self, "ui_lang", "pt") or "pt", "expired")
+            if ot > 0:
+                h, rem = divmod(ot, 3600)
+                m, s = divmod(rem, 60)
+                if h > 0:
+                    return f"{base}\n+{h:d}h {m:02d}:{s:02d}"
+                return f"{base}\n+{m:02d}:{s:02d}"
+            return base
+        sec = max(0, int(getattr(self, "total_seconds_cap", 0)))
+        h, rem = divmod(sec, 3600)
+        m, s = divmod(rem, 60)
+        if h > 0:
+            return f"{h:d}h {m:02d}:{s:02d}"
+        return f"{m:02d}:{s:02d}"
+
+    def clock_text(self):
+        return datetime.now().strftime("%H:%M:%S")
+
+    def _build_ui(self):
+        root = QWidget()
+        self.setCentralWidget(root)
+        main = QVBoxLayout(root)
+        main.setContentsMargins(10, 8, 10, 8)
+        main.setSpacing(8)
+
+        # ===== BARRA DE OPERAÇÃO PROFISSIONAL =====
+        self.studio_header = QFrame()
+        self.studio_header.setObjectName("studioHeader")
+        self.studio_header.setMinimumHeight(62)
+        self.studio_header.setMaximumHeight(76)
+        header = QHBoxLayout(self.studio_header)
+        header.setContentsMargins(14, 8, 14, 8)
+        header.setSpacing(10)
+        brand = QVBoxLayout()
+        brand.setSpacing(1)
+        self.lbl_studio_brand = QLabel("A MEDIA PRESENTER")
+        self.lbl_studio_brand.setObjectName("studioBrand")
+        self.lbl_studio_subtitle = QLabel("CENTRAL DE OPERAÇÃO  •  CRONÔMETRO / CAPTURA / PROJEÇÃO")
+        self.lbl_studio_subtitle.setObjectName("studioSubtitle")
+        brand.addWidget(self.lbl_studio_brand)
+        brand.addWidget(self.lbl_studio_subtitle)
+        header.addLayout(brand, 1)
+        self.lbl_studio_clock = QLabel("--:--:--")
+        self.lbl_studio_clock.setObjectName("studioClock")
+        self.lbl_studio_clock.setAlignment(Qt.AlignCenter)
+        header.addWidget(self.lbl_studio_clock)
+        self.btn_studio_start = QPushButton("▶  INICIAR")
+        self.btn_studio_pause = QPushButton("Ⅱ  PAUSAR")
+        self.btn_studio_reset = QPushButton("↺  ZERAR")
+        self.btn_studio_blackout = QPushButton("●  BLACKOUT")
+        self.btn_studio_close_outputs = QPushButton("■  FECHAR SAÍDAS")
+        self.btn_studio_blackout.setCheckable(True)
+        for b in (self.btn_studio_start, self.btn_studio_pause, self.btn_studio_reset,
+                  self.btn_studio_blackout, self.btn_studio_close_outputs):
+            b.setMinimumHeight(36)
+            b.setCursor(Qt.PointingHandCursor)
+            header.addWidget(b)
+        self.btn_studio_start.clicked.connect(self.start)
+        self.btn_studio_pause.clicked.connect(self.pause)
+        self.btn_studio_reset.clicked.connect(self.reset)
+        self.btn_studio_close_outputs.clicked.connect(self.close_all_outputs)
+        main.addWidget(self.studio_header)
+
+        # Splitter horizontal: controles (scroll) | preview — responsivo em qualquer resolução
+        self._splitter = QSplitter(Qt.Horizontal)
+        self._splitter.setChildrenCollapsible(False)
+
+        # ===== ESQUERDA: dígitos + controles (scroll) =====
+        left_host = QWidget()
+        left = QVBoxLayout(left_host)
+        left.setContentsMargins(4, 4, 4, 4)
+        left.setSpacing(4)
+
+        # Logo no topo da coluna de controles
+        logo_row = QHBoxLayout()
+        logo_row.setContentsMargins(4, 4, 4, 2)
+        logo_row.setAlignment(Qt.AlignCenter)
+        self.lbl_logo = QLabel()
+        self.lbl_logo.setAlignment(Qt.AlignCenter)
+        self.lbl_logo.setMinimumHeight(56)
+        self.lbl_logo.setMaximumHeight(72)
+        self.lbl_logo.setMinimumWidth(160)
+        self.lbl_logo.setStyleSheet(
+            "background: #0A0A12; border: 1px solid #3A3060; border-radius: 8px; padding: 4px;"
+        )
+        logo_path = find_app_logo()
+        loaded = False
+        if logo_path is not None:
+            try:
+                pm = QPixmap(str(logo_path))
+                if not pm.isNull():
+                    self.lbl_logo.setPixmap(
+                        pm.scaled(220, 60, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                    )
+                    loaded = True
+                    try:
+                        self.setWindowIcon(QIcon(str(logo_path)))
+                    except Exception:
+                        pass
+            except Exception as e:
+                print("[logo]", e)
+        if not loaded:
+            self.lbl_logo.setText("A Media Presenter")
+            self.lbl_logo.setStyleSheet(
+                "color:#FF8C00; font-weight:900; font-size:16px;"
+                "background:#12081f; border:1px solid #7b2cbf; border-radius:8px; padding:8px;"
+            )
+        logo_row.addWidget(self.lbl_logo, 1)
+        left.addLayout(logo_row)
+
+        dig_row = QHBoxLayout()
+        dig_row.setSpacing(3)
+        dig_row.setContentsMargins(0, 2, 0, 2)
+        dig_row.setAlignment(Qt.AlignCenter)
+        self.dig_min_dez = DigitoCronometro(600, self)
+        self.dig_min_uni = DigitoCronometro(60, self)
+        # "h" ao lado da hora (visível só com 1h+)
+        self.lbl_hour_h = QLabel("h")
+        self.lbl_hour_h.setAlignment(Qt.AlignCenter)
+        self.lbl_hour_h.setFixedSize(28, 120)
+        self.lbl_hour_h.setStyleSheet(
+            "color:#00FFCC; font: bold 18px 'Segoe UI'; background:transparent; border:none;"
+        )
+        self.lbl_hour_h.setToolTip("Horas")
+        self.lbl_hour_h.hide()
+        sep1 = QLabel(":")
+        sep1.setAlignment(Qt.AlignCenter)
+        sep1.setFixedSize(32, 120)
+        sep1.setStyleSheet(
+            "color:#00FFCC; font-family:Consolas,'Courier New'; font-size:77px; font-weight:900;"
+        )
+        self._sep_colon = sep1
+        self.dig_seg_dez = DigitoCronometro(10, self)
+        self.dig_seg_uni = DigitoCronometro(1, self)
+        dig_row.addStretch(1)
+        dig_row.addWidget(self.dig_min_dez)
+        dig_row.addWidget(self.dig_min_uni)
+        dig_row.addWidget(self.lbl_hour_h)
+        dig_row.addWidget(sep1)
+        dig_row.addWidget(self.dig_seg_dez)
+        dig_row.addWidget(self.dig_seg_uni)
+        dig_row.addStretch(1)
+        left.addLayout(dig_row)
+
+        # transport
+        tr = QHBoxLayout()
+        self.btn_play = QPushButton("▶  Iniciar")
+        self.btn_pause = QPushButton("⏸  Pausar")
+        self.btn_reset = QPushButton("↺  Zerar")
+        for b in (self.btn_play, self.btn_pause, self.btn_reset):
+            b.setMinimumHeight(30)
+            tr.addWidget(b)
+        left.addLayout(tr)
+
+        # flags
+        flags = QHBoxLayout()
+        self.chk_crono = QCheckBox("Cronômetro")
+        self.chk_crono.setChecked(True)
+        self.chk_clock = QCheckBox("Relógio")
+        self.chk_clock.setChecked(True)
+        self.chk_countdown = QCheckBox("Regressiva")
+        self.chk_expired = QCheckBox("Aviso ao zerar")
+        self.chk_expired.setChecked(True)
+        self.chk_expired.setToolTip("Regressiva: TEMPO ESGOTADO ao zerar")
+        flags.addWidget(self.chk_crono)
+        flags.addWidget(self.chk_clock)
+        flags.addWidget(self.chk_countdown)
+        left.addLayout(flags)
+        left.addWidget(self.chk_expired)
+
+        # preset tempo
+        preset = QHBoxLayout()
+        preset.addWidget(QLabel("Preset"))
+        self.spin_min = QSpinBox()
+        self.spin_min.setRange(0, 5999)
+        self.spin_min.setSuffix(" min")
+        self.spin_min.setToolTip("Minutos totais (60+ = 1h ou mais; aparece o indicador h)")
+        self.spin_sec = QSpinBox()
+        self.spin_sec.setRange(0, 59)
+        self.spin_sec.setSuffix(" s")
+        self.btn_apply_time = QPushButton("Aplicar")
+        preset.addWidget(self.spin_min)
+        preset.addWidget(self.spin_sec)
+        preset.addWidget(self.btn_apply_time)
+        left.addLayout(preset)
+
+        # fontes e cores
+        box = QFrame()
+        box.setStyleSheet("QFrame{border:1px solid #2A3A4A; border-radius:8px;}")
+        bg = QGridLayout(box)
+        _spin_side = (
+            "QSpinBox{"
+            "  min-height:28px; max-width:92px; padding:2px 20px 2px 6px;"
+            "  background:#121820; color:#E8F0F8;"
+            "  border:1px solid #3A4A5A; border-radius:5px;"
+            "}"
+            "QSpinBox::up-button, QSpinBox::down-button{"
+            "  width:18px; border-left:1px solid #3A4A5A; background:#1A2430;"
+            "}"
+            "QSpinBox::up-button:hover, QSpinBox::down-button:hover{"
+            "  background:#2A3A4A;"
+            "}"
+            "QSpinBox::up-arrow{ width:8px; height:8px; }"
+            "QSpinBox::down-arrow{ width:8px; height:8px; }"
+        )
+        bg.addWidget(QLabel("Fonte cronômetro"), 0, 0)
+        self.spin_font_crono = QSpinBox()
+        self.spin_font_crono.setRange(24, 900)
+        self.spin_font_crono.setValue(self.font_crono)
+        self.spin_font_crono.setFixedWidth(88)
+        self.spin_font_crono.setSuffix(" px")
+        self.spin_font_crono.setButtonSymbols(QSpinBox.UpDownArrows)
+        self.spin_font_crono.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.spin_font_crono.setStyleSheet(_spin_side)
+        bg.addWidget(self.spin_font_crono, 0, 1)
+        self.btn_color_crono = QPushButton("Cor")
+        self.btn_color_crono.setMaximumWidth(48)
+        self.btn_color_crono.setStyleSheet(f"background:{self.color_crono}; color:#000; font-weight:700;")
+        bg.addWidget(self.btn_color_crono, 0, 2)
+        self.btn_pick_crono = QPushButton("…")
+        self.btn_pick_crono.setFixedWidth(32)
+        bg.addWidget(self.btn_pick_crono, 0, 3)
+
+        bg.addWidget(QLabel("Fonte relógio"), 1, 0)
+        self.spin_font_clock = QSpinBox()
+        self.spin_font_clock.setRange(16, 900)
+        self.spin_font_clock.setValue(self.font_clock)
+        self.spin_font_clock.setFixedWidth(88)
+        self.spin_font_clock.setSuffix(" px")
+        self.spin_font_clock.setButtonSymbols(QSpinBox.UpDownArrows)
+        self.spin_font_clock.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.spin_font_clock.setStyleSheet(_spin_side)
+        bg.addWidget(self.spin_font_clock, 1, 1)
+        self.btn_color_clock = QPushButton("Cor")
+        self.btn_color_clock.setMaximumWidth(48)
+        self.btn_color_clock.setStyleSheet(f"background:{self.color_clock}; color:#000; font-weight:700;")
+        bg.addWidget(self.btn_color_clock, 1, 2)
+        self.btn_pick_clock = QPushButton("…")
+        self.btn_pick_clock.setFixedWidth(32)
+        bg.addWidget(self.btn_pick_clock, 1, 3)
+        # Fundo do Painel A (MONITOR A) — 1 cor ou 2 faixas horizontais
+        bg.addWidget(QLabel("Fundo A · topo"), 2, 0)
+        self.btn_bg_color_a = QPushButton("Topo")
+        self.btn_bg_color_a.setToolTip("Cor da faixa SUPERIOR (cronômetro / relógio)")
+        self.btn_bg_color_a.setStyleSheet(
+            f"background:{self.bg_color_a}; color:#fff; font-weight:800; padding:4px 10px;"
+        )
+        bg.addWidget(self.btn_bg_color_a, 2, 1)
+        self.btn_bg_pick_a = QPushButton("…")
+        self.btn_bg_pick_a.setFixedWidth(32)
+        self.btn_bg_pick_a.setToolTip("Escolher cor do topo do Painel A")
+        bg.addWidget(self.btn_bg_pick_a, 2, 2)
+        self.chk_bg_dual_a = QCheckBox("2 cores")
+        self.chk_bg_dual_a.setToolTip(
+            "Duas cores horizontais no MONITOR A:\n"
+            "topo = cronômetro · baixo = frase/aviso"
+        )
+        self.chk_bg_dual_a.setStyleSheet("color:#9AD0FF; font-weight:700;")
+        bg.addWidget(self.chk_bg_dual_a, 2, 3)
+        bg.addWidget(QLabel("Fundo A · baixo"), 3, 0)
+        self.btn_bg_color_a2 = QPushButton("Baixo")
+        self.btn_bg_color_a2.setToolTip("Cor da faixa INFERIOR (frase / aviso)")
+        self.btn_bg_color_a2.setStyleSheet(
+            f"background:{self.bg_color_a_bottom}; color:#fff; font-weight:800; padding:4px 10px;"
+        )
+        bg.addWidget(self.btn_bg_color_a2, 3, 1)
+        self.btn_bg_pick_a2 = QPushButton("…")
+        self.btn_bg_pick_a2.setFixedWidth(32)
+        self.btn_bg_pick_a2.setToolTip("Escolher cor da faixa de baixo do Painel A")
+        bg.addWidget(self.btn_bg_pick_a2, 3, 2)
+        self.spin_bg_split_a = QSpinBox()
+        self.spin_bg_split_a.setRange(30, 90)
+        self.spin_bg_split_a.setValue(int(round(self.bg_split_a * 100)))
+        self.spin_bg_split_a.setSuffix(" %")
+        self.spin_bg_split_a.setToolTip("Altura da faixa de cima (cronômetro). O resto é a faixa de baixo.")
+        self.spin_bg_split_a.setFixedWidth(78)
+        self.spin_bg_split_a.setMinimumHeight(28)
+        self.spin_bg_split_a.setButtonSymbols(QSpinBox.UpDownArrows)
+        self.spin_bg_split_a.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.spin_bg_split_a.setStyleSheet(
+            "QSpinBox{"
+            "  min-height:28px; max-width:78px; padding:2px 18px 2px 4px;"
+            "  background:#121820; color:#E8F0F8;"
+            "  border:1px solid #3A4A5A; border-radius:5px;"
+            "}"
+            "QSpinBox::up-button, QSpinBox::down-button{"
+            "  width:16px; border-left:1px solid #3A4A5A; background:#1A2430;"
+            "}"
+            "QSpinBox::up-button:hover, QSpinBox::down-button:hover{"
+            "  background:#2A3A4A;"
+            "}"
+            "QSpinBox::up-arrow{ width:8px; height:8px; }"
+            "QSpinBox::down-arrow{ width:8px; height:8px; }"
+        )
+        bg.addWidget(self.spin_bg_split_a, 3, 3)
+        left.addWidget(box)
+
+        # Centralizar PVW vai para o rodapé dos controles (último)
+
+        # idioma (calendário + dia da semana) — linha compacta, sem scroll extra
+        lang_row = QHBoxLayout()
+        lang_row.setContentsMargins(0, 0, 0, 0)
+        lang_row.setSpacing(6)
+        lang_row.addWidget(QLabel("Idioma"))
+        self.combo_lang = QComboBox()
+        for code, pack in LANG_PACKS.items():
+            self.combo_lang.addItem(pack["name"], code)
+        self.combo_lang.setCurrentIndex(0)
+        self.combo_lang.setMaximumHeight(28)
+        self.combo_lang.setToolTip("Idioma do dia da semana e da data (não altera Aviso nem texto da captura)")
+        lang_row.addWidget(self.combo_lang, 1)
+        self.btn_about = QPushButton("Sobre")
+        self.btn_about.setMaximumHeight(28)
+        self.btn_about.setMinimumWidth(56)
+        self.btn_about.setToolTip("Sobre o autor / desenvolvedor")
+        self.btn_about.setStyleSheet(
+            "QPushButton{background:#1A1528; color:#C8A0FF; font-weight:800; font-size:11px;"
+            " border:1px solid #4A3A68; border-radius:6px; padding:2px 8px;}"
+            "QPushButton:hover{background:#2A2040; color:#E0C8FF;}"
+        )
+        lang_row.addWidget(self.btn_about)
+        left.addLayout(lang_row)
+
+        # --- roteamento ---
+        left.addWidget(self._h("ROTEAMENTO — monitores externos", highlight=True, tone="purple"))
+
+        self.combo_crono_mon = QComboBox()
+        self.combo_clock_mon = QComboBox()
+        self.combo_both_mon = QComboBox()
+        self._refill_monitors()
+
+        row_c = QHBoxLayout()
+        row_c.addWidget(QLabel("Só cronômetro →"))
+        row_c.addWidget(self.combo_crono_mon, 1)
+        self.btn_proj_crono = QPushButton("→ Telão")
+        self.btn_proj_crono.setMaximumWidth(70)
+        row_c.addWidget(self.btn_proj_crono)
+        left.addLayout(row_c)
+
+        row_k = QHBoxLayout()
+        row_k.addWidget(QLabel("Só relógio →"))
+        row_k.addWidget(self.combo_clock_mon, 1)
+        self.btn_proj_clock = QPushButton("→ Telão")
+        self.btn_proj_clock.setMaximumWidth(70)
+        row_k.addWidget(self.btn_proj_clock)
+        left.addLayout(row_k)
+
+        row_b = QHBoxLayout()
+        row_b.addWidget(QLabel("Os dois juntos →"))
+        row_b.addWidget(self.combo_both_mon, 1)
+        self.combo_output_fill = QComboBox()
+        self.combo_output_fill.setMinimumWidth(96)
+        self.combo_output_fill.setToolTip("Enquadramento 1080p no telão (cronômetro/relógio)")
+        self.combo_output_fill.addItem("Fit 1080p", "fit")
+        self.combo_output_fill.addItem("Preencher", "fill")
+        self.combo_output_fill.addItem("Esticar", "stretch")
+        row_b.addWidget(self.combo_output_fill)
+        self.btn_proj_both = QPushButton("→ Telão")
+        self.btn_proj_both.setMaximumWidth(70)
+        row_b.addWidget(self.btn_proj_both)
+        left.addLayout(row_b)
+
+        act = QHBoxLayout()
+        self.btn_refresh_mon = QPushButton("Atualizar monitores")
+        self.btn_blackout = QPushButton("Blackout")
+        self.btn_blackout.setCheckable(True)
+        self.btn_blackout.setToolTip("Escurece projeção do cronômetro/relógio")
+        self.btn_close = QPushButton("Fechar saídas")
+        self.btn_center = QPushButton("Centralizar PVW")
+        self.btn_center.setToolTip("Centraliza textos no PVW (cronômetro / aviso / relógio)")
+        act.addWidget(self.btn_refresh_mon)
+        act.addWidget(self.btn_blackout)
+        act.addWidget(self.btn_close)
+        act.addWidget(self.btn_center)
+        left.addLayout(act)
+        # Setup estilo vMix — salva/carrega cena completa com mídias
+        setup_row = QHBoxLayout()
+        self.btn_save_setup = QPushButton("💾 Salvar setup…")
+        self.btn_save_setup.setToolTip(
+            "Salva o estado atual (textos, posições, cores, filas e caminhos das mídias)\n"
+            "como um arquivo .json — igual preset do vMix"
+        )
+        self.btn_save_setup.setStyleSheet(
+            "QPushButton{background:#1A3A5A; color:#C8E0FF; font-weight:800;"
+            " border:1px solid #3A6080; border-radius:6px; padding:4px 8px;}"
+            "QPushButton:hover{background:#2A4A6A;}"
+        )
+        self.btn_load_setup = QPushButton("📂 Abrir setup…")
+        self.btn_load_setup.setToolTip("Abre um setup salvo e restaura mídias + layout")
+        self.btn_load_setup.setStyleSheet(
+            "QPushButton{background:#1A4A3A; color:#C8F0D8; font-weight:800;"
+            " border:1px solid #3A7060; border-radius:6px; padding:4px 8px;}"
+            "QPushButton:hover{background:#2A5A4A;}"
+        )
+        setup_row.addWidget(self.btn_save_setup, 1)
+        setup_row.addWidget(self.btn_load_setup, 1)
+        left.addLayout(setup_row)
+
+        exp = QHBoxLayout()
+        self.btn_show_expired = QPushButton("Tempo esgotado")
+        self.btn_show_expired.setToolTip("Força tela vermelha TEMPO ESGOTADO")
+        self.btn_aviso = QPushButton("✉ Aviso (texto)")
+        self.btn_aviso.setCheckable(True)
+        self.btn_aviso.setStyleSheet(
+            "QPushButton{background:#5A3A10; color:#FFE8A0; font-weight:800; border:1px solid #C09040;}"
+            "QPushButton:checked{background:#A07020; color:#FFF;}"
+        )
+        self.btn_aviso.setToolTip("Clique: escreve texto, tamanho e cor para o telão do cronômetro")
+        self.btn_clear_expired = QPushButton("Tirar aviso")
+        self.btn_clear_expired.setToolTip("Remove TEMPO ESGOTADO e o aviso personalizado")
+        exp.addWidget(self.btn_show_expired)
+        exp.addWidget(self.btn_aviso)
+        exp.addWidget(self.btn_clear_expired)
+        left.addLayout(exp)
+
+        # Painel Aviso ao vivo (parágrafos, presets, telão)
+        av = QFrame()
+        av.setStyleSheet("QFrame{border:1px solid #5A3A10; border-radius:8px; background:#1A1408;}")
+        avl = QVBoxLayout(av)
+        avl.setContentsMargins(6, 6, 6, 6)
+        avl.setSpacing(4)
+        av_top = QHBoxLayout()
+        av_top.addWidget(QLabel("Aviso / texto no telão (ao vivo · parágrafos)"))
+        av_top.addStretch(1)
+        av_top.addWidget(QLabel("Idioma do aviso"))
+        self.combo_aviso_lang = QComboBox()
+        for code, pack in LANG_PACKS.items():
+            self.combo_aviso_lang.addItem(pack["name"], code)
+        self.combo_aviso_lang.setCurrentIndex(0)
+        self.combo_aviso_lang.setToolTip(
+            "Idioma das frases do Aviso — independente do idioma do dia da semana"
+        )
+        av_top.addWidget(self.combo_aviso_lang)
+        avl.addLayout(av_top)
+        self.edit_aviso = QTextEdit()
+        self.edit_aviso.setPlaceholderText("Escreva aqui… PVW ao vivo (telão opcional).\nEnter = nova linha / parágrafo.")
+        self.edit_aviso.setMinimumHeight(72)
+        self.edit_aviso.setMaximumHeight(120)
+        self.edit_aviso.setPlainText(self.aviso_text)
+        self.edit_aviso.setToolTip("Pode escrever e trocar idioma mesmo com o telão desligado — o PVW mostra o resultado")
+        avl.addWidget(self.edit_aviso)
+        avrow = QHBoxLayout()
+        avrow.addWidget(QLabel("Tam."))
+        self.spin_aviso_font = QSpinBox()
+        self.spin_aviso_font.setRange(24, 900)
+        self.spin_aviso_font.setValue(self.aviso_font)
+        self.spin_aviso_font.setSuffix(" px")
+        self.spin_aviso_font.setMinimumWidth(88)
+        avrow.addWidget(self.spin_aviso_font)
+        self.btn_aviso_color = QPushButton("Cor")
+        self.btn_aviso_color.setStyleSheet(f"background:{self.aviso_color}; color:#111; font-weight:800;")
+        avrow.addWidget(self.btn_aviso_color)
+        # texto do aviso sempre ao vivo no PVW (sem checkbox)
+        self.btn_aviso_telao = QPushButton("→ Telão aviso")
+        avrow.addWidget(self.btn_aviso_telao)
+        self.btn_aviso_hide = QPushButton("Ocultar")
+        avrow.addWidget(self.btn_aviso_hide)
+        avl.addLayout(avrow)
+        avrow2 = QHBoxLayout()
+        self.combo_aviso_preset = QComboBox()
+        self.combo_aviso_preset.setMinimumWidth(120)
+        avrow2.addWidget(self.combo_aviso_preset, 1)
+        self.btn_aviso_save = QPushButton("Salvar frase")
+        self.btn_aviso_load = QPushButton("Usar")
+        self.btn_aviso_del = QPushButton("Apagar")
+        avrow2.addWidget(self.btn_aviso_save)
+        avrow2.addWidget(self.btn_aviso_load)
+        avrow2.addWidget(self.btn_aviso_del)
+        avl.addLayout(avrow2)
+        left.addWidget(av)
+
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scroll.setWidget(left_host)
+        scroll.setMinimumWidth(400)
+        scroll.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+        # polimento final dos controles (evita corte de % / px)
+        try:
+            self._polish_spinboxes(left_host)
+        except Exception:
+            pass
+
+        # ===== DIREITA: só as 3 janelas PVW (splitter vertical redimensionável) =====
+        self.preview = PreviewCanvas(self)
+        self.preview.setMinimumSize(120, 80)
+        self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+        self.preview_capture = CapturePreview(self)
+        self.preview_capture.setMinimumSize(120, 80)
+        self.preview_capture.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.preview_capture.setObjectName("previewCapture")
+        self.preview_capture.setStyleSheet(
+            "QWidget#previewCapture{background:#0A1018; border:1px solid #3A5068; border-radius:6px;}"
+        )
+
+        self.preview_compose = ComposePreviewCanvas(self)
+        self.preview_compose.setMinimumSize(120, 80)
+        self.preview_compose.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+        def _make_pvw_pane(title, widget, tone="purple"):
+            pane = QWidget()
+            lay = QVBoxLayout(pane)
+            lay.setContentsMargins(2, 2, 2, 2)
+            lay.setSpacing(3)
+            lay.addWidget(self._h(title, highlight=True, tone=tone))
+            lay.addWidget(widget, 1)
+            return pane
+
+        # Layout de monitoramento tipo mesa de produção: dois monitores lado a lado
+        # e uma faixa inferior para composição de dia/data/hora. Os divisores podem ser arrastados.
+        self._pvw_top_split = QSplitter(Qt.Horizontal)
+        self._pvw_top_split.setChildrenCollapsible(False)
+        self._pvw_top_split.setHandleWidth(8)
+        self._pvw_top_split.addWidget(
+            _make_pvw_pane("MONITOR A · CRONÔMETRO / RELÓGIO / AVISO", self.preview, "purple")
+        )
+        self._pvw_top_split.addWidget(
+            _make_pvw_pane("MONITOR B · CÂMERA / IMAGEM / FUNDO", self.preview_capture, "orange")
+        )
+        self._pvw_top_split.setStretchFactor(0, 1)
+        self._pvw_top_split.setStretchFactor(1, 1)
+        self._pvw_top_split.setSizes([500, 500])
+
+        self._pvw_split = QSplitter(Qt.Vertical)
+        self._pvw_split.setObjectName("studioPreviewSplit")
+        self._pvw_split.setChildrenCollapsible(False)
+        self._pvw_split.setHandleWidth(9)
+        self._pvw_split.addWidget(self._pvw_top_split)
+        self._pvw_split.addWidget(
+            _make_pvw_pane("MONITOR C · DIA / DATA / HORA", self.preview_compose, "green")
+        )
+        self._pvw_split.setStretchFactor(0, 3)
+        self._pvw_split.setStretchFactor(1, 2)
+        # ~60% A+B / ~40% C — como na imagem de referência
+        self._pvw_split.setSizes([560, 360])
+
+        pvw_host = QWidget()
+        pvw_lay = QVBoxLayout(pvw_host)
+        pvw_lay.setContentsMargins(4, 4, 4, 4)
+        pvw_lay.setSpacing(4)
+        pvw_lay.addWidget(self._pvw_split, 1)
+        self.lbl_pvw_status = QLabel("PVW · nada no telão")
+        self.lbl_pvw_status.setAlignment(Qt.AlignCenter)
+        self.lbl_pvw_status.setStyleSheet(
+            "color:#7AB8FF; font-weight:700; font-size:11px; padding:2px;"
+            "background:#0A1520; border-radius:4px;"
+        )
+        pvw_lay.addWidget(self.lbl_pvw_status)
+
+        # ===== CAPTURAS (alinhado ao PVW de captura) =====
+        left.addWidget(self._h("CAPTURAS · câmera / mídia / texto", highlight=True, tone="orange"))
+        right = left  # controles da captura na coluna esquerda
+
+        # estilo mínimo para botões não cortarem texto
+        self.setStyleSheet(self.styleSheet() + """
+            QPushButton {
+                min-height: 28px;
+                padding: 4px 10px;
+            }
+            QComboBox {
+                min-height: 26px;
+                padding: 2px 6px;
+            }
+        """)
+
+        # controles captura — empilhados na coluna direita
+        self.combo_cam = QComboBox()
+        self.combo_cam.setMinimumWidth(100)
+        right.addWidget(self.combo_cam)
+        cap_row = QHBoxLayout()
+        self.btn_cam_start = QPushButton("▶ Câmera")
+        self.btn_cam_stop = QPushButton("⏹")
+        self.btn_cap_image = QPushButton("Fundo IMG")
+        self.btn_cap_image.setMinimumHeight(30)
+        self.btn_cap_image.setToolTip("Galeria de imagens — fundo da composição (só fotos)")
+        self.btn_cap_video_over = QPushButton("Vídeo sobre")
+        self.btn_cap_video_over.setMinimumHeight(30)
+        self.btn_cap_video_over.setToolTip(
+            "Vídeo (ou imagem) POR CIMA do fundo — arraste e scroll para ajustar na mesma composição"
+        )
+        self.btn_cap_video_over.setStyleSheet(
+            "QPushButton{background:#1A3040; color:#9AD0FF; font-weight:700; border:1px solid #3A6080;}"
+        )
+        self.btn_cap_clear_img = QPushButton("Limpar elementos…")
+        self.btn_cap_clear_img.setMinimumHeight(30)
+        self.btn_cap_clear_img.setToolTip(
+            "Lista os elementos ativos na captura\n"
+            "e permite apagar um específico ou todos"
+        )
+        self.btn_cap_clear_img.setStyleSheet(
+            "QPushButton{background:#5A2838; color:#FFD0D8; font-weight:800;"
+            " border:1px solid #A05060; border-radius:6px; padding:4px 8px;}"
+            "QPushButton:hover{background:#6A3848;}"
+        )
+        self.btn_cap_bg = QPushButton("Fundo")
+        self.btn_cap_bg.setToolTip("Cor de fundo ou imagem de fundo")
+        self.combo_cam_shape = QComboBox()
+        self.combo_cam_shape.setMinimumWidth(80)
+        self.combo_cam_shape.setToolTip(
+            "Formato da câmera sobre a imagem:\n"
+            "Tela = 16:9  ·  Redondo = 360°  ·  Vertical = Instagram 9:16  ·  Quadrado = PiP"
+        )
+        self.combo_cam_shape.addItem("Tela", "full")
+        self.combo_cam_shape.addItem("Redondo", "circle")
+        self.combo_cam_shape.addItem("Vertical", "vertical")
+        self.combo_cam_shape.addItem("Quadrado", "square")
+        self.btn_cap_slides = QPushButton("Slides…")
+        self.btn_cap_slides.setToolTip("Lista de fotos em sequência automática (3–10 s)")
+        self.btn_cap_slides.setStyleSheet(
+            "QPushButton{background:#1A3040; color:#9AD0FF; font-weight:700; border:1px solid #3A6080;}"
+        )
+        self.combo_slide_sec = QComboBox()
+        self.combo_slide_sec.setToolTip("Intervalo entre fotos do slideshow")
+        for sec in (3, 4, 5, 6, 7, 8, 9, 10):
+            self.combo_slide_sec.addItem(f"{sec}s", sec)
+        self.combo_slide_sec.setCurrentIndex(2)  # 5s
+        self.combo_slide_fade = QComboBox()
+        self.combo_slide_fade.setToolTip("Velocidade do fade entre fotos")
+        for label, ms in (
+            ("Fade off", 0),
+            ("Fade 0,3s", 300),
+            ("Fade 0,6s", 600),
+            ("Fade 1s", 1000),
+            ("Fade 1,5s", 1500),
+            ("Fade 2s", 2000),
+        ):
+            self.combo_slide_fade.addItem(label, ms)
+        self.combo_slide_fade.setCurrentIndex(2)  # 0,6s
+        self.btn_slide_play = QPushButton("▶ Slides")
+        self.btn_slide_play.setCheckable(True)
+        self.btn_slide_play.setToolTip("Inicia / pausa o slideshow de fotos")
+        self.btn_slide_play.setStyleSheet(
+            "QPushButton{background:#1A2830; color:#8AD0A0; font-weight:800; border:1px solid #3A5058;}"
+            "QPushButton:checked{background:#2A5040; color:#C0FFD0;}"
+        )
+
+        # --- linhas verticais (legíveis, aproveitam a coluna) ---
+        r1 = QHBoxLayout()
+        self.btn_cam_start.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.btn_cam_stop.setFixedWidth(40)
+        r1.addWidget(self.btn_cam_start, 1)
+        r1.addWidget(self.btn_cam_stop)
+        right.addLayout(r1)
+
+        r2 = QHBoxLayout()
+        for b in (self.btn_cap_image, self.btn_cap_video_over):
+            b.setMinimumWidth(0)
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            r2.addWidget(b, 1)
+        right.addLayout(r2)
+
+        r3 = QHBoxLayout()
+        for b in (self.btn_cap_slides, self.btn_slide_play):
+            b.setMinimumWidth(0)
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            r3.addWidget(b, 1)
+        right.addLayout(r3)
+
+        r4 = QHBoxLayout()
+        self.combo_slide_sec.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.combo_slide_fade.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        r4.addWidget(QLabel("Slides"))
+        r4.addWidget(self.combo_slide_sec, 1)
+        r4.addWidget(self.combo_slide_fade, 1)
+        right.addLayout(r4)
+
+        r5 = QHBoxLayout()
+        for b in (self.btn_cap_clear_img, self.btn_cap_bg):
+            b.setMinimumWidth(0)
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            r5.addWidget(b, 1)
+        right.addLayout(r5)
+
+        r6 = QHBoxLayout()
+        r6.addWidget(QLabel("Câmera"))
+        self.combo_cam_shape.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        r6.addWidget(self.combo_cam_shape, 1)
+        right.addLayout(r6)
+
+        # Formato só do vídeo/imagem SOBRE (PiP) — fundo em tela cheia evita travar
+        self.combo_vid2_shape = QComboBox()
+        self.combo_vid2_shape.setMinimumWidth(100)
+        self.combo_vid2_shape.setToolTip(
+            "Formato do vídeo/imagem SOBRE (PiP):\n"
+            "Tela · Redondo · Vertical · Quadrado\n"
+            "(o vídeo de fundo permanece em tela cheia para fluidez)"
+        )
+        self.combo_vid2_shape.addItem("Tela", "full")
+        self.combo_vid2_shape.addItem("Redondo", "circle")
+        self.combo_vid2_shape.addItem("Vertical", "vertical")
+        self.combo_vid2_shape.addItem("Quadrado", "square")
+        r6b = QHBoxLayout()
+        r6b.addWidget(QLabel("Formato Sobre"))
+        self.combo_vid2_shape.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        r6b.addWidget(self.combo_vid2_shape, 1)
+        right.addLayout(r6b)
+
+        # Texto só da captura (o texto do cronômetro fica no painel esquerdo)
+        foot_cap = QHBoxLayout()
+        # Texto captura — mesma lógica do Aviso (ao vivo + lista + idioma dinâmico)
+        self.chk_footer_cap = QCheckBox("Texto captura")
+        self.chk_footer_cap.setToolTip("Só no PVW/telão da captura — não vai para o cronômetro")
+        self.chk_footer_cap.setStyleSheet("color:#9AD0FF; font-weight:700;")
+        self.combo_cap_lang = QComboBox()
+        for code, pack in LANG_PACKS.items():
+            self.combo_cap_lang.addItem(pack["name"], code)
+        self.combo_cap_lang.setCurrentIndex(0)
+        self.combo_cap_lang.setMaximumHeight(28)
+        self.combo_cap_lang.setMinimumWidth(100)
+        self.combo_cap_lang.setToolTip("Idioma do texto da captura — troca na hora e atualiza o PVW")
+        self.combo_cap_lang.setStyleSheet(
+            "QComboBox{background:#0E1620; color:#C8D4E0; font-size:11px; border:1px solid #2A4050; border-radius:4px;}"
+        )
+        # texto da captura sempre ao vivo (sem checkbox)
+        self.edit_footer_cap = QTextEdit()
+        self.edit_footer_cap.setPlaceholderText(sys_str("pt", "cap_ph"))
+        self.edit_footer_cap.setMaximumHeight(72)
+        self.edit_footer_cap.setMinimumHeight(48)
+        self.edit_footer_cap.setStyleSheet(
+            "QTextEdit{background:#0E1620; color:#F0F4F8; border:1px solid #3A5060; border-radius:4px;}"
+        )
+        self.edit_footer_cap.setToolTip("Escreva e mude idioma com telão ligado ou desligado — o PVW da captura atualiza")
+        self.spin_footer_cap_font = QSpinBox()
+        self.spin_footer_cap_font.setRange(16, 200)
+        self.spin_footer_cap_font.setValue(42)
+        self.spin_footer_cap_font.setSuffix(" px")
+        self.spin_footer_cap_font.setMinimumWidth(108)
+        self.spin_footer_cap_font.setMinimumHeight(30)
+        self.spin_footer_cap_font.setButtonSymbols(QSpinBox.UpDownArrows)
+        self.spin_footer_cap_font.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.spin_footer_cap_font.setStyleSheet(
+            "QSpinBox{"
+            "  background:#0E1620; color:#F0F4F8; border:1px solid #3A5060;"
+            "  border-radius:4px; padding:2px 22px 2px 8px; min-height:28px;"
+            "}"
+            "QSpinBox::up-button, QSpinBox::down-button{"
+            "  width:18px; background:#1A2838; border:none;"
+            "}"
+            "QSpinBox::up-button:hover, QSpinBox::down-button:hover{"
+            "  background:#2A4058;"
+            "}"
+            "QSpinBox::up-arrow{ width:8px; height:8px; }"
+            "QSpinBox::down-arrow{ width:8px; height:8px; }"
+        )
+        self.btn_footer_cap_color = QPushButton("Cor")
+        self.btn_footer_cap_color.setMinimumWidth(52)
+        self.btn_footer_cap_color.setMinimumHeight(28)
+        self.btn_footer_cap_color.setStyleSheet(
+            f"background:{self.footer_cap_color}; color:#111; font-weight:800; padding:4px 10px;"
+        )
+        ft1 = QHBoxLayout()
+        ft1.addWidget(self.chk_footer_cap)
+        ft1.addWidget(self.combo_cap_lang, 1)
+        right.addLayout(ft1)
+        right.addWidget(self.edit_footer_cap)
+        # ft2 (Tam/Cor) e foot_fmt (Fonte) vão logo abaixo do textbox — montados após criar foot_fmt
+        ft2 = QHBoxLayout()
+        ft2.addWidget(QLabel("Tam."))
+        self.spin_footer_cap_font.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        ft2.addWidget(self.spin_footer_cap_font, 1)
+        ft2.addWidget(self.btn_footer_cap_color)
+        # Formatação do texto da captura
+        foot_fmt = QHBoxLayout()
+        self.combo_footer_cap_font = QComboBox()
+        self.combo_footer_cap_font.setMinimumWidth(120)
+        self.combo_footer_cap_font.setMinimumHeight(28)
+        self.combo_footer_cap_font.setToolTip("Família da fonte")
+        for fam in (
+            "Segoe UI", "Arial", "Arial Black", "Calibri", "Cambria",
+            "Consolas", "Courier New", "Georgia", "Impact", "Tahoma",
+            "Times New Roman", "Trebuchet MS", "Verdana", "Comic Sans MS",
+        ):
+            self.combo_footer_cap_font.addItem(fam)
+        self.chk_footer_cap_bold = QCheckBox("N")
+        self.chk_footer_cap_bold.setChecked(True)
+        self.chk_footer_cap_bold.setToolTip("Negrito")
+        self.chk_footer_cap_bold.setStyleSheet("QCheckBox{font-weight:900; color:#F0F4F8;}")
+        self.chk_footer_cap_bold.setMinimumHeight(28)
+        self.chk_footer_cap_italic = QCheckBox("I")
+        self.chk_footer_cap_italic.setToolTip("Itálico")
+        self.chk_footer_cap_italic.setStyleSheet("QCheckBox{font-style:italic; color:#F0F4F8;}")
+        self.chk_footer_cap_italic.setMinimumHeight(28)
+        self.chk_footer_cap_underline = QCheckBox("S")
+        self.chk_footer_cap_underline.setToolTip("Sublinhado")
+        self.chk_footer_cap_underline.setStyleSheet("QCheckBox{text-decoration:underline; color:#F0F4F8;}")
+        self.chk_footer_cap_underline.setMinimumHeight(28)
+        self.combo_footer_cap_align = QComboBox()
+        self.combo_footer_cap_align.setMinimumWidth(90)
+        self.combo_footer_cap_align.setMinimumHeight(28)
+        self.combo_footer_cap_align.setToolTip("Alinhamento do parágrafo")
+        self.combo_footer_cap_align.addItem("Centro", "center")
+        self.combo_footer_cap_align.addItem("Esquerda", "left")
+        self.combo_footer_cap_align.addItem("Direita", "right")
+        foot_fmt.addWidget(QLabel("Fonte"))
+        foot_fmt.addWidget(self.combo_footer_cap_font, 1)
+        foot_fmt.addWidget(self.chk_footer_cap_bold)
+        foot_fmt.addWidget(self.chk_footer_cap_italic)
+        foot_fmt.addWidget(self.chk_footer_cap_underline)
+        foot_fmt.addWidget(self.combo_footer_cap_align)
+        right.addLayout(foot_fmt)
+        right.addLayout(ft2)
+        # Lista de frases da captura (igual ao Aviso)
+        cap_hist = QHBoxLayout()
+        self.combo_cap_preset = QComboBox()
+        self.combo_cap_preset.setMinimumWidth(80)
+        self.combo_cap_preset.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.combo_cap_preset.setToolTip("Lista de tudo que foi escrito no texto da captura (por idioma)")
+        self.btn_cap_save = QPushButton("Salvar frase")
+        self.btn_cap_load = QPushButton("Usar")
+        self.btn_cap_del = QPushButton("Apagar")
+        for b in (self.btn_cap_save, self.btn_cap_load, self.btn_cap_del):
+            b.setMaximumHeight(28)
+        cap_hist.addWidget(self.combo_cap_preset, 1)
+        cap_hist.addWidget(self.btn_cap_save)
+        cap_hist.addWidget(self.btn_cap_load)
+        cap_hist.addWidget(self.btn_cap_del)
+        right.addLayout(cap_hist)
+
+        # Linha fina: fila de vídeo — botões compactos, mesma altura, ícones nítidos
+        vidq = QHBoxLayout()
+        vidq.setSpacing(5)
+        vidq.setContentsMargins(0, 2, 0, 2)
+        _row_h = 32
+        _btn3d = (
+            "QPushButton{"
+            "  background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "    stop:0 #3A4A5C, stop:0.45 #243040, stop:1 #141C28);"
+            "  color:#F2F6FA;"
+            "  font-size:18px;"
+            "  font-weight:900;"
+            "  border:1px solid #6A7A8C;"
+            "  border-top:1px solid #9AAABC;"
+            "  border-bottom:2px solid #060A10;"
+            "  border-radius:7px;"
+            "  padding:2px 6px;"
+            "}"
+            "QPushButton:hover{"
+            "  background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "    stop:0 #4A5A6C, stop:1 #243040);"
+            "  color:#FFFFFF;"
+            "}"
+            "QPushButton:pressed{"
+            "  background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "    stop:0 #1A2430, stop:1 #2A3848);"
+            "  border-bottom:1px solid #6A7A8C;"
+            "  padding-top:4px;"
+            "}"
+        )
+        self.btn_vidq_add = QPushButton("＋ Vídeos")
+        self.btn_vidq_add.setFixedHeight(_row_h)
+        self.btn_vidq_add.setMinimumWidth(88)
+        self.btn_vidq_add.setMaximumWidth(110)
+        self.btn_vidq_add.setToolTip("Adiciona um ou vários vídeos à fila (Vídeo sobre)")
+        self.btn_vidq_add.setStyleSheet(
+            _btn3d.replace("font-size:18px;", "font-size:12px;").replace(
+                "color:#F2F6FA;", "color:#9AD0FF;"
+            )
+        )
+        self.combo_vidq_mode = QComboBox()
+        self.combo_vidq_mode.setFixedHeight(_row_h)
+        self.combo_vidq_mode.setMinimumWidth(100)
+        self.combo_vidq_mode.setMaximumWidth(120)
+        self.combo_vidq_mode.setToolTip("Modo da fila de vídeo sobre")
+        self.combo_vidq_mode.addItem("Um só", "one")
+        self.combo_vidq_mode.addItem("Sequencial", "seq")
+        self.combo_vidq_mode.addItem("Loop fila", "loop")
+        self.combo_vidq_mode.setStyleSheet(
+            "QComboBox{"
+            "  background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "    stop:0 #3A4A5C, stop:1 #141C28);"
+            "  color:#F2F6FA; font-size:12px; font-weight:700;"
+            "  border:1px solid #6A7A8C; border-top:1px solid #9AAABC;"
+            "  border-bottom:2px solid #060A10; border-radius:7px; padding:2px 8px;"
+            "}"
+            "QComboBox::drop-down{border:none; width:18px;}"
+            "QComboBox QAbstractItemView{background:#1A2430; color:#F0F4F8; selection-background-color:#2A4058;}"
+        )
+        self.btn_vidq_prev = QPushButton("⏮")
+        self.btn_vidq_play = QPushButton("▶")
+        self.btn_vidq_pause = QPushButton("⏸")
+        self.btn_vidq_stop = QPushButton("⏹")
+        self.btn_vidq_next = QPushButton("⏭")
+        for b in (self.btn_vidq_prev, self.btn_vidq_play, self.btn_vidq_pause,
+                  self.btn_vidq_stop, self.btn_vidq_next):
+            b.setFixedHeight(_row_h)
+            b.setMinimumWidth(40)
+            b.setMaximumWidth(56)
+            b.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+            b.setStyleSheet(_btn3d)
+        self.btn_vidq_prev.setToolTip("Anterior na fila")
+        self.btn_vidq_play.setToolTip("Play do vídeo sobre / fila")
+        self.btn_vidq_pause.setToolTip("Pause")
+        self.btn_vidq_stop.setToolTip("Stop e volta ao início do item")
+        self.btn_vidq_next.setToolTip("Próximo na fila")
+        self.btn_vidq_clear = QPushButton("✕")
+        self.btn_vidq_clear.setFixedHeight(_row_h)
+        self.btn_vidq_clear.setFixedWidth(36)
+        self.btn_vidq_clear.setToolTip("Limpa a fila")
+        self.btn_vidq_clear.setStyleSheet(
+            "QPushButton{"
+            "  background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "    stop:0 #4A3038, stop:1 #201018);"
+            "  color:#F0A0A0; font-size:14px; font-weight:900;"
+            "  border:1px solid #6A4050; border-bottom:2px solid #100808;"
+            "  border-radius:7px;"
+            "}"
+        )
+        self.lbl_vidq = QLabel("Fila vazia")
+        self.lbl_vidq.setStyleSheet("color:#B0C8D8; font-size:13px; font-weight:700;")
+        self.lbl_vidq.setMinimumWidth(90)
+        self.lbl_vidq.setMaximumWidth(200)
+        # Uma linha horizontal alinhada: add + modo + player + label
+        vrow = QHBoxLayout()
+        vrow.setSpacing(4)
+        self.btn_vidq_add.setFixedHeight(_row_h)
+        self.btn_vidq_add.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        self.combo_vidq_mode.setFixedHeight(_row_h)
+        self.combo_vidq_mode.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        vrow.addWidget(self.btn_vidq_add)
+        vrow.addWidget(self.combo_vidq_mode)
+        for b in (self.btn_vidq_prev, self.btn_vidq_play, self.btn_vidq_pause,
+                  self.btn_vidq_stop, self.btn_vidq_next, self.btn_vidq_clear):
+            b.setFixedHeight(_row_h)
+            b.setMinimumWidth(32)
+            b.setMaximumWidth(40)
+            b.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            vrow.addWidget(b)
+        self.lbl_vidq.setFixedHeight(_row_h)
+        vrow.addWidget(self.lbl_vidq, 1)
+        right.addLayout(vrow)
+        # Tempo total da fila + regressivo (discreto)
+        # Timeline: soma das durações dos vídeos em sequência (largura total)
+        tl_row = QHBoxLayout()
+        tl_row.setSpacing(6)
+        tl_row.setContentsMargins(0, 2, 0, 2)
+        self.lbl_vidq_total = QLabel("Timeline · 0 vídeo · 00:00")
+        self.lbl_vidq_total.setObjectName("timelineTotalLabel")
+        self.lbl_vidq_total.setStyleSheet(
+            "QLabel#timelineTotalLabel{color:#EAFBFF; font-size:12px; font-weight:900;"
+            " background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #203F59,stop:0.48 #142A40,stop:1 #091522);"
+            " border:1px solid #39BDF0; border-top:1px solid #9BEAFF; border-bottom:2px solid #030A12;"
+            " border-radius:7px; padding:5px 10px;}"
+        )
+        self.lbl_vidq_total.setMinimumHeight(30)
+        self.lbl_vidq_total.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.lbl_vidq_current = QLabel("VÍDEO ATUAL 00:00  ·  FALTAM 00:00")
+        self.lbl_vidq_current.setObjectName("timelineCurrentLabel")
+        self.lbl_vidq_current.setAlignment(Qt.AlignCenter)
+        self.lbl_vidq_current.setMinimumHeight(30)
+        self.lbl_vidq_current.setMinimumWidth(190)
+        self.lbl_vidq_current.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Fixed)
+        self.lbl_vidq_current.setStyleSheet(
+            "QLabel#timelineCurrentLabel{color:#FFF7D6; font:900 12px 'Consolas';"
+            " background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #6C4B12,stop:0.5 #38280C,stop:1 #1C1306);"
+            " border:1px solid #F5C451; border-top:1px solid #FFF0A8; border-bottom:2px solid #120C03;"
+            " border-radius:7px; padding:5px 8px;}"
+        )
+        self.lbl_vidq_current.setToolTip("Tempo decorrido do vídeo atual e tempo restante até o fim deste vídeo")
+        self.lbl_vidq_total.setToolTip(
+            "Tempo TOTAL da fila sequencial = soma da duração de cada vídeo.\n"
+            "Ex.: 3 vídeos de 2min = Timeline 06:00"
+        )
+        self.bar_vidq_timeline = QProgressBar()
+        self.bar_vidq_timeline.setRange(0, 1000)
+        self.bar_vidq_timeline.setValue(0)
+        self.bar_vidq_timeline.setTextVisible(False)
+        self.bar_vidq_timeline.setFixedHeight(10)
+        self.bar_vidq_timeline.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.bar_vidq_timeline.setStyleSheet(
+            "QProgressBar{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #050B13,stop:1 #1B2C40);"
+            " border:1px solid #4A86A8; border-top:1px solid #8ADFFF; border-bottom:2px solid #03070C; border-radius:5px;}"
+            "QProgressBar::chunk{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
+            " stop:0 #00E5A8, stop:0.35 #00C8FF, stop:0.72 #5D75FF, stop:1 #C65CFF);"
+            " border:1px solid #A6FFF0; border-radius:4px;}"
+        )
+        self.bar_vidq_timeline.setToolTip("Progresso da fila sequencial (posição no tempo total)")
+        tl_col = QVBoxLayout()
+        tl_col.setSpacing(3)
+        tl_head = QHBoxLayout()
+        tl_head.setSpacing(6)
+        tl_head.addWidget(self.lbl_vidq_total, 3)
+        tl_head.addWidget(self.lbl_vidq_current, 2)
+        tl_col.addLayout(tl_head)
+        tl_col.addWidget(self.bar_vidq_timeline)
+        tl_row.addLayout(tl_col, 1)
+        right.addLayout(tl_row)
+
+        # Volume + VU + Mute (vídeos da captura)
+        vol_row = QHBoxLayout()
+        vol_row.setSpacing(6)
+        vol_row.setContentsMargins(0, 2, 0, 4)
+        self.btn_cap_mute = QPushButton("🔊")
+        self.btn_cap_mute.setCheckable(True)
+        self.btn_cap_mute.setFixedSize(36, 28)
+        self.btn_cap_mute.setToolTip("Mute / som dos vídeos da captura")
+        self.btn_cap_mute.setStyleSheet(
+            "QPushButton{background:#1A2430; color:#C0D8E8; border:1px solid #3A5060;"
+            " border-radius:6px; font-size:14px;}"
+            "QPushButton:checked{background:#402020; color:#FF8080; border:1px solid #804040;}"
+        )
+        self.slider_cap_vol = QSlider(Qt.Horizontal)
+        self.slider_cap_vol.setRange(0, 100)
+        self.slider_cap_vol.setValue(80)
+        self.slider_cap_vol.setMinimumWidth(80)
+        self.slider_cap_vol.setMaximumHeight(28)
+        self.slider_cap_vol.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.slider_cap_vol.setToolTip("Volume dos vídeos (fundo + sobre)")
+        self.slider_cap_vol.setStyleSheet(
+            "QSlider::groove:horizontal{height:6px; background:#1A2430; border-radius:3px;}"
+            "QSlider::handle:horizontal{width:14px; margin:-5px 0; background:#40C0A0;"
+            " border-radius:7px; border:1px solid #80F0D0;}"
+            "QSlider::sub-page:horizontal{background:#2A8060; border-radius:3px;}"
+        )
+        self.lbl_cap_vol = QLabel("80%")
+        self.lbl_cap_vol.setFixedWidth(36)
+        self.lbl_cap_vol.setStyleSheet("color:#9AB0C0; font-size:11px; font-weight:700;")
+        self.bar_cap_vu = QProgressBar()
+        self.bar_cap_vu.setRange(0, 100)
+        self.bar_cap_vu.setValue(0)
+        self.bar_cap_vu.setTextVisible(False)
+        self.bar_cap_vu.setFixedHeight(14)
+        self.bar_cap_vu.setMinimumWidth(60)
+        self.bar_cap_vu.setMaximumWidth(120)
+        self.bar_cap_vu.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.bar_cap_vu.setToolTip("VU — nível de saída (volume × reprodução)")
+        self.bar_cap_vu.setStyleSheet(
+            "QProgressBar{background:#101820; border:1px solid #2A4050; border-radius:3px;}"
+            "QProgressBar::chunk{background: qlineargradient(x1:0,y1:0,x2:1,y2:0,"
+            "  stop:0 #20C060, stop:0.7 #E0C020, stop:1 #E04040); border-radius:2px;}"
+        )
+        vol_row.addWidget(self.btn_cap_mute)
+        vol_row.addWidget(self.slider_cap_vol, 2)
+        vol_row.addWidget(self.lbl_cap_vol)
+        vol_row.addWidget(self.bar_cap_vu, 1)
+        right.addLayout(vol_row)
+
+        # Entrada de áudio da captura (HDMI/USB) — mute usa o mesmo botão 🔊
+        aud_row = QHBoxLayout()
+        aud_row.setSpacing(6)
+        aud_row.addWidget(QLabel("Áudio captura"))
+        self.combo_cap_audio = QComboBox()
+        self.combo_cap_audio.setMinimumWidth(120)
+        self.combo_cap_audio.setToolTip(
+            "Entrada de áudio da placa/câmera (HDMI/USB).\n"
+            "Mute e volume usam os controles acima (🔊 / slider)."
+        )
+        self.combo_cap_audio.addItem("Sem áudio de câmera", None)
+        aud_row.addWidget(self.combo_cap_audio, 1)
+        right.addLayout(aud_row)
+
+        cap_row2 = QHBoxLayout()
+        self.chk_cap_overlay_crono = QCheckBox("Crono")
+        self.chk_cap_overlay_crono.setChecked(True)
+        self.chk_cap_overlay_crono.setMinimumHeight(28)
+        self.chk_cap_overlay_clock = QCheckBox("Relógio")
+        self.chk_cap_overlay_clock.setChecked(True)
+        self.chk_cap_overlay_clock.setMinimumHeight(28)
+        self.chk_bg_loop = QCheckBox("Loop vídeo")
+        self.chk_bg_loop.setChecked(False)
+        self.chk_bg_loop.setToolTip(
+            "Marcado: o vídeo de fundo (e item único) repete.\n"
+            "Desmarcado: reproduz uma vez e PARA no fim."
+        )
+        self.chk_bg_loop.setStyleSheet("color:#8AD0A0; font-weight:700;")
+        self.combo_cap_fill = QComboBox()
+        self.combo_cap_fill.setMinimumWidth(100)
+        self.combo_cap_fill.setMinimumHeight(28)
+        self.combo_cap_fill.addItem("Preencher tela (sem cortar)", "fill")
+        self.combo_cap_fill.addItem("Fit 16:9 (faixas pretas)", "fit")
+        self.combo_cap_fill.addItem("Esticar", "stretch")
+        self.combo_cap_fill.setCurrentIndex(0)  # preencher sem faixas e sem cortar cantos
+        self.combo_cap_mon = QComboBox()
+        self.combo_cap_mon.setMinimumWidth(120)
+        self.combo_cap_mon.setMinimumHeight(28)
+        self.btn_proj_cap = QPushButton("→ Telão")
+        self.btn_proj_cap.setMinimumHeight(30)
+        self.btn_proj_cap.setMinimumWidth(90)
+        self.btn_cap_blackout = QPushButton("Blackout")
+        self.btn_cap_blackout.setCheckable(True)
+        self.btn_cap_blackout.setMinimumHeight(30)
+        self.btn_close_cap = QPushButton("Fechar")
+        self.btn_close_cap.setMinimumHeight(30)
+        self.btn_close_cap.setMinimumWidth(70)
+        ov = QHBoxLayout()
+        for w in (self.chk_cap_overlay_crono, self.chk_cap_overlay_clock, self.chk_bg_loop):
+            ov.addWidget(w)
+        ov.addStretch(1)
+        right.addLayout(ov)
+        pr1 = QHBoxLayout()
+        self.combo_cap_fill.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        pr1.addWidget(self.combo_cap_fill, 1)
+        self.combo_cap_mon.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        pr1.addWidget(self.combo_cap_mon, 2)
+        right.addLayout(pr1)
+        pr2 = QHBoxLayout()
+        for b in (self.btn_proj_cap, self.btn_cap_blackout, self.btn_close_cap):
+            b.setMinimumWidth(0)
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            pr2.addWidget(b, 1)
+        right.addLayout(pr2)
+
+        # Play/pause discreto do cronômetro SÓ da captura
+        cap_play = QHBoxLayout()
+        cap_play.setSpacing(5)
+        cap_play.setContentsMargins(0, 2, 0, 2)
+        _cap_h = 32
+        _cap3d = (
+            "QPushButton{"
+            "  background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "    stop:0 #3A4A5C, stop:0.45 #243040, stop:1 #141C28);"
+            "  color:#F2F6FA;"
+            "  font-size:14px;"
+            "  font-weight:900;"
+            "  border:1px solid #6A7A8C;"
+            "  border-top:1px solid #9AAABC;"
+            "  border-bottom:2px solid #060A10;"
+            "  border-radius:7px;"
+            "  padding:2px 8px;"
+            "  min-height:28px;"
+            "}"
+            "QPushButton:hover{"
+            "  background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "    stop:0 #4A5A6C, stop:1 #243040);"
+            "  color:#FFFFFF;"
+            "}"
+            "QPushButton:pressed{"
+            "  background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "    stop:0 #1A2430, stop:1 #2A3848);"
+            "  border-bottom:1px solid #6A7A8C;"
+            "  padding-top:4px;"
+            "}"
+            "QPushButton:checked{"
+            "  background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            "    stop:0 #2AD4A8, stop:1 #0A8060);"
+            "  color:#062018;"
+            "  border:1px solid #60F0C0;"
+            "  border-bottom:2px solid #044030;"
+            "}"
+        )
+        self.btn_cap_play = QPushButton("▶")
+        self.btn_cap_play.setCheckable(True)
+        self.btn_cap_play.setFixedHeight(_cap_h)
+        self.btn_cap_play.setMinimumWidth(40)
+        self.btn_cap_play.setMaximumWidth(48)
+        self.btn_cap_play.setToolTip("Iniciar / pausar cronômetro do overlay da captura (independente)")
+        self.btn_cap_play.setStyleSheet(_cap3d.replace("font-size:14px;", "font-size:16px;"))
+        # dígitos do cronômetro da captura (clique cima/baixo + scroll do mouse)
+        _dig_ss = (
+            "color:#00FFCC; background:#0A1218; border:2px solid #1A3A40;"
+            "border-radius:6px; padding:1px;"
+        )
+        self.dig_cap_min_dez = DigitoCronometro(600, self, seconds_attr="total_seconds_cap")
+        self.dig_cap_min_uni = DigitoCronometro(60, self, seconds_attr="total_seconds_cap")
+        self.dig_cap_seg_dez = DigitoCronometro(10, self, seconds_attr="total_seconds_cap")
+        self.dig_cap_seg_uni = DigitoCronometro(1, self, seconds_attr="total_seconds_cap")
+        for d in (self.dig_cap_min_dez, self.dig_cap_min_uni, self.dig_cap_seg_dez, self.dig_cap_seg_uni):
+            try:
+                d.applySize(77, 90, 58)
+            except Exception:
+                d.setFixedSize(77, 90)
+            d.setToolTip("Cima: +  ·  Baixo: −  ·  Scroll do mouse: ± neste dígito")
+        self._sep_cap_colon = QLabel(":")
+        self._sep_cap_colon.setAlignment(Qt.AlignCenter)
+        self._sep_cap_colon.setFixedSize(24, 90)
+        self._sep_cap_colon.setStyleSheet(
+            "color:#00FFCC; font-family:Consolas,'Courier New'; font-size:58px; font-weight:900;"
+        )
+        dig_cap_row = QHBoxLayout()
+        dig_cap_row.setSpacing(2)
+        dig_cap_row.setContentsMargins(0, 0, 0, 0)
+        for w in (self.dig_cap_min_dez, self.dig_cap_min_uni, self._sep_cap_colon,
+                  self.dig_cap_seg_dez, self.dig_cap_seg_uni):
+            dig_cap_row.addWidget(w)
+        dig_cap_wrap = QWidget()
+        dig_cap_wrap.setLayout(dig_cap_row)
+        dig_cap_wrap.setToolTip("Ajuste cada dígito: clique cima/baixo ou scroll do mouse")
+
+        # cores do overlay (crono / relógio) — botões com a cor atual
+        self.btn_color_crono_cap = QPushButton("Crono")
+        self.btn_color_crono_cap.setFixedHeight(_cap_h)
+        self.btn_color_crono_cap.setMinimumWidth(56)
+        self.btn_color_crono_cap.setMaximumWidth(72)
+        self.btn_color_crono_cap.setToolTip("Cor do cronômetro no overlay da captura")
+        self.btn_color_clock_cap = QPushButton("Relógio")
+        self.btn_color_clock_cap.setFixedHeight(_cap_h)
+        self.btn_color_clock_cap.setMinimumWidth(56)
+        self.btn_color_clock_cap.setMaximumWidth(72)
+        self.btn_color_clock_cap.setToolTip("Cor do relógio no overlay da captura")
+        try:
+            self._style_cap_color_btn(self.btn_color_crono_cap, getattr(self, "color_crono_cap", "#00FFCC"))
+            self._style_cap_color_btn(self.btn_color_clock_cap, getattr(self, "color_clock_cap", "#FFFFFF"))
+        except Exception:
+            pass
+
+        self.btn_cap_zoom_out = QPushButton("−")
+        self.btn_cap_zoom_in = QPushButton("+")
+        self.btn_cap_reset_media = QPushButton("↺")
+        for b in (self.btn_cap_zoom_out, self.btn_cap_zoom_in, self.btn_cap_reset_media):
+            b.setFixedHeight(_cap_h)
+            b.setMinimumWidth(36)
+            b.setMaximumWidth(44)
+            b.setStyleSheet(_cap3d.replace("font-size:14px;", "font-size:16px;"))
+        self.btn_cap_zoom_out.setToolTip("Zoom câmera −")
+        self.btn_cap_zoom_in.setToolTip("Zoom câmera +")
+        self.btn_cap_reset_media.setToolTip("Reset posição/zoom da câmera")
+        lbl_sz = QLabel("Cam")
+        lbl_sz.setStyleSheet("color:#8AA0B0; font-size:11px; font-weight:700;")
+        self.slider_cam_size = QSlider(Qt.Horizontal)
+        self.slider_cam_size.setRange(6, 300)
+        self.slider_cam_size.setValue(42)
+        self.slider_cam_size.setMinimumWidth(80)
+        self.slider_cam_size.setMaximumHeight(28)
+        self.slider_cam_size.setToolTip(
+            "Tamanho da câmera sobre o fundo (8%–150%)\n"
+            "Scroll no PVW também ajusta · fundo continua visível"
+        )
+        self.slider_cam_size.setStyleSheet(
+            "QSlider::groove:horizontal{height:6px;background:#2A3840;border-radius:3px;}"
+            "QSlider::handle:horizontal{width:14px;margin:-5px 0;background:#5AC8FA;"
+            "  border:1px solid #8AD8FF; border-radius:7px;}"
+            "QSlider::sub-page:horizontal{background:#3A6A8A;border-radius:3px;}"
+        )
+        self.lbl_cam_size = QLabel("42%")
+        self.lbl_cam_size.setFixedWidth(36)
+        self.lbl_cam_size.setStyleSheet("color:#9AD0FF; font-size:11px; font-weight:800;")
+        self.btn_cam_pip = QPushButton("PiP")
+        self.btn_cam_pip.setFixedHeight(_cap_h)
+        self.btn_cam_pip.setMinimumWidth(44)
+        self.btn_cam_pip.setMaximumWidth(52)
+        self.btn_cam_pip.setToolTip("Câmera pequena no canto — fundo bem visível")
+        self.btn_cam_pip.setStyleSheet(
+            _cap3d.replace("font-size:14px;", "font-size:12px;").replace(
+                "color:#F2F6FA;", "color:#9AD0FF;"
+            )
+        )
+        # Linha: play + dígitos MM:SS + cores + zoom + slider + PiP
+        crow = QHBoxLayout()
+        crow.setSpacing(4)
+        crow.addWidget(self.btn_cap_play)
+        crow.addWidget(dig_cap_wrap)
+        for w in (self.btn_color_crono_cap, self.btn_color_clock_cap,
+                  self.btn_cap_zoom_out, self.btn_cap_zoom_in, self.btn_cap_reset_media):
+            try:
+                w.setFixedHeight(_cap_h)
+            except Exception:
+                pass
+            crow.addWidget(w)
+        crow.addWidget(lbl_sz)
+        self.slider_cam_size.setFixedHeight(22)
+        crow.addWidget(self.slider_cam_size, 1)
+        crow.addWidget(self.lbl_cam_size)
+        crow.addWidget(self.btn_cam_pip)
+        right.addLayout(crow)
+
+        # --- Dia da semana (após captura, alinhado ao 3º PVW) ---
+        left.addWidget(self._h("DIA DA SEMANA (independente)", highlight=True, tone="green"))
+        wd_row = QHBoxLayout()
+        self.combo_weekday_mon = QComboBox()
+        wd_row.addWidget(self.combo_weekday_mon, 1)
+        self.btn_proj_weekday = QPushButton("→ Telão")
+        wd_row.addWidget(self.btn_proj_weekday)
+        left.addLayout(wd_row)
+        wd_cfg = QGridLayout()
+        self.spin_weekday_size = QSpinBox()
+        self.spin_weekday_size.setRange(24, 900)
+        self.spin_weekday_size.setValue(self.weekday_font_size)
+        self.spin_weekday_size.setMinimumWidth(88)
+        self.spin_weekday_size.setSuffix(" px")
+        self.btn_weekday_color = QPushButton("Cor")
+        self.btn_weekday_color.setStyleSheet(
+            f"background:{self.weekday_color}; color:#000; font-weight:700;"
+        )
+        self.btn_weekday_pick = QPushButton("…")
+        self.btn_weekday_pick.setFixedWidth(32)
+        self.combo_weekday_font = QComboBox()
+        for fam in ("Segoe UI", "Arial", "Consolas", "Tahoma", "Georgia", "Verdana", "Impact", "Comic Sans MS"):
+            self.combo_weekday_font.addItem(fam)
+        self.chk_weekday_bold = QCheckBox("Negrito")
+        self.chk_weekday_bold.setChecked(True)
+        self.chk_weekday_italic = QCheckBox("Itálico")
+        self.btn_weekday_close = QPushButton("Fechar")
+        self.btn_weekday_blackout = QPushButton("Blackout")
+        self.btn_weekday_blackout.setCheckable(True)
+        self.btn_weekday_blackout.setToolTip("Escurece só a projeção do dia/data/hora")
+        wd_cfg.addWidget(QLabel("Tamanho dia"), 0, 0)
+        wd_cfg.addWidget(self.spin_weekday_size, 0, 1)
+        wd_cfg.addWidget(self.btn_weekday_color, 0, 2)
+        wd_cfg.addWidget(self.btn_weekday_pick, 0, 3)
+        wd_cfg.addWidget(self.combo_weekday_font, 1, 0, 1, 2)
+        wd_cfg.addWidget(self.chk_weekday_bold, 1, 2)
+        wd_cfg.addWidget(self.chk_weekday_italic, 1, 3)
+        # Fundo do Painel C (MONITOR C) — mesmas opções do Painel A (2 cores)
+        _btn_c_qss = (
+            "QPushButton{{background:{bg}; color:{fg}; font-weight:800; "
+            "padding:4px 10px; min-height:28px; border:1px solid #4A5A6A; border-radius:5px;}}"
+        )
+        self.btn_bg_color_c = QPushButton("Topo")
+        self.btn_bg_color_c.setToolTip("Cor da faixa SUPERIOR do MONITOR C")
+        self.btn_bg_color_c.setStyleSheet(
+            _btn_c_qss.format(bg=self.bg_color_c, fg="#fff")
+        )
+        self.btn_bg_pick_c = QPushButton("…")
+        self.btn_bg_pick_c.setFixedWidth(32)
+        self.btn_bg_pick_c.setMinimumHeight(28)
+        self.btn_bg_pick_c.setToolTip("Escolher cor do topo do Painel C")
+        self.chk_bg_dual_c = QCheckBox("2 cores")
+        self.chk_bg_dual_c.setToolTip(
+            "Duas faixas horizontais no Painel C (topo + baixo), como no Painel A"
+        )
+        self.chk_bg_dual_c.setChecked(bool(self.bg_dual_c))
+        self.chk_bg_dual_c.setStyleSheet("color:#9AD0FF; font-weight:700;")
+        self.btn_bg_color_c2 = QPushButton("Baixo")
+        self.btn_bg_color_c2.setToolTip("Cor da faixa INFERIOR do MONITOR C")
+        self.btn_bg_color_c2.setStyleSheet(
+            _btn_c_qss.format(bg=self.bg_color_c_bottom, fg="#fff")
+        )
+        self.btn_bg_pick_c2 = QPushButton("…")
+        self.btn_bg_pick_c2.setFixedWidth(32)
+        self.btn_bg_pick_c2.setMinimumHeight(28)
+        self.btn_bg_pick_c2.setToolTip("Escolher cor da faixa de baixo do Painel C")
+        self.spin_bg_split_c = QSpinBox()
+        self.spin_bg_split_c.setRange(30, 90)
+        self.spin_bg_split_c.setValue(int(round(self.bg_split_c * 100)))
+        self.spin_bg_split_c.setSuffix(" %")
+        self.spin_bg_split_c.setToolTip("Altura da faixa de cima no Painel C. O resto é a faixa de baixo.")
+        self.spin_bg_split_c.setFixedWidth(78)
+        self.spin_bg_split_c.setMinimumHeight(28)
+        self.spin_bg_split_c.setButtonSymbols(QSpinBox.UpDownArrows)
+        self.spin_bg_split_c.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.btn_bg_image_c = QPushButton("Img")
+        self.btn_bg_image_c.setMinimumHeight(28)
+        self.btn_bg_image_c.setToolTip("Imagem de fundo do MONITOR C (fica atrás do dia/data/hora/texto)")
+        self.btn_bg_image_c.setStyleSheet(
+            "QPushButton{background:#1A4030; color:#C8F0D8; font-weight:800; "
+            "border:1px solid #3A7050; border-radius:5px; min-height:28px; padding:4px 8px;}"
+        )
+        self.btn_bg_clear_c = QPushButton("✕")
+        self.btn_bg_clear_c.setFixedWidth(28)
+        self.btn_bg_clear_c.setMinimumHeight(28)
+        self.btn_bg_clear_c.setToolTip("Remove imagem de fundo do Painel C (mantém as cores)")
+        # Linhas horizontais limpas (evita célula vazia / faixa preta no grid)
+        lbl_c_top = QLabel("Fundo C · topo")
+        lbl_c_top.setStyleSheet("color:#C8D4E0; background:transparent; border:none;")
+        lbl_c_bot = QLabel("Fundo C · baixo")
+        lbl_c_bot.setStyleSheet("color:#C8D4E0; background:transparent; border:none;")
+        row_c_top = QHBoxLayout()
+        row_c_top.setSpacing(6)
+        row_c_top.setContentsMargins(0, 2, 0, 2)
+        row_c_top.addWidget(lbl_c_top)
+        row_c_top.addWidget(self.btn_bg_color_c, 1)
+        row_c_top.addWidget(self.btn_bg_pick_c)
+        row_c_top.addWidget(self.chk_bg_dual_c)
+        row_c_top.addWidget(self.btn_bg_clear_c)
+        row_c_bot = QHBoxLayout()
+        row_c_bot.setSpacing(6)
+        row_c_bot.setContentsMargins(0, 2, 0, 2)
+        row_c_bot.addWidget(lbl_c_bot)
+        row_c_bot.addWidget(self.btn_bg_color_c2, 1)
+        row_c_bot.addWidget(self.btn_bg_pick_c2)
+        row_c_bot.addWidget(self.spin_bg_split_c)
+        row_c_bot.addWidget(self.btn_bg_image_c)
+        # Encaixa as duas linhas no grid sem células órfãs
+        wrap_c = QWidget()
+        wrap_c.setStyleSheet("background:transparent; border:none;")
+        wrap_c_l = QVBoxLayout(wrap_c)
+        wrap_c_l.setContentsMargins(0, 4, 0, 2)
+        wrap_c_l.setSpacing(4)
+        wrap_c_l.addLayout(row_c_top)
+        wrap_c_l.addLayout(row_c_bot)
+        wd_cfg.addWidget(wrap_c, 2, 0, 1, 5)
+
+        # montagem: nome do dia / data / hora — cada um pode ser ligado e movido no PVW
+        self.chk_weekday_name = QCheckBox("Mostrar nome do dia")
+        self.chk_weekday_name.setChecked(True)
+        self.chk_weekday_name.setToolTip("Ex.: SEXTA-FEIRA — pode desligar e deixar só data/hora")
+        self.chk_weekday_date = QCheckBox("Mostrar data")
+        self.chk_weekday_date.setToolTip("Ex.: 13/09 ou 13 de setembro — arraste no PVW C")
+        self.chk_weekday_time = QCheckBox("Mostrar horário")
+        self.chk_weekday_time.setToolTip("Relógio ao vivo — arraste no PVW C independentemente")
+        self.spin_weekday_date_size = QSpinBox()
+        self.spin_weekday_date_size.setRange(16, 300)
+        self.spin_weekday_date_size.setValue(56)
+        self.spin_weekday_date_size.setPrefix("Data ")
+        self.spin_weekday_date_size.setSuffix(" px")
+        self.spin_weekday_date_size.setMinimumWidth(120)
+        self.spin_weekday_time_size = QSpinBox()
+        self.spin_weekday_time_size.setRange(16, 300)
+        self.spin_weekday_time_size.setValue(64)
+        self.spin_weekday_time_size.setPrefix("Hora ")
+        self.spin_weekday_time_size.setSuffix(" px")
+        self.spin_weekday_time_size.setMinimumWidth(120)
+        self.combo_date_fmt = QComboBox()
+        self.combo_date_fmt.addItem("13/09/2026", "dmy")
+        self.combo_date_fmt.addItem("13/09", "dm")
+        self.combo_date_fmt.addItem("13 de setembro", "long")
+        wd_cfg.addWidget(self.chk_weekday_name, 3, 0, 1, 4)
+        wd_cfg.addWidget(self.chk_weekday_date, 4, 0, 1, 2)
+        wd_cfg.addWidget(self.chk_weekday_time, 4, 2, 1, 2)
+        wd_cfg.addWidget(self.spin_weekday_date_size, 5, 0, 1, 2)
+        wd_cfg.addWidget(self.spin_weekday_time_size, 5, 2, 1, 2)
+        wd_cfg.addWidget(QLabel("Formato data"), 6, 0)
+        wd_cfg.addWidget(self.combo_date_fmt, 6, 1, 1, 3)
+        wd_cfg.addWidget(self.btn_weekday_blackout, 7, 0, 1, 2)
+        wd_cfg.addWidget(self.btn_weekday_close, 7, 2, 1, 2)
+        left.addLayout(wd_cfg)
+
+        # ---- Texto livre no Painel C (igual ao texto da captura do Painel B) ----
+        wd_txt_box = QFrame()
+        wd_txt_box.setObjectName("weekdayTextBox")
+        wd_txt_box.setStyleSheet(
+            "QFrame#weekdayTextBox{background:#0E1A14; border:1px solid #2A6040;"
+            " border-radius:8px;}"
+        )
+        wd_txt_lay = QVBoxLayout(wd_txt_box)
+        wd_txt_lay.setContentsMargins(8, 6, 8, 6)
+        wd_txt_lay.setSpacing(4)
+        wt_top = QHBoxLayout()
+        self.chk_weekday_text = QCheckBox("Texto no Painel C")
+        self.chk_weekday_text.setToolTip(
+            "Texto livre no MONITOR C — arraste no PVW até as bordas, como no Painel B"
+        )
+        self.chk_weekday_text.setStyleSheet("color:#9AE8B0; font-weight:700;")
+        wt_top.addWidget(self.chk_weekday_text)
+        wt_top.addStretch(1)
+        wd_txt_lay.addLayout(wt_top)
+        self.edit_weekday_text = QTextEdit()
+        self.edit_weekday_text.setPlaceholderText("Escreva aqui… aparece no MONITOR C (dia/data/hora)")
+        self.edit_weekday_text.setMaximumHeight(64)
+        self.edit_weekday_text.setMinimumHeight(44)
+        self.edit_weekday_text.setStyleSheet(
+            "QTextEdit{background:#0A1410; color:#F0F8F4; border:1px solid #2A5040; border-radius:4px;}"
+        )
+        wd_txt_lay.addWidget(self.edit_weekday_text)
+        wt_row = QHBoxLayout()
+        self.spin_weekday_text_font = QSpinBox()
+        self.spin_weekday_text_font.setRange(16, 300)
+        self.spin_weekday_text_font.setValue(48)
+        self.spin_weekday_text_font.setSuffix(" px")
+        self.spin_weekday_text_font.setMinimumWidth(90)
+        self.btn_weekday_text_color = QPushButton("Cor")
+        self.btn_weekday_text_color.setStyleSheet(
+            f"background:{self.weekday_text_color}; color:#111; font-weight:800; padding:4px 10px;"
+        )
+        self.combo_weekday_text_font = QComboBox()
+        for fam in (
+            "Segoe UI", "Arial", "Arial Black", "Calibri", "Consolas",
+            "Georgia", "Impact", "Tahoma", "Verdana", "Comic Sans MS",
+        ):
+            self.combo_weekday_text_font.addItem(fam)
+        self.chk_weekday_text_bold = QCheckBox("N")
+        self.chk_weekday_text_bold.setChecked(True)
+        self.chk_weekday_text_bold.setToolTip("Negrito")
+        self.chk_weekday_text_italic = QCheckBox("I")
+        self.chk_weekday_text_italic.setToolTip("Itálico")
+        self.chk_weekday_text_underline = QCheckBox("S")
+        self.chk_weekday_text_underline.setToolTip("Sublinhado")
+        self.combo_weekday_text_align = QComboBox()
+        self.combo_weekday_text_align.addItem("Centro", "center")
+        self.combo_weekday_text_align.addItem("Esq.", "left")
+        self.combo_weekday_text_align.addItem("Dir.", "right")
+        wt_row.addWidget(QLabel("Tam."))
+        wt_row.addWidget(self.spin_weekday_text_font)
+        wt_row.addWidget(self.btn_weekday_text_color)
+        wt_row.addWidget(self.combo_weekday_text_font, 1)
+        wt_row.addWidget(self.chk_weekday_text_bold)
+        wt_row.addWidget(self.chk_weekday_text_italic)
+        wt_row.addWidget(self.chk_weekday_text_underline)
+        wt_row.addWidget(self.combo_weekday_text_align)
+        wd_txt_lay.addLayout(wt_row)
+        left.addWidget(wd_txt_box)
+
+        # sem stretch extra: evita empurrar rodapé para fora e forçar scroll
+        left.addStretch(0)
+
+        # Splitter principal: ESQUERDA controles | DIREITA só PVWs (redimensionável com o mouse)
+        pvw_host.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        pvw_host.setMinimumWidth(280)
+        self._splitter.addWidget(scroll)     # controles existentes, preservados
+        self._splitter.addWidget(pvw_host)   # central de monitores redimensionável
+        # Divisória vertical responsiva — 45% controles | 55% janelas
+        self._splitter.setStretchFactor(0, 1)
+        self._splitter.setStretchFactor(1, 1)
+        self._splitter.setSizes([500, 500])  # 50% / 50% — lados iguais
+        self._splitter.setHandleWidth(8)
+        try:
+            scroll.setMinimumWidth(320)
+            scroll.setMaximumWidth(16777215)
+            pvw_host.setMinimumWidth(280)
+        except Exception:
+            pass
+        main.addWidget(self._splitter, 1)
+        # O controle de blackout original é criado durante a montagem da coluna esquerda.
+        self.btn_studio_blackout.toggled.connect(self.btn_blackout.setChecked)
+        self.btn_blackout.toggled.connect(self.btn_studio_blackout.setChecked)
+
+        self.setMinimumSize(720, 480)
+        try:
+            # encaixa na área disponível do monitor
+            scr = self.screen() or QGuiApplication.primaryScreen()
+            if scr:
+                ag = scr.availableGeometry()
+                w = min(max(820, int(ag.width() * 0.72)), ag.width() - 40)
+                h = min(max(560, int(ag.height() * 0.82)), ag.height() - 40)
+                self.resize(w, h)
+                self.move(
+                    ag.x() + (ag.width() - w) // 2,
+                    ag.y() + (ag.height() - h) // 2,
+                )
+        except Exception:
+            self.resize(900, 640)
+
+        self.setStyleSheet("""
+            QMainWindow, QWidget { background:#10151D; color:#E8EEF4; }
+            QFrame#studioHeader {
+                background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #171F2B,stop:0.58 #202A39,stop:1 #17212D);
+                border:1px solid #35465B; border-radius:10px;
+            }
+            QLabel#studioBrand { color:#F2F6FC; font-size:18px; font-weight:900; letter-spacing:1px; }
+            QLabel#studioSubtitle { color:#8FA8C2; font-size:10px; font-weight:700; }
+            QLabel#studioClock { color:#5CF2D0; background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #102B32,stop:1 #071217); border:1px solid #31CDB5;
+                border-top:1px solid #A1FFF0; border-bottom:2px solid #02080B;
+                border-radius:7px; padding:6px 12px; font: bold 20px Consolas; min-width:105px; }
+            QFrame#studioHeader QPushButton { min-height:32px; padding:4px 11px; }
+            QSplitter::handle { background:#29394A; }
+            QSplitter::handle:hover { background:#4B83A8; }
+            QPushButton {
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+                    stop:0 #3A4A5C, stop:0.45 #2A3848, stop:1 #1A2430);
+                color:#F0F4F8;
+                border:1px solid #5A6A7C;
+                border-top:1px solid #7A8A9C;
+                border-bottom:2px solid #0A1018;
+                border-radius:6px;
+                padding:4px 10px;
+                font-weight:700;
+                min-height:24px;
+            }
+            QPushButton:hover {
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+                    stop:0 #4A5A6C, stop:1 #2A3848);
+                border-top:1px solid #9AAABC;
+            }
+            QPushButton:pressed {
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+                    stop:0 #1A2430, stop:1 #2A3848);
+                border-top:1px solid #0A1018;
+                border-bottom:1px solid #5A6A7C;
+                padding-top:5px;
+                padding-bottom:3px;
+            }
+            QPushButton:checked {
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+                    stop:0 #C04040, stop:1 #701818);
+                border:1px solid #E08080;
+                border-bottom:2px solid #400808;
+                color:#FFFFFF;
+            }
+            QComboBox, QSpinBox {
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+                    stop:0 #1A2430, stop:1 #0E141C);
+                border:1px solid #4A5A6A;
+                border-bottom:2px solid #080C10;
+                border-radius:5px;
+                padding:2px 4px;
+                min-height:22px;
+                max-height:30px;
+                color:#E8EEF4;
+            }
+            QComboBox::drop-down { border: none; width: 18px; }
+            QCheckBox {
+                spacing: 8px;
+                color:#E0E8F0;
+                font-weight:600;
+            }
+
+            QSplitter::handle {
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+                    stop:0 #2A5080, stop:0.5 #5AC8FA, stop:1 #2A5080);
+                border: 1px solid #8AD8FF;
+            }
+            QSplitter::handle:horizontal {
+                width: 8px;
+                margin: 2px 0;
+                border-radius: 3px;
+            }
+            QSplitter::handle:vertical {
+                height: 8px;
+                margin: 0 2px;
+                border-radius: 3px;
+            }
+            QSplitter::handle:hover {
+                background: #80E0FF;
+            }
+            QScrollBar:vertical {
+                background: #0A1520;
+                width: 18px;
+                margin: 2px;
+                border-radius: 8px;
+                border: 1px solid #3A6080;
+            }
+            QScrollBar::handle:vertical {
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+                    stop:0 #2A70B0, stop:0.5 #5AC8FA, stop:1 #2A70B0);
+                min-height: 40px;
+                border-radius: 7px;
+                border: 1px solid #8AD8FF;
+            }
+            QScrollBar::handle:vertical:hover {
+                background: #80E0FF;
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+                height: 0px;
+            }
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+                background: transparent;
+            }
+
+            QCheckBox::indicator {
+                width: 18px;
+                height: 18px;
+                border-radius: 4px;
+                border: 1px solid #6A7A8A;
+                border-top: 1px solid #8A9AAC;
+                border-bottom: 2px solid #0A1018;
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+                    stop:0 #2A3848, stop:1 #141C28);
+            }
+            QCheckBox::indicator:hover {
+                border: 1px solid #9AB0C8;
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+                    stop:0 #3A4860, stop:1 #1A2438);
+            }
+            QCheckBox::indicator:checked {
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+                    stop:0 #4AD0A0, stop:1 #1A8060);
+                border: 1px solid #80F0C0;
+                border-bottom: 2px solid #0A4030;
+                image: none;
+            }
+            QLabel { color:#D0D8E0; }
+            QScrollArea { background: transparent; border: none; }
+            QSplitter::handle {
+                background: #2A3848;
+                width: 5px;
+                border-radius: 2px;
+            }
+        """)
+
+
+    def _h(self, t, highlight=False, tone="purple"):
+        """Faixa de seção. tone: purple | orange | green | blue."""
+        lb = QLabel(t)
+        lb.setAlignment(Qt.AlignCenter)
+        lb.setWordWrap(True)
+        lb.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        tones = {
+            "purple": {
+                "fg": "#F5ECFF", "b0": "#2A1848", "b1": "#7A48C8", "bd": "#C0A0FF",
+            },
+            "orange": {
+                "fg": "#FFF0E0", "b0": "#4A2808", "b1": "#C86818", "bd": "#F0A040",
+            },
+            "green": {
+                "fg": "#E8FFE8", "b0": "#0C3020", "b1": "#208050", "bd": "#60D090",
+            },
+            "blue": {
+                "fg": "#E8F4FF", "b0": "#102838", "b1": "#2870A8", "bd": "#70C0F0",
+            },
+        }
+        tc = tones.get(tone, tones["purple"])
+        fs = "13px" if highlight else "12px"
+        pad = "8px 10px" if highlight else "6px 8px"
+        lb.setStyleSheet(
+            f"color:{tc['fg']}; font-weight:900; font-size:{fs}; margin-top:6px;"
+            f"background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
+            f"  stop:0 {tc['b0']}, stop:0.5 {tc['b1']}, stop:1 {tc['b0']});"
+            f"border:2px solid {tc['bd']}; border-radius:7px; padding:{pad};"
+        )
+        # sem maximumHeight — evita cortar o texto da faixa
+        lb.setMinimumHeight(30)
+        return lb
+
+
+
+    def _refill_cap_monitors(self):
+        try:
+            combo = getattr(self, "combo_cap_mon", None)
+            if combo is None:
+                return
+            cur = combo.currentData()
+            combo.clear()
+            screens = QGuiApplication.screens() or []
+            combo.addItem("Todos (exceto mesa)", "all")
+            for i, s in enumerate(screens):
+                try:
+                    g = s.geometry()
+                    label = f"{i+1}: {s.name()} {g.width()}x{g.height()}"
+                except Exception:
+                    label = f"Monitor {i+1}"
+                combo.addItem(label, i)
+            if cur is not None:
+                for j in range(combo.count()):
+                    if combo.itemData(j) == cur:
+                        combo.setCurrentIndex(j)
+                        break
+        except Exception as e:
+            print("[cap mon]", e)
+
+    def _refill_monitors(self):
+        try:
+            self._refill_cap_monitors()
+        except Exception:
+            pass
+        screens = QGuiApplication.screens()
+        combos = (
+            self.combo_crono_mon, self.combo_clock_mon, self.combo_both_mon,
+            getattr(self, "combo_weekday_mon", None),
+        )
+        combos = tuple(c for c in combos if c is not None)
+        for cb in combos:
+            cur = cb.currentData()
+            cb.blockSignals(True)
+            cb.clear()
+            for i, s in enumerate(screens):
+                try:
+                    g = s.geometry()
+                    name = ""
+                    try:
+                        name = s.name() or ""
+                    except Exception:
+                        name = ""
+                    primary = " ·PC" if (i == 0 or getattr(s, "isPrimary", lambda: False)()) else ""
+                    label = f"M{i+1} {g.width()}×{g.height()}{primary}"
+                    if name:
+                        label = f"M{i+1}: {name} {g.width()}×{g.height()}{primary}"
+                except Exception:
+                    label = f"Monitor {i+1}"
+                cb.addItem(label, i)
+            cb.addItem("Todos os monitores", "all")
+            # restore selection if possible
+            if cur is not None:
+                for i in range(cb.count()):
+                    if cb.itemData(i) == cur:
+                        cb.setCurrentIndex(i)
+                        break
+            cb.blockSignals(False)
+
+    def _wire(self):
+        self.btn_play.clicked.connect(self.start)
+        self.btn_pause.clicked.connect(self.pause)
+        self.btn_reset.clicked.connect(self.reset)
+        self.btn_apply_time.clicked.connect(self.apply_preset_time)
+        self.chk_crono.toggled.connect(self._flags)
+        self.chk_clock.toggled.connect(self._flags)
+        self.chk_countdown.toggled.connect(self._flags)
+        self.spin_font_crono.valueChanged.connect(self._fonts)
+        self.spin_font_clock.valueChanged.connect(self._fonts)
+        self.btn_color_crono.clicked.connect(lambda: self.cycle_color("crono"))
+        try:
+            self.btn_bg_color_a.clicked.connect(lambda: self.pick_bg_panel("a"))
+            self.btn_bg_pick_a.clicked.connect(lambda: self.pick_bg_panel("a"))
+            self.btn_bg_color_a2.clicked.connect(lambda: self.pick_bg_panel("a2"))
+            self.btn_bg_pick_a2.clicked.connect(lambda: self.pick_bg_panel("a2"))
+            self.chk_bg_dual_a.toggled.connect(self._bg_dual_a_toggled)
+            self.spin_bg_split_a.valueChanged.connect(self._bg_split_a_changed)
+            self.btn_bg_color_c.clicked.connect(lambda: self.pick_bg_panel("c"))
+            self.btn_bg_pick_c.clicked.connect(lambda: self.pick_bg_panel("c"))
+            self.btn_bg_color_c2.clicked.connect(lambda: self.pick_bg_panel("c2"))
+            self.btn_bg_pick_c2.clicked.connect(lambda: self.pick_bg_panel("c2"))
+            self.chk_bg_dual_c.toggled.connect(self._bg_dual_c_toggled)
+            self.spin_bg_split_c.valueChanged.connect(self._bg_split_c_changed)
+            self.btn_bg_image_c.clicked.connect(self.pick_bg_image_c)
+            self.btn_bg_clear_c.clicked.connect(self.clear_bg_image_c)
+        except Exception as e:
+            print("[wire bg panels]", e)
+        try:
+            self.btn_save_setup.clicked.connect(self.save_setup_dialog)
+            self.btn_load_setup.clicked.connect(self.load_setup_dialog)
+        except Exception as e:
+            print("[wire setup]", e)
+        self.btn_color_clock.clicked.connect(lambda: self.cycle_color("clock"))
+        self.btn_pick_crono.clicked.connect(lambda: self.pick_color("crono"))
+        self.btn_pick_clock.clicked.connect(lambda: self.pick_color("clock"))
+        self.btn_center.clicked.connect(self.center_texts)
+        try:
+            self.combo_lang.currentIndexChanged.connect(self._on_lang_changed)
+            self.btn_about.clicked.connect(self.mostrar_autor)
+        except Exception:
+            pass
+        self.btn_proj_crono.clicked.connect(lambda: self.project("crono"))
+        self.btn_proj_clock.clicked.connect(lambda: self.project("clock"))
+        self.btn_proj_both.clicked.connect(lambda: self.project("both"))
+        self.btn_refresh_mon.clicked.connect(self._refill_monitors)
+        try:
+            self.combo_output_fill.currentIndexChanged.connect(self._on_output_fill_changed)
+        except Exception:
+            pass
+        self.btn_blackout.toggled.connect(self.toggle_blackout)
+        self.btn_close.clicked.connect(self.close_all_outputs)
+        for cb in (
+            getattr(self, "combo_crono_mon", None),
+            getattr(self, "combo_clock_mon", None),
+            getattr(self, "combo_both_mon", None),
+            getattr(self, "combo_weekday_mon", None),
+        ):
+            if cb is not None:
+                cb.currentIndexChanged.connect(self._refresh_pvw_guides)
+        self.chk_expired.toggled.connect(self._on_expired_option)
+        self.btn_show_expired.clicked.connect(self.force_expired_screen)
+        self.btn_aviso.clicked.connect(self.toggle_aviso)
+        self.btn_clear_expired.clicked.connect(self.clear_expired_screen)
+        try:
+            self.edit_aviso.textChanged.connect(self._aviso_live_text)
+            self.combo_aviso_lang.currentIndexChanged.connect(self._on_aviso_lang_changed)
+            try:
+                self.combo_cap_lang.currentIndexChanged.connect(self._on_cap_lang_changed)
+            except Exception:
+                pass
+            try:
+                self.btn_cap_save.clicked.connect(self._cap_save_preset)
+                self.btn_cap_load.clicked.connect(self._cap_load_preset)
+                self.btn_cap_del.clicked.connect(self._cap_del_preset)
+            except Exception as e:
+                print("[cap presets wire]", e)
+            self.spin_aviso_font.valueChanged.connect(self._aviso_live_font)
+            self.btn_aviso_color.clicked.connect(self._aviso_pick_color)
+            self.btn_aviso_telao.clicked.connect(self._aviso_send_telao)
+            self.btn_aviso_hide.clicked.connect(self._aviso_hide)
+            self.btn_aviso_save.clicked.connect(self._aviso_save_preset)
+            self.btn_aviso_load.clicked.connect(self._aviso_load_preset)
+            self.btn_aviso_del.clicked.connect(self._aviso_del_preset)
+            QTimer.singleShot(400, self._aviso_load_presets_file)
+            QTimer.singleShot(450, self._load_text_memories)
+            QTimer.singleShot(500, self._cap_load_presets_file)
+        except Exception as e:
+            print("[wire aviso]", e)
+        # calendário
+        # dia da semana
+        self.btn_proj_weekday.clicked.connect(self.project_weekday)
+        self.btn_weekday_close.clicked.connect(self.close_weekday)
+        self.btn_weekday_blackout.toggled.connect(self.toggle_weekday_blackout)
+        self.btn_weekday_color.clicked.connect(self.cycle_weekday_color)
+        self.btn_weekday_pick.clicked.connect(self.pick_weekday_color)
+        self.spin_weekday_size.valueChanged.connect(self._weekday_style)
+        self.combo_weekday_font.currentTextChanged.connect(self._weekday_style)
+        self.chk_weekday_bold.toggled.connect(self._weekday_style)
+        self.chk_weekday_italic.toggled.connect(self._weekday_style)
+        self.chk_weekday_name.toggled.connect(self._weekday_compose)
+        self.chk_weekday_date.toggled.connect(self._weekday_compose)
+        self.chk_weekday_time.toggled.connect(self._weekday_compose)
+        self.spin_weekday_date_size.valueChanged.connect(self._weekday_compose)
+        self.spin_weekday_time_size.valueChanged.connect(self._weekday_compose)
+        self.combo_date_fmt.currentIndexChanged.connect(self._weekday_compose)
+        # Texto livre Painel C (paridade com texto da captura / Painel B)
+        try:
+            self.chk_weekday_text.toggled.connect(self._weekday_text_toggled)
+            self.edit_weekday_text.textChanged.connect(self._weekday_text_changed)
+            self.spin_weekday_text_font.valueChanged.connect(self._weekday_text_font_changed)
+            self.btn_weekday_text_color.clicked.connect(self._weekday_text_pick_color)
+            self.combo_weekday_text_font.currentTextChanged.connect(self._weekday_text_style_changed)
+            self.chk_weekday_text_bold.toggled.connect(self._weekday_text_style_changed)
+            self.chk_weekday_text_italic.toggled.connect(self._weekday_text_style_changed)
+            self.chk_weekday_text_underline.toggled.connect(self._weekday_text_style_changed)
+            self.combo_weekday_text_align.currentIndexChanged.connect(self._weekday_text_style_changed)
+        except Exception as e:
+            print("[wire weekday text]", e)
+
+        # captura 1080p
+        try:
+            self.btn_cam_start.clicked.connect(self.capture_start_camera)
+            self.btn_cam_stop.clicked.connect(self.capture_stop_camera)
+            self.btn_cap_image.clicked.connect(self.capture_load_image)
+            self.btn_cap_video_over.clicked.connect(self.capture_load_media2)
+            try:
+                self.btn_vidq_add.clicked.connect(self._vidq_add)
+                self.btn_vidq_prev.clicked.connect(lambda: self._vidq_step(-1))
+                self.btn_vidq_next.clicked.connect(lambda: self._vidq_step(1))
+                self.btn_vidq_play.clicked.connect(self._vidq_play)
+                self.btn_vidq_pause.clicked.connect(self._vidq_pause)
+                self.btn_vidq_stop.clicked.connect(self._vidq_stop)
+                self.btn_vidq_clear.clicked.connect(self._vidq_clear)
+                self.combo_vidq_mode.currentIndexChanged.connect(self._vidq_mode_changed)
+            except Exception as e:
+                print("[vidq wire]", e)
+            self.btn_cap_clear_img.clicked.connect(self.capture_clear_menu)
+            self.btn_cap_bg.clicked.connect(self.capture_pick_bg)
+            self.btn_cap_slides.clicked.connect(self.capture_load_slideshow)
+            self.btn_slide_play.toggled.connect(self._toggle_slideshow)
+            self.combo_slide_sec.currentIndexChanged.connect(self._on_slide_interval)
+            self.combo_slide_fade.currentIndexChanged.connect(self._on_slide_fade_speed)
+            # texto cronômetro: só painel esquerdo (aviso) — sem linha duplicada à direita
+            self.chk_footer_cap.toggled.connect(self._footer_cap_toggled)
+            self.edit_footer_cap.textChanged.connect(self._footer_cap_text_changed)
+            self.spin_footer_cap_font.valueChanged.connect(self._footer_cap_font_changed)
+            self.btn_footer_cap_color.clicked.connect(self._footer_cap_pick_color)
+            self.combo_footer_cap_font.currentTextChanged.connect(self._footer_cap_style_changed)
+            self.chk_footer_cap_bold.toggled.connect(self._footer_cap_style_changed)
+            self.chk_footer_cap_italic.toggled.connect(self._footer_cap_style_changed)
+            self.chk_footer_cap_underline.toggled.connect(self._footer_cap_style_changed)
+            self.combo_footer_cap_align.currentIndexChanged.connect(self._footer_cap_style_changed)
+            self.chk_bg_loop.toggled.connect(self._on_bg_loop_toggled)
+            try:
+                self.slider_cap_vol.valueChanged.connect(self._on_cap_volume)
+                self.btn_cap_mute.toggled.connect(self._on_cap_mute)
+            except Exception:
+                pass
+            try:
+                if getattr(self, "_cap_end_timer", None) is None:
+                    self._cap_end_timer = QTimer(self)
+                    self._cap_end_timer.setInterval(200)
+                    self._cap_end_timer.timeout.connect(self._cap_video1_end_poll)
+                self._cap_end_timer.start()
+            except Exception:
+                pass
+            try:
+                if getattr(self, "_vu_timer", None) is None:
+                    self._vu_timer = QTimer(self)
+                    self._vu_timer.setInterval(80)
+                    self._vu_timer.timeout.connect(self._tick_vu)
+                self._vu_timer.start()
+            except Exception:
+                pass
+            try:
+                self.combo_cap_fill.currentIndexChanged.connect(self._on_cap_fill_changed)
+            except Exception as e:
+                print("[wire cap_fill]", e)
+            try:
+                self.combo_cam_shape.currentIndexChanged.connect(self._cam_shape_changed)
+                self.combo_vid2_shape.currentIndexChanged.connect(self._vid2_shape_changed)
+            except Exception as e:
+                print("[wire cam_shape]", e)
+            try:
+                self.chk_cap_overlay_crono.toggled.connect(self._cap_overlay_flags)
+                self.chk_cap_overlay_clock.toggled.connect(self._cap_overlay_flags)
+            except Exception as e:
+                print("[wire overlay_flags]", e)
+            # cronômetro da captura (cada connect isolado)
+            try:
+                self.btn_cap_play.toggled.connect(self._toggle_cap_play)
+                try:
+                    self.atualizar_texto_cronometro_cap()
+                except Exception:
+                    pass
+            except Exception as e:
+                print("[wire btn_cap_play]", e)
+            try:
+                self.spin_cap_min.valueChanged.connect(lambda *_: None)
+                self.spin_cap_sec.valueChanged.connect(lambda *_: None)
+            except Exception:
+                pass
+            try:
+                self.btn_color_crono_cap.clicked.connect(lambda: self._pick_color_cap("crono"))
+                self.btn_color_clock_cap.clicked.connect(lambda: self._pick_color_cap("clock"))
+            except Exception as e:
+                print("[wire color_cap]", e)
+            try:
+                self.btn_cap_zoom_in.clicked.connect(lambda: self._cap_zoom(1))
+                self.btn_cap_zoom_out.clicked.connect(lambda: self._cap_zoom(-1))
+                self.btn_cap_reset_media.clicked.connect(self._cap_reset_media)
+                self.slider_cam_size.valueChanged.connect(self._on_cam_size_slider)
+                self.btn_cam_pip.clicked.connect(self._cam_preset_pip)
+            except Exception as e:
+                print("[wire cam_cap]", e)
+            try:
+                self.btn_proj_cap.clicked.connect(self.project_capture)
+                self.btn_cap_blackout.toggled.connect(self.toggle_cap_blackout)
+                self.btn_close_cap.clicked.connect(self.close_capture_outputs)
+            except Exception as e:
+                print("[wire proj_cap]", e)
+            try:
+                QTimer.singleShot(300, self._refill_cameras)
+                QTimer.singleShot(350, self._refill_audio_inputs)
+            except Exception:
+                pass
+            try:
+                self.combo_cap_audio.currentIndexChanged.connect(
+                    lambda *_: self._attach_capture_audio_input()
+                    if getattr(self.capture, "camera_on", False) else None
+                )
+            except Exception:
+                pass
+            # hot-plug: reconhece HDMI/USB sem reiniciar o programa
+            try:
+                if getattr(self, "_device_watch_timer", None) is None:
+                    self._device_watch_timer = QTimer(self)
+                    self._device_watch_timer.setInterval(2000)
+                    self._device_watch_timer.timeout.connect(self._watch_capture_devices)
+                    self._device_watch_timer.start()
+            except Exception as e:
+                print("[wire device watch]", e)
+        except Exception as e:
+            print("[wire capture]", e)
+
+        # Botões → Telão: roxo translúcido fixo (verde só quando acionado)
+        try:
+            self._apply_all_proj_btn_idle()
+        except Exception:
+            pass
+        # sincroniza flags do dia da semana com os checkboxes
+        try:
+            QTimer.singleShot(200, self._weekday_compose)
+        except Exception:
+            pass
+
+    def _watch_capture_devices(self):
+        """Detecta conexão/desconexão física de câmeras e áudios (HDMI/USB)."""
+        try:
+            if not QT_CAMERA_OK or QMediaDevices is None:
+                return
+            vids = list(QMediaDevices.videoInputs() or [])
+            sig = tuple(
+                (getattr(d, "id", lambda: b"")() if callable(getattr(d, "id", None)) else str(getattr(d, "description", lambda: "")()))
+                for d in vids
+            )
+            # fallback estável por descrição
+            try:
+                sig = tuple((d.description() or f"cam{i}") for i, d in enumerate(vids))
+            except Exception:
+                pass
+            prev = getattr(self, "_cam_device_sig", None)
+            if prev is None:
+                self._cam_device_sig = sig
+            elif sig != prev:
+                self._cam_device_sig = sig
+                cur_text = ""
+                try:
+                    cur_text = self.combo_cam.currentText()
+                except Exception:
+                    pass
+                self._refill_cameras()
+                # tenta manter a mesma câmera selecionada
+                try:
+                    for i in range(self.combo_cam.count()):
+                        if self.combo_cam.itemText(i) == cur_text:
+                            self.combo_cam.setCurrentIndex(i)
+                            break
+                except Exception:
+                    pass
+                try:
+                    n = len(vids)
+                    self._set_pvw_status(
+                        f"Dispositivos de captura atualizados · {n} câmera(s)"
+                    )
+                except Exception:
+                    pass
+            # lista de áudio (para mute/volume de entrada se disponível)
+            try:
+                auds = list(QMediaDevices.audioInputs() or [])
+                asig = tuple((a.description() or f"mic{i}") for i, a in enumerate(auds))
+                aprev = getattr(self, "_audio_device_sig", None)
+                if aprev is None:
+                    self._audio_device_sig = asig
+                elif asig != aprev:
+                    self._audio_device_sig = asig
+                    self._refill_audio_inputs()
+            except Exception:
+                pass
+            # monitores externos (HDMI/DisplayPort) — atualiza combos de projeção
+            try:
+                screens = QGuiApplication.screens() or []
+                msig = tuple(
+                    f"{s.name()}|{s.geometry().width()}x{s.geometry().height()}"
+                    for s in screens
+                )
+                mprev = getattr(self, "_monitor_sig", None)
+                if mprev is None:
+                    self._monitor_sig = msig
+                elif msig != mprev:
+                    self._monitor_sig = msig
+                    self._refill_monitors()
+                    try:
+                        self._set_pvw_status(
+                            f"Monitores atualizados · {len(screens)} tela(s)"
+                        )
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+        except Exception as e:
+            print("[device watch]", e)
+
+    def _refill_audio_inputs(self):
+        """Atualiza combo de entrada de áudio (se existir na UI)."""
+        combo = getattr(self, "combo_cap_audio", None)
+        if combo is None:
+            return
+        try:
+            cur = combo.currentData()
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItem("Sem áudio de câmera", None)
+            if QT_CAMERA_OK and QMediaDevices is not None:
+                for i, dev in enumerate(list(QMediaDevices.audioInputs() or [])):
+                    name = dev.description() or f"Áudio {i+1}"
+                    combo.addItem(name, i)
+            # restaura seleção
+            if cur is not None:
+                for i in range(combo.count()):
+                    if combo.itemData(i) == cur:
+                        combo.setCurrentIndex(i)
+                        break
+            combo.blockSignals(False)
+        except Exception as e:
+            print("[audio list]", e)
+            try:
+                combo.blockSignals(False)
+            except Exception:
+                pass
+
+    def _effective_crono_color(self):
+        """Cor do regressivo: amarelo ≤20 min, vermelho ≤10 min (só em countdown)."""
+        base = getattr(self, "_user_color_crono", None) or self.color_crono
+        if not getattr(self, "_auto_warn_color", True):
+            return base
+        if not getattr(self, "count_down", False):
+            return base
+        sec = max(0, int(self.total_seconds))
+        if sec <= 600:  # 10 min
+            return "#FF2222"
+        if sec <= 1200:  # 20 min
+            return "#FFD600"
+        return base
+
+    def atualizar_texto_cronometro(self):
+        sec = max(0, int(self.total_seconds))
+        h, rem = divmod(sec, 3600)
+        m, s = divmod(rem, 60)
+        try:
+            if h > 0:
+                # modo horas: [HH]h : [MM]  (segundos continuam no total; dígitos = hora + min)
+                hh = min(99, int(h))
+                self.dig_min_dez.setText(str(hh // 10))
+                self.dig_min_uni.setText(str(hh % 10))
+                self.dig_seg_dez.setText(str(m // 10))
+                self.dig_seg_uni.setText(str(m % 10))
+                # pesos: hora e minuto
+                self.dig_min_dez.peso = 36000
+                self.dig_min_uni.peso = 3600
+                self.dig_seg_dez.peso = 600
+                self.dig_seg_uni.peso = 60
+                if hasattr(self, "lbl_hour_h") and self.lbl_hour_h is not None:
+                    self.lbl_hour_h.show()
+                    self.lbl_hour_h.setStyleSheet(
+                        f"color:{self._effective_crono_color()}; font: bold 15px 'Segoe UI';"
+                        " background:transparent; border:none; padding:0 0 6px 0;"
+                    )
+            else:
+                # modo MM:SS
+                mm = min(99, int(m))
+                self.dig_min_dez.setText(str(mm // 10))
+                self.dig_min_uni.setText(str(mm % 10))
+                self.dig_seg_dez.setText(str(s // 10))
+                self.dig_seg_uni.setText(str(s % 10))
+                self.dig_min_dez.peso = 600
+                self.dig_min_uni.peso = 60
+                self.dig_seg_dez.peso = 10
+                self.dig_seg_uni.peso = 1
+                if hasattr(self, "lbl_hour_h") and self.lbl_hour_h is not None:
+                    self.lbl_hour_h.hide()
+            col = self._effective_crono_color()
+            self.color_crono = col  # usado no paint / telão
+            for d in (self.dig_min_dez, self.dig_min_uni, self.dig_seg_dez, self.dig_seg_uni):
+                try:
+                    d.setDigitColor(col)
+                except Exception:
+                    pass
+            try:
+                if hasattr(self, "_sep_colon") and self._sep_colon is not None:
+                    self._sep_colon.setStyleSheet(
+                        f"color:{col}; font-family:Consolas,'Courier New'; font-size:77px; font-weight:900;"
+                    )
+            except Exception:
+                pass
+        except Exception:
+            pass
+        try:
+            self.preview.update()
+        except Exception:
+            pass
+
+    def apply_preset_time(self):
+        self.total_seconds = int(self.spin_min.value()) * 60 + int(self.spin_sec.value())
+        self.atualizar_texto_cronometro()
+        self.refresh_outputs()
+        try:
+            if getattr(self, "weekday_show_time", False) or self.weekday_outputs:
+                self._update_weekday_preview_label()
+                for w in self.weekday_outputs.values():
+                    w.update()
+        except Exception:
+            pass
+
+    def start(self):
+        self.running = True
+        self.btn_play.setStyleSheet("background:#d83b01; color:white; font-weight:700;")
+
+    def pause(self):
+        self.running = False
+        self.btn_play.setStyleSheet("")
+
+    def reset(self):
+        self.running = False
+        self.btn_play.setStyleSheet("")
+        self.clear_expired_screen()
+        if self.count_down:
+            self.total_seconds = int(self.spin_min.value()) * 60 + int(self.spin_sec.value())
+        else:
+            self.total_seconds = 0
+        self.atualizar_texto_cronometro()
+        self.refresh_outputs()
+
+    def toggle_play(self):
+        if self.running:
+            self.pause()
+        else:
+            self.start()
+
+    def _on_tick(self):
+        if self.running:
+            if self.count_down:
+                if self.total_seconds > 0:
+                    self.total_seconds = max(0, self.total_seconds - 0.2)
+                    if self.total_seconds <= 0:
+                        self.total_seconds = 0
+                        self.running = False
+                        self.btn_play.setStyleSheet("")
+                        if self.auto_expired_screen:
+                            self.force_expired_screen()
+                else:
+                    self.running = False
+                    self.btn_play.setStyleSheet("")
+            else:
+                self.total_seconds += 0.2
+        # tempo excedente crescente após esgotar (cronômetro principal)
+        if getattr(self, "expired_active", False) and getattr(self, "overtime_running", False):
+            self.overtime_seconds = float(getattr(self, "overtime_seconds", 0.0) or 0.0) + 0.2
+        self.atualizar_texto_cronometro()
+        self.refresh_outputs()
+
+        # cronômetro independente do overlay da captura
+        if getattr(self, "running_cap", False):
+            # count_down_cap mantido internamente (UI sem checkbox)
+            if getattr(self, "count_down_cap", False):
+                if float(self.total_seconds_cap) > 0:
+                    self.total_seconds_cap = max(0.0, float(self.total_seconds_cap) - 0.2)
+                    if self.total_seconds_cap <= 0:
+                        self.total_seconds_cap = 0
+                        self.running_cap = False
+                        try:
+                            self.btn_cap_play.blockSignals(True)
+                            self.btn_cap_play.setChecked(False)
+                            self.btn_cap_play.setText("▶")
+                            self.btn_cap_play.blockSignals(False)
+                        except Exception:
+                            pass
+                        if getattr(self, "auto_expired_cap", True):
+                            self.expired_cap_active = True
+                            self.overtime_seconds_cap = 0.0
+                            self.overtime_running_cap = True
+                else:
+                    # regressivo com 0: não fica “rodando” em vão
+                    self.running_cap = False
+                    try:
+                        self.btn_cap_play.blockSignals(True)
+                        self.btn_cap_play.setChecked(False)
+                        self.btn_cap_play.setText("▶")
+                        self.btn_cap_play.blockSignals(False)
+                    except Exception:
+                        pass
+            else:
+                self.total_seconds_cap = min(359999.0, float(self.total_seconds_cap) + 0.2)
+            # atualiza dígitos + repinta overlay da captura enquanto crono roda
+            try:
+                self.atualizar_texto_cronometro_cap()
+            except Exception:
+                pass
+            try:
+                self.preview_capture.update()
+                for w in list(getattr(self, "capture_outputs", {}).values()):
+                    w.update()
+            except Exception:
+                pass
+        if getattr(self, "expired_cap_active", False) and getattr(self, "overtime_running_cap", False):
+            self.overtime_seconds_cap = float(getattr(self, "overtime_seconds_cap", 0.0) or 0.0) + 0.2
+            try:
+                self.preview_capture.update()
+                for w in list(getattr(self, "capture_outputs", {}).values()):
+                    w.update()
+            except Exception:
+                pass
+
+    def _flags(self, *_):
+        self.show_crono = self.chk_crono.isChecked()
+        self.show_clock = self.chk_clock.isChecked()
+        self.count_down = self.chk_countdown.isChecked()
+        self.refresh_outputs()
+        self.preview.update()
+
+
+
+    def _fonts(self, *_):
+        self.font_crono = int(self.spin_font_crono.value())
+        self.font_clock = int(self.spin_font_clock.value())
+        nx, ny = clamp_norm_pos(self.crono_text(), self.font_crono, *self.pos_crono)
+        self.pos_crono = (nx, ny)
+        nx, ny = clamp_norm_pos(self.clock_text(), self.font_clock, *self.pos_clock)
+        self.pos_clock = (nx, ny)
+        self.refresh_outputs()
+        try:
+            self.preview.update()
+        except Exception:
+            pass
+        try:
+            self.preview_capture.update()
+        except Exception:
+            pass
+
+    def cycle_color(self, which):
+        if which == "crono":
+            self._color_idx_crono = (self._color_idx_crono + 1) % len(self.COLORS)
+            self.color_crono = self.COLORS[self._color_idx_crono]
+            self._user_color_crono = self.color_crono
+            self.btn_color_crono.setStyleSheet(
+                f"background:{self._user_color_crono}; color:#000; font-weight:700;"
+            )
+        else:
+            self._color_idx_clock = (self._color_idx_clock + 1) % len(self.COLORS)
+            self.color_clock = self.COLORS[self._color_idx_clock]
+            try:
+                self.btn_color_clock.setStyleSheet(
+                    f"background:{self.color_clock}; color:#000; font-weight:700;"
+                )
+            except Exception:
+                pass
+        self.refresh_outputs()
+        try:
+            self.preview.update()
+            self.preview_capture.update()
+        except Exception:
+            pass
+
+    def pick_color(self, which):
+        initial = self.color_crono if which == "crono" else self.color_clock
+        col = QColorDialog.getColor(QColor(initial), self, "Cor")
+        if not col.isValid():
+            return
+        hx = col.name()
+        if which == "crono":
+            self.color_crono = hx
+            self._user_color_crono = hx
+            self.btn_color_crono.setStyleSheet(f"background:{hx}; color:#000; font-weight:700;")
+        else:
+            self.color_clock = hx
+            try:
+                self.btn_color_clock.setStyleSheet(f"background:{hx}; color:#000; font-weight:700;")
+            except Exception:
+                pass
+        self.refresh_outputs()
+        try:
+            self.preview.update()
+            self.preview_capture.update()
+        except Exception:
+            pass
+
+    def pick_bg_image_c(self):
+        """Imagem de fundo do MONITOR C (atrás de dia/data/hora/texto)."""
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Imagem de fundo — Painel C",
+            str(Path.home()),
+            "Imagens (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff);;Todos (*.*)",
+        )
+        if not path:
+            return
+        try:
+            img = QImage(path)
+            if img.isNull():
+                QMessageBox.warning(self, "Fundo C", "Não foi possível carregar a imagem.")
+                return
+            # limita resolução para não pesar memória
+            if max(img.width(), img.height()) > 1920:
+                img = img.scaled(1920, 1080, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            self.bg_image_c = img
+            self.bg_image_c_path = path
+            try:
+                self.preview_compose.update()
+                for w in self.weekday_outputs.values():
+                    w.update()
+            except Exception:
+                pass
+            self._set_pvw_status(f"Fundo C (imagem) · {Path(path).name}")
+        except Exception as e:
+            QMessageBox.warning(self, "Fundo C", str(e))
+
+    def clear_bg_image_c(self):
+        self.bg_image_c = None
+        self.bg_image_c_path = None
+        try:
+            self.preview_compose.update()
+            for w in self.weekday_outputs.values():
+                w.update()
+        except Exception:
+            pass
+        self._set_pvw_status("Imagem de fundo do Painel C removida")
+
+    def _polish_spinboxes(self, root=None):
+        """Spins compactos: setas laterais visíveis, caixa mais curta."""
+        try:
+            root = root or self
+            for sp in root.findChildren(QSpinBox):
+                try:
+                    sp.setMinimumHeight(28)
+                    suf = (sp.suffix() or "").strip()
+                    if suf and not (sp.suffix() or "").startswith(" "):
+                        sp.setSuffix(" " + suf)
+                    # largura compacta (como na imagem)
+                    if "%" in suf:
+                        w = 78
+                    elif "px" in suf.lower():
+                        w = 88
+                    else:
+                        try:
+                            digits = len(str(sp.maximum()))
+                        except Exception:
+                            digits = 3
+                        w = max(64, 40 + digits * 10 + (14 if suf else 0))
+                    sp.setFixedWidth(w)
+                    sp.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    sp.setButtonSymbols(QSpinBox.UpDownArrows)
+                    sp.setStyleSheet(
+                        "QSpinBox{"
+                        f"  min-height:28px; max-width:{w}px; padding:2px 18px 2px 4px;"
+                        "  background:#121820; color:#E8F0F8;"
+                        "  border:1px solid #3A4A5A; border-radius:5px;"
+                        "}"
+                        "QSpinBox::up-button, QSpinBox::down-button{"
+                        "  width:16px; border-left:1px solid #3A4A5A; background:#1A2430;"
+                        "}"
+                        "QSpinBox::up-button:hover, QSpinBox::down-button:hover{"
+                        "  background:#2A3A4A;"
+                        "}"
+                        "QSpinBox::up-arrow{ width:8px; height:8px; }"
+                        "QSpinBox::down-arrow{ width:8px; height:8px; }"
+                    )
+                except Exception:
+                    pass
+            for cb in root.findChildren(QComboBox):
+                try:
+                    cb.setMinimumHeight(28)
+                    if cb.minimumWidth() < 72:
+                        cb.setMinimumWidth(72)
+                except Exception:
+                    pass
+        except Exception as e:
+            print("[polish spins]", e)
+
+    def _bg_dual_a_toggled(self, on):
+        self.bg_dual_a = bool(on)
+        try:
+            self.preview.update()
+            self.refresh_outputs()
+        except Exception:
+            pass
+        self._set_pvw_status(
+            "Painel A · 2 cores horizontais ON" if self.bg_dual_a else "Painel A · fundo único"
+        )
+
+    def _bg_split_a_changed(self, v):
+        try:
+            self.bg_split_a = max(0.30, min(0.90, int(v) / 100.0))
+        except Exception:
+            self.bg_split_a = 0.72
+        try:
+            self.preview.update()
+            self.refresh_outputs()
+        except Exception:
+            pass
+
+
+    def _bg_dual_c_toggled(self, on):
+        self.bg_dual_c = bool(on)
+        try:
+            self.preview_compose.update()
+            for w in self.weekday_outputs.values():
+                w.update()
+        except Exception:
+            pass
+        self._set_pvw_status(
+            "Painel C · 2 cores horizontais ON" if self.bg_dual_c else "Painel C · fundo único"
+        )
+
+    def _bg_split_c_changed(self, v):
+        try:
+            self.bg_split_c = max(0.30, min(0.90, int(v) / 100.0))
+        except Exception:
+            self.bg_split_c = 0.72
+        try:
+            self.preview_compose.update()
+            for w in self.weekday_outputs.values():
+                w.update()
+        except Exception:
+            pass
+
+    def pick_bg_panel(self, which="a"):
+        """Escolhe cor de fundo do Painel A (topo/baixo) ou C (topo/baixo)."""
+        which = (which or "a").lower()
+        if which == "c":
+            initial = getattr(self, "bg_color_c", "#000000") or "#000000"
+            title = "Fundo SUPERIOR do Painel C (MONITOR C)"
+        elif which == "c2":
+            initial = getattr(self, "bg_color_c_bottom", "#111111") or "#111111"
+            title = "Fundo INFERIOR do Painel C (MONITOR C)"
+        elif which == "a2":
+            initial = getattr(self, "bg_color_a_bottom", "#111111") or "#111111"
+            title = "Fundo INFERIOR do Painel A (frase / aviso)"
+        else:
+            initial = getattr(self, "bg_color_a", "#000000") or "#000000"
+            title = "Fundo SUPERIOR do Painel A (cronômetro)"
+        col = QColorDialog.getColor(QColor(initial), self, title)
+        if not col.isValid():
+            return
+        hx = col.name()
+        try:
+            lum = 0.299 * col.red() + 0.587 * col.green() + 0.114 * col.blue()
+            fg = "#000" if lum > 140 else "#fff"
+        except Exception:
+            fg = "#fff"
+        if which == "c":
+            self.bg_color_c = hx
+            try:
+                self.btn_bg_color_c.setStyleSheet(
+                    f"QPushButton{{background:{hx}; color:{fg}; font-weight:800; "
+                    f"padding:4px 10px; min-height:28px; border:1px solid #4A5A6A; border-radius:5px;}}"
+                )
+            except Exception:
+                pass
+            try:
+                self.preview_compose.update()
+                for w in self.weekday_outputs.values():
+                    w.update()
+            except Exception:
+                pass
+            self._set_pvw_status(f"Fundo C (topo) · {hx}")
+        elif which == "c2":
+            self.bg_color_c_bottom = hx
+            try:
+                self.btn_bg_color_c2.setStyleSheet(
+                    f"QPushButton{{background:{hx}; color:{fg}; font-weight:800; "
+                    f"padding:4px 10px; min-height:28px; border:1px solid #4A5A6A; border-radius:5px;}}"
+                )
+            except Exception:
+                pass
+            if not getattr(self, "bg_dual_c", False):
+                self.bg_dual_c = True
+                try:
+                    self.chk_bg_dual_c.blockSignals(True)
+                    self.chk_bg_dual_c.setChecked(True)
+                    self.chk_bg_dual_c.blockSignals(False)
+                except Exception:
+                    pass
+            try:
+                self.preview_compose.update()
+                for w in self.weekday_outputs.values():
+                    w.update()
+            except Exception:
+                pass
+            self._set_pvw_status(f"Fundo C (baixo) · {hx}")
+        elif which == "a2":
+            self.bg_color_a_bottom = hx
+            try:
+                self.btn_bg_color_a2.setStyleSheet(
+                    f"background:{hx}; color:{fg}; font-weight:800; padding:4px 10px;"
+                )
+            except Exception:
+                pass
+            # ativa dual automaticamente ao escolher a 2ª cor
+            if not getattr(self, "bg_dual_a", False):
+                self.bg_dual_a = True
+                try:
+                    self.chk_bg_dual_a.blockSignals(True)
+                    self.chk_bg_dual_a.setChecked(True)
+                    self.chk_bg_dual_a.blockSignals(False)
+                except Exception:
+                    pass
+            try:
+                self.preview.update()
+                self.refresh_outputs()
+            except Exception:
+                pass
+            self._set_pvw_status(f"Fundo A (baixo) · {hx}")
+        else:
+            self.bg_color_a = hx
+            try:
+                self.btn_bg_color_a.setStyleSheet(
+                    f"background:{hx}; color:{fg}; font-weight:800; padding:4px 10px;"
+                )
+            except Exception:
+                pass
+            try:
+                self.preview.update()
+                self.refresh_outputs()
+            except Exception:
+                pass
+            self._set_pvw_status(f"Fundo A (topo) · {hx}")
+
+
+    def center_texts(self):
+        """Layout padrão: cronômetro centralizado/expandido; aviso no rodapé."""
+        self.pos_crono = (0.50, 0.48)
+        self.pos_clock = (0.50, 0.72)
+        self.pos_aviso = (0.50, 0.88)
+        self.pos_weekday = (0.50, 0.42)
+        self._pos_crono_before_aviso = None
+        # se aviso estiver ativo, sobe o cronômetro para o topo
+        if getattr(self, "aviso_active", False):
+            self._layout_crono_for_aviso(True)
+        self.refresh_outputs()
+        try:
+            self.preview.update()
+        except Exception:
+            pass
+        try:
+            self.preview_compose.update()
+        except Exception:
+            pass
+        for w in getattr(self, "weekday_outputs", {}).values():
+            try:
+                w.update()
+            except Exception:
+                pass
+
+    def _monitor_indices(self, combo):
+        data = combo.currentData()
+        screens = QGuiApplication.screens()
+        if data == "all":
+            return list(range(len(screens)))
+        try:
+            return [int(data)]
+        except Exception:
+            return [0]
+
+
+    # ---- botões Telão: roxo translúcido fixo · verde quando acionado ----
+    _PROJ_BTN_IDLE = (
+        "background: rgba(120, 60, 180, 0.55);"
+        "color:#F5E8FF; border:1px solid rgba(180, 120, 230, 0.85);"
+        "border-top:1px solid rgba(220, 180, 255, 0.7);"
+        "border-bottom:2px solid rgba(40, 10, 70, 0.9); border-radius:6px;"
+        "padding:4px 10px; font-weight:700; min-height:24px;"
+    )
+    _PROJ_BTN_ACTIVE = (
+        "background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+        "stop:0 #4AD070, stop:1 #1A8040);"
+        "color:#FFFFFF; border:1px solid #80F0A0;"
+        "border-bottom:2px solid #0A4020; border-radius:6px;"
+        "padding:4px 10px; font-weight:700; min-height:24px;"
+    )
+    _PROJ_BTN_NAMES = (
+        "btn_proj_crono", "btn_proj_clock", "btn_proj_both",
+        "btn_proj_weekday", "btn_proj_cap", "btn_aviso_telao",
+    )
+
+    def _style_proj_btn_idle(self, btn):
+        if btn is None:
+            return
+        try:
+            btn.setStyleSheet(self._PROJ_BTN_IDLE)
+        except Exception:
+            pass
+
+    def _apply_all_proj_btn_idle(self):
+        for name in self._PROJ_BTN_NAMES:
+            try:
+                self._style_proj_btn_idle(getattr(self, name, None))
+            except Exception:
+                pass
+
+    def _mark_proj_btn_active(self, btn):
+        """Botão acionado fica verde; os demais voltam ao roxo translúcido."""
+        if btn is None:
+            return
+        try:
+            for name in self._PROJ_BTN_NAMES:
+                other = getattr(self, name, None)
+                if other is None:
+                    continue
+                if other is btn:
+                    other.setStyleSheet(self._PROJ_BTN_ACTIVE)
+                else:
+                    # mantém verde se ainda estiver em _active_proj_btns (vários telões)
+                    act = getattr(self, "_active_proj_btns", None) or set()
+                    if other in act:
+                        other.setStyleSheet(self._PROJ_BTN_ACTIVE)
+                    else:
+                        other.setStyleSheet(self._PROJ_BTN_IDLE)
+            act = getattr(self, "_active_proj_btns", None)
+            if not isinstance(act, set):
+                act = set()
+                self._active_proj_btns = act
+            act.add(btn)
+        except Exception:
+            pass
+
+    def _clear_proj_btn(self, btn):
+        if btn is None:
+            return
+        try:
+            self._style_proj_btn_idle(btn)
+            act = getattr(self, "_active_proj_btns", None)
+            if act is not None:
+                act.discard(btn)
+        except Exception:
+            pass
+
+    def _clear_all_proj_btns(self):
+        for name in self._PROJ_BTN_NAMES:
+            self._clear_proj_btn(getattr(self, name, None))
+        try:
+            if not self.outputs:
+                for name in ("btn_proj_crono", "btn_proj_clock", "btn_proj_both"):
+                    self._clear_proj_btn(getattr(self, name, None))
+        except Exception:
+            pass
+
+    def _set_combo_lang_silent(self, combo, code):
+        """Posiciona combo no idioma sem disparar signal."""
+        if combo is None:
+            return
+        try:
+            combo.blockSignals(True)
+            for i in range(combo.count()):
+                if combo.itemData(i) == code:
+                    combo.setCurrentIndex(i)
+                    break
+            combo.blockSignals(False)
+        except Exception:
+            try:
+                combo.blockSignals(False)
+            except Exception:
+                pass
+
+    def _refresh_all_lang_views(self):
+        """Redesenha cronômetro, captura, dia/data e saídas."""
+        try:
+            self.preview.update()
+        except Exception:
+            pass
+        try:
+            self.preview_compose.update()
+        except Exception:
+            pass
+        try:
+            self.preview_capture.update()
+        except Exception:
+            pass
+        try:
+            self.refresh_outputs()
+        except Exception:
+            pass
+        for bag in (
+            getattr(self, "outputs", {}),
+            getattr(self, "weekday_outputs", {}),
+            getattr(self, "capture_outputs", {}),
+        ):
+            for w in list(bag.values()):
+                try:
+                    w.update()
+                except Exception:
+                    pass
+
+    def _on_lang_changed(self, *_):
+        """Idioma principal: dia/data + propaga para Aviso e Texto captura (sem travar)."""
+        try:
+            code = self.combo_lang.currentData() or "pt"
+        except Exception:
+            code = "pt"
+        code = str(code)
+        self.ui_lang = code
+        # fonte CJK (leve)
+        if code == "zh":
+            for fam in ("Microsoft YaHei", "微软雅黑", "Noto Sans CJK SC", "SimHei", "Arial Unicode MS"):
+                try:
+                    for combo in (getattr(self, "combo_weekday_font", None),):
+                        if combo is None:
+                            continue
+                        found = False
+                        for i in range(combo.count()):
+                            if combo.itemText(i) == fam:
+                                found = True
+                                combo.setCurrentIndex(i)
+                                break
+                        if not found:
+                            combo.insertItem(0, fam)
+                            combo.setCurrentIndex(0)
+                    self.weekday_font_family = fam
+                    break
+                except Exception:
+                    continue
+        try:
+            self._weekday_compose()
+        except Exception:
+            pass
+        # propaga em micro-tarefas para não empilhar paint/tradução na mesma batida
+        def _prop_aviso():
+            try:
+                self._set_combo_lang_silent(getattr(self, "combo_aviso_lang", None), code)
+                self._apply_aviso_lang(code, from_main=True)
+            except Exception as e:
+                print("[lang→aviso]", e)
+
+        def _prop_cap():
+            try:
+                self._set_combo_lang_silent(getattr(self, "combo_cap_lang", None), code)
+                self._apply_cap_lang(code, from_main=True)
+            except Exception as e:
+                print("[lang→cap]", e)
+            try:
+                self._refresh_all_lang_views()
+            except Exception:
+                pass
+            try:
+                name = lang_pack(code).get("name", code)
+                self._set_pvw_status(f"Idioma · {name} (dia/data + aviso + captura)")
+            except Exception:
+                pass
+
+        try:
+            QTimer.singleShot(0, _prop_aviso)
+            QTimer.singleShot(30, _prop_cap)
+        except Exception:
+            _prop_aviso()
+            _prop_cap()
+
+    def project(self, role):
+        if role == "crono":
+            idxs = self._monitor_indices(self.combo_crono_mon)
+            btn = getattr(self, "btn_proj_crono", None)
+        elif role == "clock":
+            idxs = self._monitor_indices(self.combo_clock_mon)
+            btn = getattr(self, "btn_proj_clock", None)
+        else:
+            idxs = self._monitor_indices(self.combo_both_mon)
+            btn = getattr(self, "btn_proj_both", None)
+
+        for k in [k for k in list(self.outputs.keys()) if k.startswith(role + "_")]:
+            try:
+                self.outputs[k].close()
+            except Exception:
+                pass
+            self.outputs.pop(k, None)
+
+        out_role = "both" if role == "both" else role
+        for i in idxs:
+            key = f"{role}_{i}"
+            w = OutputDisplay(self, role=out_role)
+            w.set_blackout(self._blackout)
+            w.show_on_screen(i, fullscreen=True)
+            self.outputs[key] = w
+        self._set_pvw_status(f"TELÃO ativo · {role} · monitor(es) {idxs}")
+        self._mark_proj_btn_active(btn)
+
+    def refresh_outputs(self):
+        for w in self.outputs.values():
+            try:
+                w.update()
+            except Exception:
+                pass
+
+    def toggle_blackout(self, on):
+        self._blackout = bool(on)
+        for w in self.outputs.values():
+            try:
+                w.set_blackout(self._blackout)
+            except Exception:
+                pass
+        self.btn_blackout.setText("Mostrar" if on else "Blackout")
+
+    def _moderator_screen_index(self):
+        """Índice do monitor onde está a mesa de controle (moderador)."""
+        try:
+            scr = self.screen()
+            screens = QGuiApplication.screens()
+            if scr is not None and screens:
+                for i, s in enumerate(screens):
+                    if s is scr:
+                        return i
+        except Exception:
+            pass
+        try:
+            primary = QGuiApplication.primaryScreen()
+            screens = QGuiApplication.screens()
+            if primary is not None and screens:
+                for i, s in enumerate(screens):
+                    if s is primary:
+                        return i
+        except Exception:
+            pass
+        return 0
+
+    def _close_outputs_on_screen(self, screen_idx: int):
+        """Fecha só as janelas de saída que estão naquele monitor."""
+        closed = 0
+
+        def _purge(dct):
+            nonlocal closed
+            if not dct:
+                return
+            for key in list(dct.keys()):
+                w = dct.get(key)
+                if w is None:
+                    dct.pop(key, None)
+                    continue
+                try:
+                    w_idx = int(getattr(w, "_screen_idx", -999))
+                except Exception:
+                    w_idx = -999
+                # também compara geometria se índice falhar
+                same = w_idx == int(screen_idx)
+                if not same:
+                    try:
+                        screens = QGuiApplication.screens()
+                        if 0 <= int(screen_idx) < len(screens):
+                            mg = screens[int(screen_idx)].geometry()
+                            wg = w.geometry()
+                            same = wg.center() in mg or mg.contains(wg.center())
+                    except Exception:
+                        same = False
+                if same:
+                    try:
+                        w.close()
+                    except Exception:
+                        pass
+                    dct.pop(key, None)
+                    closed += 1
+
+        try:
+            _purge(self.outputs)
+        except Exception:
+            pass
+        try:
+            _purge(getattr(self, "weekday_outputs", {}))
+        except Exception:
+            pass
+        try:
+            _purge(getattr(self, "capture_outputs", {}))
+        except Exception:
+            pass
+        return closed
+
+
+    # ---------- CAPTURA 1080p + OVERLAY ----------
+
+
+
+    def paint_weekday_scene(self, painter, w, h):
+        """Dia / data / hora / texto livre em 1920×1080 — cada um com posição própria até as bordas."""
+        try:
+            bg_top = QColor(getattr(self, "bg_color_c", "#000000") or "#000000")
+        except Exception:
+            bg_top = QColor(0, 0, 0)
+        dual = bool(getattr(self, "bg_dual_c", False))
+        if dual:
+            try:
+                bg_bot = QColor(getattr(self, "bg_color_c_bottom", "#111111") or "#111111")
+            except Exception:
+                bg_bot = QColor(17, 17, 17)
+            try:
+                split = float(getattr(self, "bg_split_c", 0.72) or 0.72)
+            except Exception:
+                split = 0.72
+            split = max(0.30, min(0.90, split))
+            h_top = int(h * split)
+            painter.fillRect(0, 0, w, h_top, bg_top)
+            painter.fillRect(0, h_top, w, h - h_top, bg_bot)
+        else:
+            painter.fillRect(0, 0, w, h, bg_top)
+        # imagem de fundo do Painel C (cover, atrás dos textos)
+        try:
+            img_c = getattr(self, "bg_image_c", None)
+            if img_c is not None and not img_c.isNull():
+                iw, ih = img_c.width(), img_c.height()
+                if iw > 0 and ih > 0:
+                    scale = max(w / float(iw), h / float(ih))
+                    dw, dh = int(iw * scale), int(ih * scale)
+                    ox, oy = (w - dw) // 2, (h - dh) // 2
+                    painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+                    painter.drawImage(QRect(ox, oy, dw, dh), img_c)
+        except Exception:
+            pass
+        margin = 0  # permite extremidades
+        family = getattr(self, "weekday_font_family", "Segoe UI")
+        bold = bool(getattr(self, "weekday_bold", True))
+        italic = bool(getattr(self, "weekday_italic", False))
+        base_color = getattr(self, "weekday_color", "#FFCC66")
+
+        items = []
+        if getattr(self, "weekday_show_name", True):
+            items.append({
+                "key": "name",
+                "text": self.weekday_text(),
+                "size": max(24, min(900, int(getattr(self, "weekday_font_size", 120)))),
+                "color": base_color,
+                "pos": getattr(self, "pos_weekday", (0.5, 0.42)),
+            })
+        if getattr(self, "weekday_show_date", False):
+            items.append({
+                "key": "date",
+                "text": self.weekday_date_text(),
+                "size": max(18, min(900, int(getattr(self, "weekday_date_size", 56)))),
+                "color": getattr(self, "weekday_date_color", base_color),
+                "pos": getattr(self, "pos_weekday_date", (0.5, 0.58)),
+            })
+        if getattr(self, "weekday_show_time", False):
+            items.append({
+                "key": "time",
+                "text": self.clock_text(),
+                "size": max(18, min(900, int(getattr(self, "weekday_time_size", 64)))),
+                "color": getattr(self, "weekday_time_color", base_color),
+                "pos": getattr(self, "pos_weekday_time", (0.5, 0.72)),
+            })
+
+        for it in items:
+            font = QFont(family)
+            font.setPixelSize(it["size"])
+            font.setBold(bold)
+            font.setItalic(italic)
+            painter.setFont(font)
+            painter.setPen(QColor(it["color"]))
+            fm = painter.fontMetrics()
+            txt = it["text"]
+            tw = fm.horizontalAdvance(txt)
+            th = fm.height()
+            nx, ny = float(it["pos"][0]), float(it["pos"][1])
+            cx = nx * w
+            cy = ny * h
+            half_w, half_h = tw / 2.0, th / 2.0
+            if tw < w - 2 * margin:
+                cx = max(margin + half_w, min(w - margin - half_w, cx))
+            else:
+                cx = w / 2.0
+            if th < h - 2 * margin:
+                cy = max(margin + half_h, min(h - margin - half_h, cy))
+            else:
+                cy = h / 2.0
+            x = int(cx - tw / 2)
+            y = int(cy - th / 2 + fm.ascent())
+            painter.drawText(x, y, txt)
+
+        # Texto livre (paridade com texto da captura / Painel B)
+        if getattr(self, "weekday_text_active", False):
+            ft = (getattr(self, "weekday_text_content", "") or "").strip()
+            if ft:
+                try:
+                    pos = getattr(self, "pos_weekday_text", (0.5, 0.88))
+                    draw_overlay_text_1080(
+                        painter, ft,
+                        getattr(self, "weekday_text_color", "#FFEE88"),
+                        int(getattr(self, "weekday_text_font", 48) or 48),
+                        float(pos[0]), float(pos[1]),
+                        w, h,
+                        family=getattr(self, "weekday_text_family", "Segoe UI"),
+                        bold=bool(getattr(self, "weekday_text_bold", True)),
+                        italic=bool(getattr(self, "weekday_text_italic", False)),
+                        underline=bool(getattr(self, "weekday_text_underline", False)),
+                        align=str(getattr(self, "weekday_text_align", "center") or "center"),
+                    )
+                except Exception:
+                    pass
+
+
+    def paint_crono_clock_scene(self, painter, w, h, role="both"):
+        """Cena cronômetro/relógio em resolução fixa w×h (1920×1080)."""
+        try:
+            bg_top = QColor(getattr(self, "bg_color_a", "#000000") or "#000000")
+        except Exception:
+            bg_top = QColor(0, 0, 0)
+        dual = bool(getattr(self, "bg_dual_a", False))
+        if dual:
+            try:
+                bg_bot = QColor(getattr(self, "bg_color_a_bottom", "#111111") or "#111111")
+            except Exception:
+                bg_bot = QColor(17, 17, 17)
+            try:
+                split = float(getattr(self, "bg_split_a", 0.72) or 0.72)
+            except Exception:
+                split = 0.72
+            split = max(0.30, min(0.90, split))
+            h_top = int(h * split)
+            painter.fillRect(0, 0, w, h_top, bg_top)
+            painter.fillRect(0, h_top, w, h - h_top, bg_bot)
+        else:
+            painter.fillRect(0, 0, w, h, bg_top)
+        if getattr(self, "expired_active", False) and role in ("crono", "both"):
+            painter.fillRect(0, 0, w, h, QColor(90, 10, 10))
+            # acima: tempo excedente crescente (+0:00, +0:01, …)
+            try:
+                ot = max(0, int(float(getattr(self, "overtime_seconds", 0) or 0)))
+                oh, rem = divmod(ot, 3600)
+                om, os_ = divmod(rem, 60)
+                if oh > 0:
+                    ot_txt = f"+{oh:d}:{om:02d}:{os_:02d}"
+                else:
+                    ot_txt = f"+{om:d}:{os_:02d}"
+            except Exception:
+                ot_txt = "+0:00"
+            draw_overlay_text_1080(painter, ot_txt, "#FFE080", 72, 0.5, 0.38, w, h)
+            # abaixo: frase TEMPO ESGOTADO (idioma do aviso / UI)
+            draw_overlay_text_1080(
+                painter,
+                sys_str(getattr(self, "ui_lang", None) or getattr(self, "aviso_lang", "pt") or "pt", "expired"),
+                "#FFEEEE", 96, 0.5, 0.55, w, h,
+            )
+            return
+        if role in ("crono", "both") and self.show_crono:
+            draw_overlay_text_1080(
+                painter, self.crono_text(), self.color_crono, self.font_crono,
+                self.pos_crono[0], self.pos_crono[1], w, h,
+            )
+        if role in ("clock", "both") and self.show_clock:
+            draw_overlay_text_1080(
+                painter, self.clock_text(), self.color_clock, self.font_clock,
+                self.pos_clock[0], self.pos_clock[1], w, h,
+            )
+        # aviso multi-linha (parágrafos), posição/fonte independentes
+        if getattr(self, "aviso_active", False) and role in ("crono", "both", "clock"):
+            msg = (getattr(self, "aviso_text", "") or "").strip()
+            if msg:
+                draw_aviso_block_1080(
+                    painter, msg,
+                    getattr(self, "aviso_color", "#FFEE88"),
+                    getattr(self, "aviso_font", 96),
+                    self.pos_aviso[0], self.pos_aviso[1], w, h,
+                )
+        # rodapé (sempre por cima, se ativo)
+        if getattr(self, "footer_active", False):
+            ft = (getattr(self, "footer_text", "") or "").strip()
+            if ft:
+                try:
+                    draw_overlay_text_1080(
+                        painter, ft,
+                        getattr(self, "footer_color", "#FFFFFF"),
+                        int(getattr(self, "footer_font", 42) or 42),
+                        float(self.pos_footer[0]), float(self.pos_footer[1]),
+                        w, h,
+                    )
+                except Exception:
+                    pass
+
+    def paint_capture_scene(self, painter, w, h):
+        # evita reentrância, mas nunca trava a câmera para sempre
+        if getattr(self, "_paint_cap_busy", False):
+            # se ficou preso > 200ms, libera
+            import time as _t
+            t0 = float(getattr(self, "_paint_cap_busy_t", 0) or 0)
+            if t0 and (_t.time() - t0) < 0.20:
+                return
+        self._paint_cap_busy = True
+        try:
+            import time as _t
+            self._paint_cap_busy_t = _t.time()
+            self._paint_capture_scene_impl(painter, w, h)
+        finally:
+            self._paint_cap_busy = False
+
+    def _paint_capture_scene_impl(self, painter, w, h):
+        """Fundo → imagem de fundo (cover) → câmera (formato) → overlays."""
+        stage = self.capture
+        painter.fillRect(0, 0, w, h, stage.bg_color)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+
+        def _draw_cover(pix):
+            """Fundo cover com bg_scale / bg_pos (responsivo)."""
+            if pix is None or pix.isNull():
+                return
+            pw, ph = max(1, pix.width()), max(1, pix.height())
+            ar = pw / float(ph)
+            if w / float(max(1, h)) < ar:
+                dh0, dw0 = h, int(h * ar)
+            else:
+                dw0, dh0 = w, int(w / ar)
+            sc = max(0.30, min(1.5, float(getattr(stage, "bg_scale", 1.0) or 1.0)))
+            dw, dh = max(8, int(dw0 * sc)), max(8, int(dh0 * sc))
+            nx, ny = getattr(stage, "bg_pos", (0.5, 0.5))
+            x = int(float(nx) * w - dw / 2)
+            y = int(float(ny) * h - dh / 2)
+            if dw >= w:
+                x = (w - dw) // 2
+            else:
+                x = max(0, min(w - dw, x))
+            if dh >= h:
+                y = (h - dh) // 2
+            else:
+                y = max(0, min(h - dh, y))
+            painter.drawPixmap(QRect(x, y, dw, dh), pix)
+
+        def _draw_media(src, is_pixmap):
+            if src is None:
+                return
+            try:
+                if src.isNull():
+                    return
+                pw, ph = src.width(), src.height()
+            except Exception:
+                return
+            if pw < 1 or ph < 1:
+                return
+            # fundo isolado (sem câmera): bg_scale / bg_pos
+            scale = float(getattr(stage, "bg_scale", 1.0) or 1.0)
+            scale = max(0.30, min(3.0, scale))
+            ar = pw / float(ph)
+            if w / float(h) > ar:
+                base_h = h
+                base_w = int(base_h * ar)
+            else:
+                base_w = w
+                base_h = int(base_w / ar)
+            dw = max(8, int(base_w * scale))
+            dh = max(8, int(base_h * scale))
+            nx, ny = getattr(stage, "bg_pos", (0.5, 0.5))
+            x = int(float(nx) * w - dw / 2)
+            y = int(float(ny) * h - dh / 2)
+            # não vaza do PVW (igual mídia 2)
+            if dw >= w:
+                x = (w - dw) // 2
+            else:
+                x = max(0, min(w - dw, x))
+            if dh >= h:
+                y = (h - dh) // 2
+            else:
+                y = max(0, min(h - dh, y))
+            if is_pixmap:
+                painter.drawPixmap(QRect(x, y, dw, dh), src)
+            else:
+                painter.drawImage(QRect(x, y, dw, dh), src)
+
+        cam_on = (
+            stage.show_camera
+            and stage.camera_on
+            and stage.camera_frame is not None
+            and not stage.camera_frame.isNull()
+        )
+        vf = getattr(stage, "video_frame", None)
+        has_vid = vf is not None and not vf.isNull()
+        has_img = (
+            stage.show_image
+            and stage.image is not None
+            and not stage.image.isNull()
+        ) or has_vid
+
+        # 1) fundo / slideshow / vídeo (QImage leve quando for vídeo)
+        if has_img:
+            is_slide = getattr(stage, "bg_kind", "") == "slideshow"
+            frame = getattr(stage, "slide_frame", None)
+            if is_slide and frame is not None and not frame.isNull():
+                # frame já é 1920×1080 padronizado — desenha contido no canvas
+                painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+                painter.drawPixmap(0, 0, w, h, frame)
+            elif has_vid and getattr(stage, "bg_kind", "") == "video":
+                # fundo em tela: desenho direto (leve, sem cópia de frame)
+                pw, ph = max(1, vf.width()), max(1, vf.height())
+                ar = pw / float(ph)
+                sc = max(0.08, min(2.0, float(getattr(stage, "bg_scale", 1.0) or 1.0)))
+                if w / float(max(1, h)) > ar:
+                    dh = max(16, int(h * sc))
+                    dw = max(16, int(dh * ar))
+                else:
+                    dw = max(16, int(w * sc))
+                    dh = max(16, int(dw / ar))
+                nx, ny = getattr(stage, "bg_pos", (0.5, 0.5))
+                x = int(float(nx) * w - dw / 2)
+                y = int(float(ny) * h - dh / 2)
+                x, y, dw, dh = clamp_rect_inside(x, y, dw, dh, w, h)
+                painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+                painter.drawImage(QRect(x, y, dw, dh), vf)
+            else:
+                if cam_on:
+                    _draw_cover(stage.image)
+                else:
+                    _draw_media(stage.image, True)
+
+        # 1b) 2º vídeo/imagem SOBRE — formatos (redondo/vertical/quadrado) sem copiar frame
+        try:
+            vf2 = getattr(stage, "video_frame2", None)
+            img2 = getattr(stage, "image2", None)
+            if getattr(stage, "show_image2", True):
+                shape2 = str(getattr(stage, "vid2_shape", "full") or "full").lower()
+                sc = max(0.08, min(2.0, float(getattr(stage, "vid2_scale", 0.4) or 0.4)))
+                pos2 = getattr(stage, "vid2_pos", (0.8, 0.75))
+                if vf2 is not None and not vf2.isNull():
+                    draw_shaped_media(painter, vf2, shape2, sc, pos2, w, h, is_qimage=True)
+                elif img2 is not None and not img2.isNull():
+                    draw_shaped_media(painter, img2, shape2, sc, pos2, w, h, is_qimage=False)
+        except Exception:
+            pass
+
+        # 2) câmera no formato escolhido
+        cam_want = bool(getattr(stage, "show_camera", True) and getattr(stage, "camera_on", False))
+        if cam_want and not cam_on:
+            # câmera ligada ainda sem frame — retângulo de espera
+            try:
+                painter.fillRect(QRect(w // 4, h // 4, w // 2, h // 2), QColor(20, 40, 60))
+                painter.setPen(QColor(150, 200, 255))
+                painter.drawText(QRect(0, h // 2 - 20, w, 40), Qt.AlignCenter, "Câmera…")
+            except Exception:
+                pass
+        if cam_on:
+            shape = str(getattr(stage, "cam_shape", "full") or "full").lower()
+            try:
+                draw_shaped_media(
+                    painter, stage.camera_frame, shape,
+                    getattr(stage, "media_scale", 1.0),
+                    getattr(stage, "media_pos", (0.5, 0.5)),
+                    w, h, is_qimage=True,
+                )
+            except Exception:
+                pass
+
+        # overlays — valor/fonte/cor/posição INDEPENDENTES do PVW principal
+        if stage.overlay_crono:
+            col = getattr(self, "color_crono_cap", "#00FFCC")
+            try:
+                col = self._effective_crono_color_cap()
+            except Exception:
+                pass
+            if getattr(self, "expired_cap_active", False):
+                col = "#FF3333"
+            draw_overlay_text_1080(
+                painter, self.crono_text_cap(),
+                col,
+                getattr(self, "font_crono_cap", 140),
+                getattr(self, "pos_crono_cap", (0.5, 0.42))[0],
+                getattr(self, "pos_crono_cap", (0.5, 0.42))[1],
+                w, h,
+            )
+        if stage.overlay_clock:
+            draw_overlay_text_1080(
+                painter, self.clock_text(),
+                getattr(self, "color_clock_cap", "#FFFFFF"),
+                getattr(self, "font_clock_cap", 72),
+                getattr(self, "pos_clock_cap", (0.5, 0.68))[0],
+                getattr(self, "pos_clock_cap", (0.5, 0.68))[1],
+                w, h,
+            )
+
+        # texto/rodapé SÓ da captura (independente do PVW principal)
+        if getattr(self, "footer_cap_active", False):
+            ft = (getattr(self, "footer_cap_text", "") or "").strip()
+            if ft:
+                try:
+                    draw_overlay_text_1080(
+                        painter, ft,
+                        getattr(self, "footer_cap_color", "#FFFFFF"),
+                        int(getattr(self, "footer_cap_font", 42) or 42),
+                        float(self.pos_footer_cap[0]), float(self.pos_footer_cap[1]),
+                        w, h,
+                        family=getattr(self, "footer_cap_family", "Segoe UI"),
+                        bold=bool(getattr(self, "footer_cap_bold", True)),
+                        italic=bool(getattr(self, "footer_cap_italic", False)),
+                        underline=bool(getattr(self, "footer_cap_underline", False)),
+                        align=str(getattr(self, "footer_cap_align", "center") or "center"),
+                    )
+                except Exception:
+                    pass
+
+
+    def _vid2_shape_changed(self, *_):
+        """Formato do vídeo/imagem SOBRE."""
+        try:
+            shape = self.combo_vid2_shape.currentData() or "full"
+        except Exception:
+            shape = "full"
+        self.capture.vid2_shape = str(shape)
+        try:
+            s = float(getattr(self.capture, "vid2_scale", 0.4) or 0.4)
+            src = getattr(self.capture, "video_frame2", None) or getattr(self.capture, "image2", None)
+            ar = (src.width() / float(max(1, src.height()))) if src is not None and not src.isNull() else (16 / 9)
+            nx, ny = getattr(self.capture, "vid2_pos", (0.8, 0.75))
+            nx, ny = clamp_camera_norm(nx, ny, s, self.capture.vid2_shape, ar)
+            self.capture.vid2_pos = (nx, ny)
+        except Exception:
+            pass
+        try:
+            self._cap_composite_t = 0.0
+            self.preview_capture.update()
+            for w in list(getattr(self, "capture_outputs", {}).values()):
+                w.update()
+        except Exception:
+            pass
+
+    def _cam_shape_changed(self, *_):
+        try:
+            shape = self.combo_cam_shape.currentData() or "full"
+        except Exception:
+            shape = "full"
+        self.capture.cam_shape = str(shape)
+        # PiP / redondo / vertical: se ainda está no centro, joga para o canto (estilo vMix)
+        try:
+            nx, ny = self.capture.media_pos
+            if self.capture.cam_shape in ("square", "circle") and abs(nx - 0.5) < 0.06 and abs(ny - 0.5) < 0.06:
+                nx, ny = 0.82, 0.74
+            elif self.capture.cam_shape == "vertical" and abs(nx - 0.5) < 0.06 and abs(ny - 0.5) < 0.06:
+                nx, ny = 0.80, 0.50
+            # re-clamp com o tamanho REAL do shape (libera extremidades)
+            s = float(getattr(self.capture, "media_scale", 0.42) or 0.42)
+            fr = getattr(self.capture, "camera_frame", None)
+            frame_ar = (fr.width() / float(max(1, fr.height()))) if fr is not None and not fr.isNull() else (16 / 9)
+            self.capture.media_pos = clamp_camera_norm(nx, ny, s, self.capture.cam_shape, frame_ar)
+        except Exception:
+            pass
+        try:
+            self.preview_capture.update()
+            for w in self.capture_outputs.values():
+                w.update()
+        except Exception:
+            pass
+
+    def _refill_cameras(self):
+        try:
+            self.combo_cam.clear()
+            if not QT_CAMERA_OK:
+                self.combo_cam.addItem("(Qt Multimedia indisponível)", None)
+                return
+            devices = QMediaDevices.videoInputs()
+            if not devices:
+                self.combo_cam.addItem("(nenhuma câmera)", None)
+                return
+            for i, dev in enumerate(devices):
+                name = dev.description() or f"Câmera {i+1}"
+                self.combo_cam.addItem(name, i)
+        except Exception as e:
+            print("[cam list]", e)
+            try:
+                self.combo_cam.addItem("(erro ao listar)", None)
+            except Exception:
+                pass
+
+    def capture_start_camera(self):
+        if not QT_CAMERA_OK:
+            QMessageBox.warning(self, "Câmera", "Qt Multimedia não disponível neste Python.")
+            return
+        # lista fresca (hot-plug) antes de abrir
+        try:
+            self._refill_cameras()
+        except Exception:
+            pass
+        self.capture_stop_camera()
+        try:
+            devices = list(QMediaDevices.videoInputs() or [])
+            if not devices:
+                QMessageBox.information(
+                    self, "Câmera",
+                    "Nenhuma câmera/placa encontrada.\n"
+                    "Conecte HDMI/USB e aguarde 2s (reconhecimento automático)."
+                )
+                return
+            idx = self.combo_cam.currentData()
+            try:
+                idx = int(idx) if idx is not None else 0
+            except Exception:
+                idx = 0
+            idx = max(0, min(idx, len(devices) - 1))
+            dev = devices[idx]
+            self._camera = QCamera(dev)
+            self._cam_session = QMediaCaptureSession()
+            self._cam_sink = QVideoSink(self)
+            self._cam_session.setCamera(self._camera)
+            self._cam_session.setVideoSink(self._cam_sink)
+            try:
+                self._attach_capture_audio_input()
+            except Exception as e:
+                print("[cam audio]", e)
+            # Queued = mais estável no Windows com várias placas
+            try:
+                self._cam_sink.videoFrameChanged.connect(
+                    self._on_cam_frame, Qt.ConnectionType.QueuedConnection
+                )
+            except Exception:
+                try:
+                    self._cam_sink.videoFrameChanged.connect(self._on_cam_frame)
+                except Exception:
+                    pass
+            # log de erros da câmera
+            try:
+                if hasattr(self._camera, "errorOccurred"):
+                    self._camera.errorOccurred.connect(
+                        lambda *_: self._set_pvw_status("Erro na câmera — tente outra entrada")
+                    )
+            except Exception:
+                pass
+            self._cam_busy = False
+            self._last_cam_frame_t = 0.0
+            self._paint_cap_busy = False
+            self._cap_composite_t = 0.0
+            self.capture.camera_on = True
+            self.capture.show_camera = True
+            try:
+                ph = QImage(640, 360, QImage.Format_RGB32)
+                ph.fill(QColor(20, 40, 60))
+                self.capture.camera_frame = ph
+            except Exception:
+                pass
+            try:
+                if hasattr(self._camera, "setActive"):
+                    self._camera.setActive(True)
+            except Exception:
+                pass
+            try:
+                self._camera.start()
+            except Exception:
+                pass
+            try:
+                self.preview_capture.update()
+                for w in list(getattr(self, "capture_outputs", {}).values()):
+                    w.update()
+            except Exception:
+                pass
+            self._set_pvw_status(f"Câmera ON · {dev.description()}")
+            try:
+                QTimer.singleShot(800, self._cam_watchdog)
+                QTimer.singleShot(2000, self._cam_watchdog)
+            except Exception:
+                pass
+        except Exception as e:
+            QMessageBox.warning(self, "Câmera", f"Falha ao abrir câmera:\n{e}")
+            self.capture_stop_camera()
+
+    def _cam_watchdog(self):
+        """Se a câmera está ON mas sem frames reais, tenta reativar o pipeline."""
+        try:
+            if not getattr(self.capture, "camera_on", False):
+                return
+            if self._camera is None or self._cam_session is None:
+                return
+            last = float(getattr(self, "_last_cam_frame_t", 0.0) or 0.0)
+            # se nunca chegou frame útil em ~1.5s após start
+            if last > 0 and (time.time() - last) < 1.5:
+                return
+            try:
+                if hasattr(self._camera, "setActive"):
+                    self._camera.setActive(True)
+                self._camera.start()
+            except Exception:
+                pass
+            # re-liga o sink (algumas placas “perdem” o callback)
+            try:
+                if self._cam_sink is not None:
+                    try:
+                        self._cam_session.setVideoSink(self._cam_sink)
+                    except Exception:
+                        pass
+                    try:
+                        self._cam_sink.videoFrameChanged.disconnect(self._on_cam_frame)
+                    except Exception:
+                        pass
+                    try:
+                        self._cam_sink.videoFrameChanged.connect(
+                            self._on_cam_frame, Qt.ConnectionType.QueuedConnection
+                        )
+                    except Exception:
+                        self._cam_sink.videoFrameChanged.connect(self._on_cam_frame)
+            except Exception:
+                pass
+            self._cam_busy = False
+            try:
+                self.preview_capture.update()
+            except Exception:
+                pass
+            try:
+                self._set_pvw_status("Câmera: reconectando frames…")
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _attach_capture_audio_input(self):
+        """Liga entrada de áudio da placa/câmera à sessão (quando disponível)."""
+        session = getattr(self, "_cam_session", None)
+        if session is None:
+            return
+        # limpa anterior
+        try:
+            if getattr(self, "_cam_audio_in", None) is not None:
+                try:
+                    session.setAudioInput(None)
+                except Exception:
+                    pass
+                try:
+                    self._cam_audio_in.deleteLater()
+                except Exception:
+                    pass
+                self._cam_audio_in = None
+        except Exception:
+            pass
+        if not QT_AUDIO_IN_OK or QAudioInput is None or QMediaDevices is None:
+            return
+        if getattr(self, "cap_muted", False):
+            return  # mute global: não anexa entrada
+        idx = None
+        try:
+            idx = self.combo_cap_audio.currentData()
+        except Exception:
+            idx = None
+        if idx is None:
+            return
+        try:
+            devices = list(QMediaDevices.audioInputs() or [])
+            idx = int(idx)
+            if idx < 0 or idx >= len(devices):
+                return
+            ain = QAudioInput(devices[idx], self)
+            # volume 0–1 alinhado ao slider (se a API permitir)
+            try:
+                vol = 0.0 if getattr(self, "cap_muted", False) else max(0.0, min(1.0, int(getattr(self, "cap_volume", 80) or 0) / 100.0))
+                if hasattr(ain, "setVolume"):
+                    ain.setVolume(vol)
+                if hasattr(ain, "setMuted"):
+                    ain.setMuted(bool(getattr(self, "cap_muted", False)))
+            except Exception:
+                pass
+            session.setAudioInput(ain)
+            self._cam_audio_in = ain
+        except Exception as e:
+            print("[attach audio in]", e)
+
+    def capture_stop_camera(self):
+        try:
+            if self._camera is not None:
+                self._camera.stop()
+        except Exception:
+            pass
+        try:
+            if self._cam_sink is not None:
+                self._cam_sink.videoFrameChanged.disconnect(self._on_cam_frame)
+        except Exception:
+            pass
+        try:
+            if getattr(self, "_cam_session", None) is not None:
+                try:
+                    self._cam_session.setAudioInput(None)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
+            if getattr(self, "_cam_audio_in", None) is not None:
+                self._cam_audio_in.deleteLater()
+        except Exception:
+            pass
+        self._cam_audio_in = None
+        self._camera = None
+        self._cam_session = None
+        self._cam_sink = None
+        self.capture.camera_on = False
+        self.capture.camera_frame = None
+
+    def _video_frame_to_image(self, frame):
+        """Converte QVideoFrame → QImage com fallbacks (várias placas HDMI/USB)."""
+        if frame is None:
+            return None
+        try:
+            if not frame.isValid():
+                return None
+        except Exception:
+            return None
+        img = None
+        # 1) caminho direto
+        try:
+            img = frame.toImage()
+            if img is not None and not img.isNull():
+                return img
+        except Exception:
+            img = None
+        # 2) mapear frame e tentar de novo
+        mapped = False
+        try:
+            if hasattr(frame, "map") and hasattr(frame, "unmap"):
+                from PySide6.QtMultimedia import QVideoFrame
+                mode = getattr(QVideoFrame, "ReadOnly", 1)
+                if frame.map(mode):
+                    mapped = True
+                    try:
+                        img = frame.toImage()
+                        if img is not None and not img.isNull():
+                            return img
+                    except Exception:
+                        img = None
+        except Exception:
+            pass
+        finally:
+            if mapped:
+                try:
+                    frame.unmap()
+                except Exception:
+                    pass
+        # 3) conversão de formato comum
+        try:
+            from PySide6.QtMultimedia import QVideoFrameFormat
+            fmt = getattr(QVideoFrameFormat, "Format_RGBA8888", None) or getattr(
+                QVideoFrameFormat, "Format_BGRA8888", None
+            )
+            if fmt is not None and hasattr(frame, "converted"):
+                conv = frame.converted(fmt)
+                if conv is not None and conv.isValid():
+                    img = conv.toImage()
+                    if img is not None and not img.isNull():
+                        return img
+        except Exception:
+            pass
+        return None
+
+    def _on_cam_frame(self, frame):
+        """Recebe frames da câmera e atualiza o PVW."""
+        try:
+            if getattr(self, "_cam_busy", False):
+                return
+            # throttle leve
+            try:
+                max_w, min_dt = self._cam_quality_limits()
+            except Exception:
+                max_w, min_dt = 1280, 0.033
+            now = time.time()
+            last = float(getattr(self, "_last_cam_frame_t", 0.0) or 0.0)
+            if last > 0 and (now - last) < min_dt:
+                return
+            self._last_cam_frame_t = now
+            self._cam_busy = True
+            try:
+                img = self._video_frame_to_image(frame)
+                if img is None or img.isNull():
+                    return
+                try:
+                    if img.width() > int(max_w):
+                        img = img.scaledToWidth(int(max_w), Qt.FastTransformation)
+                except Exception:
+                    pass
+                # cópia para não depender do buffer do driver
+                try:
+                    img = img.copy()
+                except Exception:
+                    pass
+                self.capture.camera_frame = img
+                self.capture.camera_on = True
+                self.capture.show_camera = True
+                # invalida cache de composição e pede repaint
+                try:
+                    self._cap_composite_t = 0.0
+                except Exception:
+                    pass
+                try:
+                    self._request_cap_repaint()
+                except Exception:
+                    try:
+                        if getattr(self, "preview_capture", None) is not None:
+                            self.preview_capture.update()
+                    except Exception:
+                        pass
+            finally:
+                self._cam_busy = False
+        except Exception:
+            self._cam_busy = False
+
+
+    def _limit_pixmap(self, pix, max_side=1920):
+        """Reduz imagens enormes para não estourar memória/CPU na captura."""
+        try:
+            if pix is None or pix.isNull():
+                return pix
+            w, h = pix.width(), pix.height()
+            if max(w, h) <= max_side:
+                return pix
+            return pix.scaled(
+                max_side, max_side,
+                Qt.KeepAspectRatio, Qt.SmoothTransformation,
+            )
+        except Exception:
+            return pix
+
+    def capture_load_image(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Galeria de imagens — Fundo IMG",
+            str(Path.home()),
+            "Imagens (*.png *.jpg *.jpeg *.bmp *.webp *.gif *.tif *.tiff);;"
+            "PNG (*.png);;JPEG (*.jpg *.jpeg);;WebP (*.webp);;Todos (*.*)",
+        )
+        if not path:
+            return
+        ext = Path(path).suffix.lower()
+        img_exts = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif", ".tif", ".tiff"}
+        if ext not in img_exts:
+            try:
+                QMessageBox.warning(
+                    self, "Fundo IMG",
+                    "Selecione apenas imagens.\nPara vídeo use o botão «Vídeo sobre».",
+                )
+            except Exception:
+                pass
+            return
+        if ext == ".gif":
+            try:
+                if getattr(self.capture, "bg_kind", "") in ("video", "gif"):
+                    self._stop_cap_bg_media()
+            except Exception:
+                pass
+            self._load_cap_gif(path)
+            return
+        # para só vídeo/gif de fundo — mantém "Vídeo sobre" se existir
+        try:
+            if getattr(self.capture, "bg_kind", "") in ("video", "gif"):
+                self._stop_cap_bg_media()
+        except Exception:
+            pass
+        pix = self._limit_pixmap(QPixmap(path), 1920)
+        if pix.isNull():
+            QMessageBox.warning(self, "Imagem", "Não foi possível carregar.")
+            return
+        # padroniza no canvas 1920×1080 (fit) sem estourar
+        try:
+            if pix.width() > CANVAS_W or pix.height() > CANVAS_H:
+                pix = pix.scaled(CANVAS_W, CANVAS_H, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        except Exception:
+            pass
+        self.capture.image = pix
+        self.capture.show_image = True
+        self.capture.bg_kind = "image"
+        self.capture.bg_playing = False
+        self.capture.bg_path = path
+        # mantém escala/posição se já havia fundo ajustado
+        self.capture.video_frame = None
+        self._set_pvw_status(f"Fundo · {Path(path).name} — use «Vídeo sobre» para o vídeo")
+        try:
+            self.preview_capture.update()
+        except Exception:
+            pass
+
+    def _stop_cap_bg_media(self, destroy=True):
+        """Para GIF/vídeo 1 com segurança. destroy=False só pausa (troca de arquivo)."""
+        self._vid_busy = True
+        try:
+            if self._cap_movie is not None:
+                try:
+                    self._cap_movie.stop()
+                except Exception:
+                    pass
+                if destroy:
+                    try:
+                        self._cap_movie.deleteLater()
+                    except Exception:
+                        pass
+                    self._cap_movie = None
+        except Exception:
+            pass
+        try:
+            if self._cap_vsink is not None:
+                try:
+                    self._cap_vsink.videoFrameChanged.disconnect(self._on_bg_video_frame)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
+            if self._cap_player is not None:
+                try:
+                    self._cap_player.pause()
+                except Exception:
+                    pass
+                try:
+                    self._cap_player.stop()
+                except Exception:
+                    pass
+                if destroy:
+                    try:
+                        self._cap_player.setSource(QUrl())
+                    except Exception:
+                        pass
+                    try:
+                        self._cap_player.deleteLater()
+                    except Exception:
+                        pass
+                    self._cap_player = None
+                    self._cap_vsink = None
+        except Exception:
+            pass
+        if destroy:
+            try:
+                if self._cap_audio is not None:
+                    self._cap_audio.deleteLater()
+            except Exception:
+                pass
+            self._cap_audio = None
+        try:
+            self.capture.bg_playing = False
+            if destroy:
+                self.capture.video_frame = None
+                if getattr(self.capture, "bg_kind", "") != "slideshow":
+                    self.capture.bg_kind = "image"
+                    self.capture.bg_path = None
+        except Exception:
+            pass
+        self._vid_busy = False
+
+    def _stop_cap_media2(self, destroy=True):
+        self._vid2_busy = True
+        try:
+            if self._cap_vsink2 is not None:
+                try:
+                    self._cap_vsink2.videoFrameChanged.disconnect(self._on_bg_video2_frame)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
+            if self._cap_player2 is not None:
+                try:
+                    self._cap_player2.pause()
+                except Exception:
+                    pass
+                try:
+                    self._cap_player2.stop()
+                except Exception:
+                    pass
+                if destroy:
+                    try:
+                        self._cap_player2.setSource(QUrl())
+                    except Exception:
+                        pass
+                    try:
+                        self._cap_player2.deleteLater()
+                    except Exception:
+                        pass
+                    self._cap_player2 = None
+                    self._cap_vsink2 = None
+        except Exception:
+            pass
+        if destroy:
+            try:
+                if self._cap_audio2 is not None:
+                    self._cap_audio2.deleteLater()
+            except Exception:
+                pass
+            self._cap_audio2 = None
+            try:
+                self.capture.vid2_playing = False
+                self.capture.vid2_path = None
+                self.capture.video_frame2 = None
+            except Exception:
+                pass
+        else:
+            try:
+                self.capture.vid2_playing = False
+            except Exception:
+                pass
+        self._vid2_busy = False
+
+
+    def _load_cap_gif(self, path):
+        try:
+            movie = QMovie(path)
+            if not movie.isValid():
+                pix = QPixmap(path)
+                if pix.isNull():
+                    QMessageBox.warning(self, "GIF", "Não foi possível carregar o GIF.")
+                    return
+                self.capture.image = pix
+                self.capture.show_image = True
+                self.capture.bg_kind = "image"
+                self.capture.bg_path = path
+                self._set_pvw_status(f"GIF (estático) · {Path(path).name}")
+                return
+            movie.jumpToFrame(0)
+            pix = movie.currentPixmap()
+            if pix.isNull():
+                QMessageBox.warning(self, "GIF", "GIF sem quadro inicial.")
+                return
+            self._cap_movie = movie
+            movie.frameChanged.connect(self._on_gif_frame)
+            movie.setPaused(True)
+            self.capture.image = pix
+            self.capture.show_image = True
+            self.capture.bg_kind = "gif"
+            self.capture.bg_playing = False
+            self.capture.bg_path = path
+            self._set_pvw_status(f"GIF em pause · {Path(path).name}")
+            try:
+                self.preview_capture.update()
+            except Exception:
+                pass
+        except Exception as e:
+            QMessageBox.warning(self, "GIF", str(e))
+
+    def _on_gif_frame(self, *_):
+        try:
+            if self._cap_movie is None:
+                return
+            pix = self._cap_movie.currentPixmap()
+            if pix is None or pix.isNull():
+                return
+            self.capture.image = pix
+        except Exception:
+            pass
+
+    def _safe_make_player(self, path, on_frame, on_status=None):
+        """Player HD: vídeo + áudio (volume), loop conforme checkbox, taxa 1.0."""
+        player = QMediaPlayer(self)
+        sink = QVideoSink(self)
+        player.setVideoSink(sink)
+        # áudio (volume/mute)
+        audio = None
+        try:
+            if QT_PLAYER_OK and QAudioOutput is not None:
+                audio = QAudioOutput(self)
+                player.setAudioOutput(audio)
+                self._apply_volume_to_audio(audio)
+        except Exception as e:
+            print("[audio out]", e)
+            audio = None
+        try:
+            sink.videoFrameChanged.connect(on_frame, Qt.ConnectionType.QueuedConnection)
+        except Exception:
+            sink.videoFrameChanged.connect(on_frame)
+        try:
+            self._apply_cap_video_loop(player)
+        except Exception:
+            pass
+        try:
+            player.setPlaybackRate(1.0)
+        except Exception:
+            pass
+        try:
+            player.errorOccurred.connect(lambda *a: self._cap_video_soft_recover())
+        except Exception:
+            try:
+                player.error.connect(lambda *a: self._cap_video_soft_recover())
+            except Exception:
+                pass
+        if on_status is not None:
+            try:
+                player.mediaStatusChanged.connect(on_status)
+            except Exception:
+                pass
+        player.setSource(QUrl.fromLocalFile(str(path)))
+        try:
+            player.pause()
+            player.setPosition(0)
+        except Exception:
+            pass
+        # guarda audio no player via atributo
+        try:
+            player._amp_audio = audio
+        except Exception:
+            pass
+        return player, sink
+
+    def _load_cap_video(self, path):
+        """Carrega/troca vídeo de fundo sem travar (reutiliza player quando possível)."""
+        if not QT_PLAYER_OK or QMediaPlayer is None:
+            try:
+                QMessageBox.warning(self, "Vídeo", "Qt Multimedia (player) não disponível.")
+            except Exception:
+                pass
+            return
+        try:
+            path = str(Path(path).resolve())
+        except Exception:
+            path = str(path)
+        if not Path(path).is_file():
+            try:
+                QMessageBox.warning(self, "Vídeo", "Arquivo não encontrado.")
+            except Exception:
+                pass
+            return
+        # soft stop: não destrói o player se for só troca
+        try:
+            self._stop_cap_bg_media(destroy=False)
+        except Exception:
+            pass
+        self._pending_video_path = path
+        self.capture.bg_kind = "video"
+        self.capture.bg_path = path
+        self.capture.bg_playing = False
+        self.capture.show_image = True
+        self._set_pvw_status(f"Carregando vídeo… {Path(path).name}")
+        QTimer.singleShot(30, self._load_cap_video_deferred)
+
+    def _load_cap_video_deferred(self):
+        path = getattr(self, "_pending_video_path", None)
+        if not path:
+            return
+        self._pending_video_path = None
+        self._vid_busy = True
+        self._last_vid_frame_t = 0.0
+        try:
+            reused = False
+            if self._cap_player is not None and self._cap_vsink is not None:
+                try:
+                    try:
+                        self._cap_vsink.videoFrameChanged.disconnect(self._on_bg_video_frame)
+                    except Exception:
+                        pass
+                    try:
+                        self._cap_player.pause()
+                    except Exception:
+                        pass
+                    try:
+                        self._cap_player.setSource(QUrl.fromLocalFile(path))
+                    except Exception:
+                        try:
+                            self._cap_player.stop()
+                            self._cap_player.setSource(QUrl.fromLocalFile(path))
+                        except Exception:
+                            raise
+                    try:
+                        self._apply_cap_video_loop(self._cap_player)
+                    except Exception:
+                        pass
+                    try:
+                        self._cap_player.setPlaybackRate(1.0)
+                    except Exception:
+                        pass
+                    try:
+                        self._cap_vsink.videoFrameChanged.connect(
+                            self._on_bg_video_frame, Qt.ConnectionType.QueuedConnection
+                        )
+                    except Exception:
+                        self._cap_vsink.videoFrameChanged.connect(self._on_bg_video_frame)
+                    self._cap_player.pause()
+                    try:
+                        self._cap_player.setPosition(0)
+                    except Exception:
+                        pass
+                    reused = True
+                except Exception:
+                    reused = False
+                    try:
+                        self._stop_cap_bg_media(destroy=True)
+                    except Exception:
+                        pass
+            if not reused:
+                player, sink = self._safe_make_player(
+                    path, self._on_bg_video_frame, self._on_cap_player_status
+                )
+                self._cap_player = player
+                self._cap_vsink = sink
+                self._cap_audio = None
+            self.capture.bg_kind = "video"
+            self.capture.bg_path = path
+            self.capture.bg_playing = False
+            self.capture.show_image = True
+            try:
+                self._apply_cap_video_loop(self._cap_player)
+            except Exception:
+                pass
+            try:
+                self._apply_volume_all()
+            except Exception:
+                pass
+            # não zera o último frame até chegar o novo (evita flash/trava visual)
+            self._set_pvw_status(
+                f"Vídeo pronto · {Path(path).name} (pause) · clique=play · scroll=tamanho"
+            )
+            try:
+                QTimer.singleShot(400, self._update_vidq_total_label)
+                QTimer.singleShot(1500, self._update_vidq_total_label)
+            except Exception:
+                pass
+            try:
+                self.preview_capture.update()
+            except Exception:
+                pass
+        except Exception as e:
+            try:
+                self._stop_cap_bg_media(destroy=True)
+            except Exception:
+                pass
+            try:
+                self.capture.bg_kind = "image"
+            except Exception:
+                pass
+            self._set_pvw_status("Falha ao abrir vídeo")
+            try:
+                QMessageBox.warning(
+                    self, "Vídeo",
+                    "Não foi possível abrir o vídeo (app continua aberto):\n"
+                    + str(e)
+                    + "\n\nDica: use MP4 (H.264).",
+                )
+            except Exception:
+                pass
+        finally:
+            self._vid_busy = False
+
+    def _on_cap_player_status(self, status):
+        """Fim do vídeo de fundo: loop ON → reinicia; OFF → para de verdade."""
+        try:
+            pl = getattr(self, "_cap_player", None)
+            if pl is None:
+                return
+            try:
+                end = int(getattr(QMediaPlayer.MediaStatus, "EndOfMedia", -1))
+            except Exception:
+                end = -1
+            if int(status) != end:
+                return
+            loop = self._loop_enabled()
+            self.bg_video_loop = loop
+            if loop:
+                try:
+                    self._force_player_loops(pl, True)
+                    pl.setPosition(0)
+                    pl.play()
+                    self.capture.bg_playing = True
+                except Exception:
+                    try:
+                        path = getattr(self.capture, "bg_path", None)
+                        if path:
+                            pl.setSource(QUrl.fromLocalFile(str(path)))
+                            self._force_player_loops(pl, True)
+                            pl.setPosition(0)
+                            pl.play()
+                            self.capture.bg_playing = True
+                    except Exception:
+                        pass
+            else:
+                self.capture.bg_playing = False
+                try:
+                    self._force_player_loops(pl, False)
+                    pl.pause()
+                    # trava no último frame
+                    try:
+                        dur = int(pl.duration() or 0)
+                        if dur > 0:
+                            pl.setPosition(max(0, dur - 40))
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+                try:
+                    self._set_pvw_status("Vídeo finalizado (loop off)")
+                except Exception:
+                    pass
+                try:
+                    self.preview_capture.update()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+
+    def _capture_media_load(self):
+        """0=leve … 5+=pesado (mídia + saídas + slideshow)."""
+        load = 0.0
+        try:
+            if getattr(self.capture, "camera_on", False):
+                load += 1.2
+        except Exception:
+            pass
+        try:
+            kind = getattr(self.capture, "bg_kind", "") or ""
+            if kind == "video" and getattr(self.capture, "bg_playing", False):
+                load += 1.2
+            elif kind == "video":
+                load += 0.5
+            elif kind == "slideshow" and getattr(self.capture, "slide_running", False):
+                load += 0.8
+            elif kind == "gif":
+                load += 0.6
+        except Exception:
+            pass
+        try:
+            if getattr(self.capture, "vid2_playing", False) or (
+                getattr(self, "_cap_player2", None) is not None
+                and getattr(self.capture, "show_image2", False)
+            ):
+                load += 1.2
+        except Exception:
+            pass
+        try:
+            if getattr(self.capture, "image", None) is not None:
+                load += 0.3
+            if getattr(self.capture, "image2", None) is not None:
+                load += 0.3
+        except Exception:
+            pass
+        try:
+            n_out = len(getattr(self, "capture_outputs", {}) or {})
+            if n_out:
+                load += 0.6 * n_out
+        except Exception:
+            pass
+        return float(load)
+
+    def _get_capture_composite_frame(self):
+        """Uma composição 1080p por ciclo, reutilizada por PVW e telões (anti-travamento)."""
+        try:
+            now = time.time()
+            try:
+                load = float(self._capture_media_load())
+            except Exception:
+                load = 0.0
+            ttl = 0.016
+            if load >= 4.0:
+                ttl = 0.050
+            elif load >= 3.0:
+                ttl = 0.033
+            elif load >= 2.0:
+                ttl = 0.022
+            last_t = float(getattr(self, "_cap_composite_t", 0.0) or 0.0)
+            cached = getattr(self, "_cap_composite_img", None)
+            if cached is not None and not cached.isNull() and (now - last_t) < ttl:
+                return cached
+            if getattr(self, "_paint_cap_busy", False):
+                return cached
+            img = QImage(CANVAS_W, CANVAS_H, QImage.Format_ARGB32_Premultiplied)
+            img.setDevicePixelRatio(1.0)
+            img.fill(Qt.black)
+            ip = QPainter(img)
+            try:
+                ip.setRenderHint(QPainter.SmoothPixmapTransform, load < 3.5)
+                ip.setRenderHint(QPainter.Antialiasing, load < 3.0)
+                self.paint_capture_scene(ip, CANVAS_W, CANVAS_H)
+            finally:
+                ip.end()
+            self._cap_composite_img = img
+            self._cap_composite_t = now
+            return img
+        except Exception:
+            return getattr(self, "_cap_composite_img", None)
+
+    def _video_quality_limits(self):
+        """Equilíbrio fluido: prioriza fluidez nas entradas de vídeo do Painel B."""
+        load = self._capture_media_load()
+        if load >= 4.0:
+            return 1280, 0.040, Qt.FastTransformation   # ~25 fps
+        if load >= 3.0:
+            return 1600, 0.033, Qt.FastTransformation   # ~30 fps
+        if load >= 2.0:
+            return 1920, 0.028, Qt.SmoothTransformation # ~36 fps
+        return 1920, 0.022, Qt.SmoothTransformation     # ~45 fps
+
+    def _cam_quality_limits(self):
+        """Câmera: reduz resolução sob carga para não competir com vídeos."""
+        load = self._capture_media_load()
+        if load >= 3.5:
+            return 960, 0.045    # ~22 fps
+        if load >= 2.5:
+            return 1280, 0.033   # ~30 fps
+        if load >= 1.5:
+            return 1600, 0.028   # ~36 fps
+        return 1920, 0.025       # ~40 fps
+
+    def _request_cap_repaint(self):
+        """Atualiza PVW/telão da captura sem enfileirar dezenas de paints."""
+        try:
+            now = time.time()
+            last = float(getattr(self, "_last_cap_repaint_t", 0.0) or 0.0)
+            if now - last < 0.016:  # máx ~60 pedidos/s
+                return
+            self._last_cap_repaint_t = now
+        except Exception:
+            pass
+        try:
+            if hasattr(self, "preview_capture") and self.preview_capture is not None:
+                self.preview_capture.update()
+        except Exception:
+            pass
+        try:
+            for w in list(getattr(self, "capture_outputs", {}).values()):
+                w.update()
+        except Exception:
+            pass
+
+    def _ingest_video_frame(self, frame, slot):
+        """Ingestão leve e fluida — prioriza continuidade do vídeo."""
+        try:
+            busy_attr = "_vid_busy" if slot == 1 else "_vid2_busy"
+            t_attr = "_last_vid_frame_t" if slot == 1 else "_last_vid2_frame_t"
+            if getattr(self, busy_attr, False):
+                return
+            if frame is None:
+                return
+            try:
+                if not frame.isValid():
+                    return
+            except Exception:
+                return
+            max_w, min_dt, xform = self._video_quality_limits()
+            now = time.time()
+            last = float(getattr(self, t_attr, 0.0) or 0.0)
+            if last > 0 and (now - last) < min_dt:
+                return
+            setattr(self, t_attr, now)
+            setattr(self, busy_attr, True)
+            try:
+                img = frame.toImage()
+                if img is None or img.isNull():
+                    return
+                # conversão só se formato estranho (evita custo extra)
+                try:
+                    fmt = img.format()
+                    if fmt not in (
+                        QImage.Format_RGB32,
+                        QImage.Format_ARGB32,
+                        QImage.Format_RGB888,
+                        QImage.Format_ARGB32_Premultiplied,
+                    ):
+                        img = img.convertToFormat(QImage.Format_RGB32)
+                except Exception:
+                    pass
+                try:
+                    if img.width() > max_w:
+                        img = img.scaledToWidth(max_w, xform)
+                except Exception:
+                    pass
+                if slot == 1:
+                    self.capture.video_frame = img
+                    self.capture.show_image = True
+                    # NÃO força bg_playing=True: respeita pause/fim/loop-off
+                    try:
+                        pl = getattr(self, "_cap_player", None)
+                        if pl is not None:
+                            st = int(pl.playbackState()) if hasattr(pl, "playbackState") else int(pl.state())
+                            playing_state = int(getattr(QMediaPlayer.PlaybackState, "PlayingState", 1))
+                            if st == playing_state:
+                                self.capture.bg_playing = True
+                    except Exception:
+                        pass
+                else:
+                    self.capture.video_frame2 = img
+                    self.capture.show_image2 = True
+                    try:
+                        pl = getattr(self, "_cap_player2", None)
+                        if pl is not None:
+                            st = int(pl.playbackState()) if hasattr(pl, "playbackState") else int(pl.state())
+                            playing_state = int(getattr(QMediaPlayer.PlaybackState, "PlayingState", 1))
+                            if st == playing_state:
+                                self.capture.vid2_playing = True
+                    except Exception:
+                        pass
+                # repaint imediato (limitado) — vídeo mais liso no PVW/telão
+                self._request_cap_repaint()
+            finally:
+                setattr(self, busy_attr, False)
+        except Exception:
+            try:
+                setattr(self, "_vid_busy" if slot == 1 else "_vid2_busy", False)
+            except Exception:
+                pass
+
+    def _on_bg_video_frame(self, frame):
+        self._ingest_video_frame(frame, 1)
+
+    def _toggle_cap_bg_play(self):
+        """Compat: atalho antigo = play/pause só da mídia 1."""
+        self._toggle_video1_play()
+
+    def _toggle_video1_play(self):
+        """Play/pause independente do vídeo/GIF de fundo (Mídia 1)."""
+        kind = str(getattr(self.capture, "bg_kind", "image") or "image")
+        if kind == "gif" and self._cap_movie is not None:
+            playing = not bool(self.capture.bg_playing)
+            self.capture.bg_playing = playing
+            try:
+                if playing:
+                    self._cap_movie.start()
+                    self._cap_movie.setPaused(False)
+                else:
+                    self._cap_movie.setPaused(True)
+            except Exception:
+                pass
+            self._set_pvw_status("Mídia 1 GIF ▶" if playing else "Mídia 1 GIF ⏸")
+            try:
+                self.preview_capture.update()
+            except Exception:
+                pass
+            return
+        if kind == "video" and self._cap_player is not None:
+            playing = not bool(self.capture.bg_playing)
+            self.capture.bg_playing = playing
+            try:
+                if playing:
+                    try:
+                        self._apply_cap_video_loop(self._cap_player)
+                    except Exception:
+                        pass
+                    try:
+                        self._apply_volume_all()
+                    except Exception:
+                        pass
+                    try:
+                        self._cap_player.setPlaybackRate(1.0)
+                    except Exception:
+                        pass
+                    # se estiver no fim, recomeça para não “travar” no último frame
+                    try:
+                        dur = int(self._cap_player.duration() or 0)
+                        pos = int(self._cap_player.position() or 0)
+                        if dur > 0 and pos >= max(0, dur - 120):
+                            self._cap_player.setPosition(0)
+                    except Exception:
+                        pass
+                    self._cap_player.play()
+                else:
+                    self._cap_player.pause()
+            except Exception:
+                pass
+            self._set_pvw_status("Mídia 1 ▶" if playing else "Mídia 1 ⏸")
+            try:
+                self.preview_capture.update()
+            except Exception:
+                pass
+
+    def _toggle_video2_play(self):
+        """Play/pause independente do 2º vídeo (Mídia 2)."""
+        if self._cap_player2 is None:
+            self._set_pvw_status("Mídia 2: nenhum vídeo")
+            return
+        playing = not bool(getattr(self.capture, "vid2_playing", False))
+        self.capture.vid2_playing = playing
+        try:
+            if playing:
+                self._cap_player2.play()
+            else:
+                self._cap_player2.pause()
+        except Exception:
+            pass
+        self._set_pvw_status("Mídia 2 ▶" if playing else "Mídia 2 ⏸")
+        try:
+            self.preview_capture.update()
+        except Exception:
+            pass
+
+
+    def _slide_to_canvas(self, pix):
+        """Padroniza em 1920×1080 (fit/contain) — cabe inteira, não estoura o telão."""
+        if pix is None or pix.isNull():
+            return None
+        out = QPixmap(CANVAS_W, CANVAS_H)
+        out.fill(QColor(0, 0, 0))
+        pw, ph = max(1, pix.width()), max(1, pix.height())
+        # se a fonte for enorme, reduz antes do fit (qualidade + memória)
+        max_side = max(CANVAS_W, CANVAS_H)  # 1920
+        if max(pw, ph) > max_side * 2:
+            if pw >= ph:
+                pix = pix.scaledToWidth(max_side * 2, Qt.SmoothTransformation)
+            else:
+                pix = pix.scaledToHeight(max_side * 2, Qt.SmoothTransformation)
+            pw, ph = max(1, pix.width()), max(1, pix.height())
+        ar = pw / float(ph)
+        canvas_ar = CANVAS_W / float(CANVAS_H)
+        # FIT (contain): imagem inteira dentro de 1920×1080, faixas pretas se precisar
+        if ar > canvas_ar:
+            dw = CANVAS_W
+            dh = max(1, int(round(dw / ar)))
+        else:
+            dh = CANVAS_H
+            dw = max(1, int(round(dh * ar)))
+        # nunca maior que o canvas
+        dw = min(dw, CANVAS_W)
+        dh = min(dh, CANVAS_H)
+        x = (CANVAS_W - dw) // 2
+        y = (CANVAS_H - dh) // 2
+        p = QPainter(out)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.drawPixmap(QRect(x, y, dw, dh), pix)
+        p.end()
+        return out
+
+    def _slide_cached(self, path):
+        """Carrega e cacheia slide já padronizado em 1920×1080 (fit)."""
+        cache = getattr(self.capture, "slide_cache", None)
+        if cache is None:
+            self.capture.slide_cache = {}
+            cache = self.capture.slide_cache
+        key = str(path)
+        if key in cache and cache[key] is not None and not cache[key].isNull():
+            return cache[key]
+        pix = QPixmap(key)
+        if pix.isNull():
+            return None
+        # normaliza resolução de entrada (máx. 1920 no lado maior)
+        pw, ph = pix.width(), pix.height()
+        if pw > CANVAS_W or ph > CANVAS_H:
+            pix = pix.scaled(
+                CANVAS_W, CANVAS_H,
+                Qt.KeepAspectRatio,
+                Qt.SmoothTransformation,
+            )
+        framed = self._slide_to_canvas(pix)
+        if framed is not None and not framed.isNull():
+            # garante tamanho exato do canvas de saída
+            if framed.width() != CANVAS_W or framed.height() != CANVAS_H:
+                fixed = QPixmap(CANVAS_W, CANVAS_H)
+                fixed.fill(QColor(0, 0, 0))
+                pp = QPainter(fixed)
+                pp.drawPixmap(
+                    (CANVAS_W - framed.width()) // 2,
+                    (CANVAS_H - framed.height()) // 2,
+                    framed,
+                )
+                pp.end()
+                framed = fixed
+            cache[key] = framed
+            # limita cache (evita RAM estourar com muitas fotos)
+            if len(cache) > 40:
+                try:
+                    oldest = next(iter(cache))
+                    if oldest != key:
+                        del cache[oldest]
+                except Exception:
+                    pass
+        return framed
+
+    def _slide_compose_frame(self, t=None):
+        """Gera um único pixmap do crossfade (anti-pisca)."""
+        stage = self.capture
+        cur = stage.image
+        if cur is None or cur.isNull():
+            return None
+        fading = bool(getattr(stage, "slide_fading", False))
+        prev = getattr(stage, "slide_prev", None)
+        if not fading or prev is None or prev.isNull():
+            stage.slide_frame = cur
+            return cur
+        if t is None:
+            t = float(getattr(stage, "slide_fade", 1.0) or 1.0)
+        t = max(0.0, min(1.0, float(t)))
+        # ease
+        te = t * t * (3.0 - 2.0 * t)
+        out = QPixmap(CANVAS_W, CANVAS_H)
+        out.fill(QColor(0, 0, 0))
+        p = QPainter(out)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        # base = anterior (opacidade 1)
+        p.setOpacity(1.0)
+        p.drawPixmap(0, 0, CANVAS_W, CANVAS_H, prev)
+        # topo = atual
+        p.setOpacity(te)
+        p.drawPixmap(0, 0, CANVAS_W, CANVAS_H, cur)
+        p.end()
+        stage.slide_frame = out
+        return out
+
+    def capture_load_slideshow(self):
+        """Carrega lista de fotos para slideshow automático."""
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Lista de fotos (slideshow)",
+            str(Path.home()),
+            "Imagens (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff);;Todos (*.*)",
+        )
+        if not paths:
+            return
+        self._stop_cap_bg_media()
+        try:
+            self._slide_timer.stop()
+            self._slide_fade_timer.stop()
+        except Exception:
+            pass
+        self.capture.slide_paths = list(paths)
+        self.capture.slide_index = 0
+        self.capture.slide_running = False
+        self.capture.slide_cache = {}
+        self.capture.slide_frame = None
+        self.capture.slide_prev = None
+        self.capture.slide_fading = False
+        try:
+            self.capture.slide_interval = int(self.combo_slide_sec.currentData() or 5)
+        except Exception:
+            self.capture.slide_interval = 5
+        self.capture.bg_kind = "slideshow"
+        self.capture.bg_playing = False
+        self.capture.bg_path = paths[0]
+        try:
+            self.capture.slide_fade_ms = int(self.combo_slide_fade.currentData() or 600)
+        except Exception:
+            self.capture.slide_fade_ms = 600
+        # pré-carrega as primeiras (evita engasgo na 1ª troca)
+        for pth in paths[:3]:
+            try:
+                self._slide_cached(pth)
+            except Exception:
+                pass
+        self._slideshow_show_index(0, with_fade=False)
+        try:
+            self.btn_slide_play.blockSignals(True)
+            self.btn_slide_play.setChecked(False)
+            self.btn_slide_play.setText("▶ slides")
+            self.btn_slide_play.blockSignals(False)
+        except Exception:
+            pass
+        self._set_pvw_status(f"Slideshow · {len(paths)} fotos · {self.capture.slide_interval}s")
+
+    def _slideshow_show_index(self, i, with_fade=True):
+        paths = getattr(self.capture, "slide_paths", None) or []
+        if not paths:
+            return
+        i = int(i) % len(paths)
+        path = paths[i]
+        pix = self._slide_cached(path)
+        if pix is None or pix.isNull():
+            for k in range(1, len(paths)):
+                j = (i + k) % len(paths)
+                pix = self._slide_cached(paths[j])
+                if pix is not None and not pix.isNull():
+                    i = j
+                    path = paths[j]
+                    break
+        if pix is None or pix.isNull():
+            return
+        try:
+            ms = int(self.combo_slide_fade.currentData())
+        except Exception:
+            ms = int(getattr(self.capture, "slide_fade_ms", 600) or 0)
+        ms = max(0, min(3000, ms))
+        self.capture.slide_fade_ms = ms
+        prev = self.capture.image
+        use_fade = (
+            with_fade
+            and ms > 0
+            and prev is not None
+            and not prev.isNull()
+        )
+        self.capture.slide_index = i
+        self.capture.bg_kind = "slideshow"
+        self.capture.bg_path = path
+        self.capture.show_image = True
+        # pré-carrega o próximo enquanto o atual está na tela
+        try:
+            nxt = paths[(i + 1) % len(paths)]
+            self._slide_cached(nxt)
+        except Exception:
+            pass
+        if use_fade:
+            try:
+                self.capture.slide_prev = prev  # já é buffer 1080p do cache
+            except Exception:
+                self.capture.slide_prev = prev
+            self.capture.image = pix
+            self.capture.slide_fade = 0.0
+            self.capture.slide_fading = True
+            self._slide_fade_t0 = time.time()
+            # 1º frame do fade já composto (sem frame preto)
+            self._slide_compose_frame(0.0)
+            try:
+                self._slide_fade_timer.start()
+            except Exception:
+                pass
+        else:
+            self.capture.slide_prev = None
+            self.capture.image = pix
+            self.capture.slide_fade = 1.0
+            self.capture.slide_fading = False
+            self.capture.slide_frame = pix
+            try:
+                self._slide_fade_timer.stop()
+            except Exception:
+                pass
+        try:
+            self.preview_capture.update()
+            for w in self.capture_outputs.values():
+                w.update()
+        except Exception:
+            pass
+
+    def _slideshow_fade_step(self):
+        if not getattr(self.capture, "slide_fading", False):
+            try:
+                self._slide_fade_timer.stop()
+            except Exception:
+                pass
+            return
+        ms = max(1, int(getattr(self.capture, "slide_fade_ms", 600) or 600))
+        t0 = float(getattr(self, "_slide_fade_t0", 0.0) or 0.0)
+        elapsed = (time.time() - t0) * 1000.0
+        t = max(0.0, min(1.0, elapsed / ms))
+        self.capture.slide_fade = t
+        # compõe ANTES do repaint (nunca mostra meio-estado vazio)
+        self._slide_compose_frame(t)
+        if t >= 1.0:
+            self.capture.slide_fading = False
+            self.capture.slide_prev = None
+            self.capture.slide_fade = 1.0
+            # frame final = imagem atual (estável)
+            self.capture.slide_frame = self.capture.image
+            try:
+                self._slide_fade_timer.stop()
+            except Exception:
+                pass
+        try:
+            self.preview_capture.update()
+            for w in self.capture_outputs.values():
+                w.update()
+        except Exception:
+            pass
+
+    def _slideshow_tick(self):
+        if not getattr(self.capture, "slide_running", False):
+            return
+        # não troca no meio de um fade
+        if getattr(self.capture, "slide_fading", False):
+            return
+        paths = getattr(self.capture, "slide_paths", None) or []
+        if len(paths) < 1:
+            return
+        nxt = (int(self.capture.slide_index) + 1) % len(paths)
+        self._slideshow_show_index(nxt, with_fade=True)
+
+    def _toggle_slideshow(self, on):
+        on = bool(on)
+        paths = getattr(self.capture, "slide_paths", None) or []
+        if on and not paths:
+            self.capture_load_slideshow()
+            paths = getattr(self.capture, "slide_paths", None) or []
+            if not paths:
+                try:
+                    self.btn_slide_play.blockSignals(True)
+                    self.btn_slide_play.setChecked(False)
+                    self.btn_slide_play.blockSignals(False)
+                except Exception:
+                    pass
+                return
+        self.capture.slide_running = on
+        self.capture.bg_playing = on
+        try:
+            sec = int(self.combo_slide_sec.currentData() or 5)
+        except Exception:
+            sec = 5
+        sec = max(3, min(10, sec))
+        self.capture.slide_interval = sec
+        try:
+            ms = int(self.combo_slide_fade.currentData() or 600)
+        except Exception:
+            ms = 600
+        self.capture.slide_fade_ms = max(0, min(3000, ms))
+        try:
+            self._slide_timer.stop()
+        except Exception:
+            pass
+        if on:
+            # intervalo total = exposição + fade (mínimo = fade)
+            gap = max(sec * 1000, int(self.capture.slide_fade_ms) + 200)
+            self._slide_timer.setInterval(gap)
+            self._slide_timer.start()
+            self.btn_slide_play.setText("⏸ slides")
+            self._set_pvw_status(
+                f"Slideshow ▶ · {len(paths)} fotos · {sec}s · fade {self.capture.slide_fade_ms}ms"
+            )
+        else:
+            self.btn_slide_play.setText("▶ slides")
+            self._set_pvw_status("Slideshow ⏸")
+            try:
+                self._slide_fade_timer.stop()
+            except Exception:
+                pass
+            self.capture.slide_fading = False
+
+    def _on_slide_interval(self, *_):
+        try:
+            sec = int(self.combo_slide_sec.currentData() or 5)
+        except Exception:
+            sec = 5
+        sec = max(3, min(10, sec))
+        self.capture.slide_interval = sec
+        if getattr(self.capture, "slide_running", False):
+            try:
+                gap = max(sec * 1000, int(getattr(self.capture, "slide_fade_ms", 0) or 0) + 200)
+                self._slide_timer.setInterval(gap)
+            except Exception:
+                pass
+
+    def _on_slide_fade_speed(self, *_):
+        try:
+            ms = int(self.combo_slide_fade.currentData() or 0)
+        except Exception:
+            ms = 600
+        self.capture.slide_fade_ms = max(0, min(3000, ms))
+        if getattr(self.capture, "slide_running", False):
+            try:
+                sec = int(getattr(self.capture, "slide_interval", 5) or 5)
+                gap = max(sec * 1000, int(self.capture.slide_fade_ms) + 200)
+                self._slide_timer.setInterval(gap)
+            except Exception:
+                pass
+
+    def _footer_toggled(self, on):
+        self.footer_active = bool(on)
+        try:
+            self.footer_text = self.edit_footer.toPlainText()
+        except Exception:
+            pass
+        # só cronômetro
+        self.refresh_outputs()
+        try:
+            self.preview.update()
+        except Exception:
+            pass
+
+    def _footer_text_changed(self):
+        try:
+            self.footer_text = self.edit_footer.toPlainText()
+        except Exception:
+            return
+        # só PVW/telão do cronômetro — nunca captura
+        if getattr(self, "footer_active", False):
+            self.refresh_outputs()
+            try:
+                self.preview.update()
+            except Exception:
+                pass
+
+    def _footer_font_changed(self, v):
+        self.footer_font = int(v)
+        try:
+            nx, ny = clamp_norm_pos(self.footer_text or " ", self.footer_font, *self.pos_footer)
+            self.pos_footer = (nx, ny)
+        except Exception:
+            pass
+        if getattr(self, "footer_active", False):
+            self.refresh_outputs()
+            try:
+                self.preview.update()
+            except Exception:
+                pass
+
+    def _footer_pick_color(self):
+        c = QColorDialog.getColor(QColor(self.footer_color), self, "Cor do texto PVW")
+        if c.isValid():
+            self.footer_color = c.name()
+            self.btn_footer_color.setStyleSheet(
+                f"background:{c.name()}; color:#111; font-weight:800; padding:2px 8px;"
+            )
+            if getattr(self, "footer_active", False):
+                self.refresh_outputs()
+                try:
+                    self.preview.update()
+                except Exception:
+                    pass
+
+    def _footer_cap_toggled(self, on):
+        self.footer_cap_active = bool(on)
+        try:
+            self.footer_cap_text = self.edit_footer_cap.toPlainText()
+        except Exception:
+            pass
+        try:
+            self.preview_capture.update()
+            for w in self.capture_outputs.values():
+                w.update()
+        except Exception:
+            pass
+
+    def _footer_cap_text_changed(self):
+        """Atualização leve enquanto digita — não repinta vídeo a cada tecla."""
+        try:
+            self.footer_cap_text = self.edit_footer_cap.toPlainText()
+        except Exception:
+            return
+        code = str(getattr(self, "footer_cap_lang", "pt") or "pt")
+        try:
+            if not isinstance(self.footer_cap_texts, dict):
+                self.footer_cap_texts = {}
+            self.footer_cap_texts[code] = self.footer_cap_text
+        except Exception:
+            pass
+        # marca edição em andamento (reduz carga do tick/vídeo)
+        self._cap_text_edit_busy = True
+        try:
+            if getattr(self, "_cap_hist_timer", None) is None:
+                self._cap_hist_timer = QTimer(self)
+                self._cap_hist_timer.setSingleShot(True)
+                self._cap_hist_timer.timeout.connect(
+                    lambda: self._push_history("cap", str(getattr(self, "footer_cap_lang", "pt")), getattr(self, "footer_cap_text", ""))
+                )
+            self._cap_hist_timer.start(1500)
+        except Exception:
+            pass
+        try:
+            if getattr(self, "_mem_save_timer", None) is None:
+                self._mem_save_timer = QTimer(self)
+                self._mem_save_timer.setSingleShot(True)
+                self._mem_save_timer.timeout.connect(self._save_text_memories)
+            self._mem_save_timer.start(1200)
+        except Exception:
+            pass
+        # ativa overlay sem repaint imediato pesado
+        try:
+            if (self.footer_cap_text or "").strip():
+                self.footer_cap_active = True
+                if hasattr(self, "chk_footer_cap"):
+                    self.chk_footer_cap.blockSignals(True)
+                    self.chk_footer_cap.setChecked(True)
+                    self.chk_footer_cap.blockSignals(False)
+        except Exception:
+            pass
+        # debounce de repaint (só PVW captura, telão com intervalo maior)
+        try:
+            if getattr(self, "_cap_text_paint_timer", None) is None:
+                self._cap_text_paint_timer = QTimer(self)
+                self._cap_text_paint_timer.setSingleShot(True)
+                self._cap_text_paint_timer.timeout.connect(self._flush_cap_text_paint)
+            self._cap_text_paint_timer.start(120)  # ~8 fps de texto
+        except Exception:
+            pass
+        try:
+            if getattr(self, "_cap_text_idle_timer", None) is None:
+                self._cap_text_idle_timer = QTimer(self)
+                self._cap_text_idle_timer.setSingleShot(True)
+                self._cap_text_idle_timer.timeout.connect(self._cap_text_edit_idle)
+            self._cap_text_idle_timer.start(400)
+        except Exception:
+            pass
+
+    def _flush_cap_text_paint(self):
+        """Repaint controlado após digitação (não a cada tecla)."""
+        try:
+            # só preview local — telão a cada 2º flush
+            self.preview_capture.update()
+            self._cap_text_paint_n = int(getattr(self, "_cap_text_paint_n", 0)) + 1
+            if self._cap_text_paint_n % 2 == 0:
+                for w in list(getattr(self, "capture_outputs", {}).values()):
+                    try:
+                        w.update()
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    def _cap_text_edit_idle(self):
+        self._cap_text_edit_busy = False
+        try:
+            self.preview_capture.update()
+            for w in list(getattr(self, "capture_outputs", {}).values()):
+                w.update()
+        except Exception:
+            pass
+
+    def _footer_cap_font_changed(self, v):
+        self.footer_cap_font = int(v)
+        try:
+            nx, ny = clamp_norm_pos(
+                self.footer_cap_text or " ", self.footer_cap_font, *self.pos_footer_cap
+            )
+            self.pos_footer_cap = (nx, ny)
+        except Exception:
+            pass
+        if getattr(self, "footer_cap_active", False):
+            try:
+                self.preview_capture.update()
+                for w in self.capture_outputs.values():
+                    w.update()
+            except Exception:
+                pass
+
+    def _footer_cap_pick_color(self):
+        c = QColorDialog.getColor(QColor(self.footer_cap_color), self, "Cor do texto da captura")
+        if c.isValid():
+            self.footer_cap_color = c.name()
+            self.btn_footer_cap_color.setStyleSheet(
+                f"background:{c.name()}; color:#111; font-weight:800; padding:2px 8px;"
+            )
+            if getattr(self, "footer_cap_active", False):
+                try:
+                    self.preview_capture.update()
+                    for w in self.capture_outputs.values():
+                        w.update()
+                except Exception:
+                    pass
+
+
+    def _footer_cap_style_changed(self, *_):
+        try:
+            self.footer_cap_family = self.combo_footer_cap_font.currentText() or "Segoe UI"
+        except Exception:
+            self.footer_cap_family = "Segoe UI"
+        try:
+            self.footer_cap_bold = bool(self.chk_footer_cap_bold.isChecked())
+        except Exception:
+            self.footer_cap_bold = True
+        try:
+            self.footer_cap_italic = bool(self.chk_footer_cap_italic.isChecked())
+        except Exception:
+            self.footer_cap_italic = False
+        try:
+            self.footer_cap_underline = bool(self.chk_footer_cap_underline.isChecked())
+        except Exception:
+            self.footer_cap_underline = False
+        try:
+            self.footer_cap_align = self.combo_footer_cap_align.currentData() or "center"
+        except Exception:
+            self.footer_cap_align = "center"
+        if getattr(self, "footer_cap_active", False):
+            try:
+                self.preview_capture.update()
+                for w in self.capture_outputs.values():
+                    w.update()
+            except Exception:
+                pass
+
+
+    def _loop_enabled(self):
+        """Estado real do checkbox Loop vídeo."""
+        try:
+            if hasattr(self, "chk_bg_loop") and self.chk_bg_loop is not None:
+                return bool(self.chk_bg_loop.isChecked())
+        except Exception:
+            pass
+        return bool(getattr(self, "bg_video_loop", False))
+
+    def _on_bg_loop_toggled(self, on):
+        """Checkbox Loop vídeo: ON=repete · OFF=para no fim (fundo e item único)."""
+        self.bg_video_loop = bool(on)
+        try:
+            self.bg_video_loop = self._loop_enabled()
+        except Exception:
+            pass
+        # reaplica no player de FUNDO; no sobre usa regras da fila
+        try:
+            pl1 = getattr(self, "_cap_player", None)
+            if pl1 is not None:
+                self._force_player_loops(pl1, self.bg_video_loop)
+        except Exception:
+            pass
+        try:
+            pl2 = getattr(self, "_cap_player2", None)
+            if pl2 is not None:
+                self._apply_vid2_loop_from_mode(pl2)
+        except Exception:
+            pass
+        # se desligou e está no fim, garante pause
+        if not self.bg_video_loop:
+            try:
+                self._cap_video1_end_poll()
+            except Exception:
+                pass
+        try:
+            self._set_pvw_status(
+                "Loop · ON (repete ao fim)" if self.bg_video_loop else "Loop · OFF (para ao fim)"
+            )
+        except Exception:
+            pass
+
+    def _force_player_loops(self, player, loop):
+        """Força setLoops de forma agressiva (backends Qt variam)."""
+        if player is None:
+            return
+        loop = bool(loop)
+        # valores possíveis em PySide6
+        candidates_on = []
+        candidates_off = []
+        try:
+            candidates_on.append(QMediaPlayer.Loops.Infinite)
+            candidates_off.append(QMediaPlayer.Loops.Once)
+        except Exception:
+            pass
+        candidates_on += [-1, 0]
+        candidates_off += [1]
+        applied = False
+        for val in (candidates_on if loop else candidates_off):
+            try:
+                player.setLoops(val)
+                applied = True
+                break
+            except Exception:
+                continue
+        # status handler sempre
+        try:
+            player.mediaStatusChanged.disconnect(self._on_cap_player_status)
+        except Exception:
+            pass
+        try:
+            player.mediaStatusChanged.connect(self._on_cap_player_status)
+        except Exception:
+            pass
+        return applied
+
+    def _apply_cap_video_loop(self, player):
+        """Aplica loop do checkbox ao player (fundo)."""
+        if player is None:
+            return
+        loop = self._loop_enabled()
+        self.bg_video_loop = loop
+        self._force_player_loops(player, loop)
+
+    def _cap_video1_end_poll(self):
+        """Fallback: detecta fim do vídeo de fundo mesmo se EndOfMedia falhar."""
+        try:
+            pl = getattr(self, "_cap_player", None)
+            if pl is None:
+                return
+            if not getattr(self.capture, "bg_playing", False):
+                return
+            if self._loop_enabled():
+                return  # loop nativo ou status handler reinicia
+            try:
+                dur = int(pl.duration() or 0)
+                pos = int(pl.position() or 0)
+            except Exception:
+                return
+            if dur > 400 and pos >= max(0, dur - 150):
+                try:
+                    pl.pause()
+                    pl.setPosition(max(0, dur - 30))
+                except Exception:
+                    pass
+                self.capture.bg_playing = False
+                try:
+                    self._set_pvw_status("Vídeo · fim (loop off)")
+                except Exception:
+                    pass
+                try:
+                    self.preview_capture.update()
+                except Exception:
+                    pass
+            # atualiza barra de timeline se houver fila
+            try:
+                self._update_timeline_progress()
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _on_cap_volume(self, v):
+        self.cap_volume = max(0, min(100, int(v)))
+        try:
+            self.lbl_cap_vol.setText(f"{self.cap_volume}%")
+        except Exception:
+            pass
+        self._apply_volume_all()
+
+    def _on_cap_mute(self, on):
+        self.cap_muted = bool(on)
+        try:
+            self.btn_cap_mute.setText("🔇" if self.cap_muted else "🔊")
+        except Exception:
+            pass
+        self._apply_volume_all()
+        # reanexa/desliga áudio da câmera conforme mute
+        try:
+            if getattr(self, "capture", None) and getattr(self.capture, "camera_on", False):
+                self._attach_capture_audio_input()
+        except Exception:
+            pass
+
+    def _apply_volume_to_audio(self, audio):
+        if audio is None:
+            return
+        try:
+            vol = 0.0 if getattr(self, "cap_muted", False) else max(0.0, min(1.0, float(getattr(self, "cap_volume", 80)) / 100.0))
+            audio.setVolume(vol)
+        except Exception:
+            pass
+        try:
+            audio.setMuted(bool(getattr(self, "cap_muted", False)))
+        except Exception:
+            pass
+
+    def _player_audio(self, player):
+        if player is None:
+            return None
+        try:
+            a = getattr(player, "_amp_audio", None)
+            if a is not None:
+                return a
+        except Exception:
+            pass
+        try:
+            return player.audioOutput()
+        except Exception:
+            return None
+
+    def _apply_volume_all(self):
+        for pl in (getattr(self, "_cap_player", None), getattr(self, "_cap_player2", None)):
+            try:
+                self._apply_volume_to_audio(self._player_audio(pl))
+            except Exception:
+                pass
+        # áudio da câmera / placa de captura
+        try:
+            ain = getattr(self, "_cam_audio_in", None)
+            if ain is not None:
+                vol = 0.0 if getattr(self, "cap_muted", False) else max(0.0, min(1.0, float(getattr(self, "cap_volume", 80)) / 100.0))
+                if hasattr(ain, "setVolume"):
+                    ain.setVolume(vol)
+                if hasattr(ain, "setMuted"):
+                    ain.setMuted(bool(getattr(self, "cap_muted", False)))
+        except Exception:
+            pass
+        # cria audio se player existe sem saída
+        for attr in ("_cap_player", "_cap_player2"):
+            try:
+                pl = getattr(self, attr, None)
+                if pl is None or self._player_audio(pl) is not None:
+                    continue
+                if QAudioOutput is None:
+                    continue
+                audio = QAudioOutput(self)
+                pl.setAudioOutput(audio)
+                try:
+                    pl._amp_audio = audio
+                except Exception:
+                    pass
+                self._apply_volume_to_audio(audio)
+            except Exception:
+                pass
+
+    def _tick_vu(self):
+        """VU visual: volume × atividade de reprodução (leve)."""
+        try:
+            playing = bool(getattr(self.capture, "bg_playing", False) or getattr(self.capture, "vid2_playing", False))
+            vol = 0 if getattr(self, "cap_muted", False) else int(getattr(self, "cap_volume", 80) or 0)
+            if not playing or vol <= 0:
+                target = 0.0
+            else:
+                # oscilação leve para “vida” no VU
+                import math
+                t = time.time()
+                wobble = 0.55 + 0.45 * abs(math.sin(t * 7.0)) * (0.7 + 0.3 * abs(math.sin(t * 3.3)))
+                target = vol * wobble
+            cur = float(getattr(self, "_vu_level", 0.0) or 0.0)
+            # ataque rápido / release médio
+            if target > cur:
+                cur = cur * 0.35 + target * 0.65
+            else:
+                cur = cur * 0.82 + target * 0.18
+            self._vu_level = cur
+            try:
+                self.bar_cap_vu.setValue(int(max(0, min(100, round(cur)))))
+            except Exception:
+                pass
+            try:
+                self._update_timeline_progress()
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _probe_video_duration_sec(self, path):
+        """Duração do vídeo em segundos (cache). Player ativo, ffprobe ou probe Qt."""
+        if not path:
+            return 0.0
+        try:
+            key = str(Path(path).resolve())
+        except Exception:
+            key = str(path)
+        cache = getattr(self, "_vid_dur_cache", None)
+        if not isinstance(cache, dict):
+            cache = {}
+            self._vid_dur_cache = cache
+        if key in cache:
+            try:
+                return float(cache[key] or 0.0)
+            except Exception:
+                return 0.0
+
+        # 1) Player da fila (sobre) se for o arquivo atual
+        try:
+            q = list(getattr(self.capture, "vid_queue", []) or [])
+            idx = int(getattr(self.capture, "vid_queue_index", 0) or 0)
+            pl2 = getattr(self, "_cap_player2", None)
+            if pl2 is not None and q and 0 <= idx < len(q):
+                try:
+                    cur = str(Path(q[idx]).resolve())
+                except Exception:
+                    cur = str(q[idx])
+                if cur == key:
+                    md = int(pl2.duration() or 0)
+                    if md > 0:
+                        sec = md / 1000.0
+                        cache[key] = sec
+                        return sec
+        except Exception:
+            pass
+
+        # 2) Player de fundo
+        try:
+            bg = getattr(self.capture, "bg_path", None)
+            pl1 = getattr(self, "_cap_player", None)
+            if pl1 is not None and bg:
+                try:
+                    bgk = str(Path(bg).resolve())
+                except Exception:
+                    bgk = str(bg)
+                if bgk == key:
+                    md = int(pl1.duration() or 0)
+                    if md > 0:
+                        sec = md / 1000.0
+                        cache[key] = sec
+                        return sec
+        except Exception:
+            pass
+
+        # 3) ffprobe
+        try:
+            import subprocess
+            r = subprocess.run(
+                [
+                    "ffprobe", "-v", "error",
+                    "-show_entries", "format=duration",
+                    "-of", "default=noprint_wrappers=1:nokey=1",
+                    key,
+                ],
+                capture_output=True, text=True, timeout=4,
+            )
+            if r.returncode == 0 and (r.stdout or "").strip():
+                sec = float(str(r.stdout).strip().split()[0])
+                if sec > 0:
+                    cache[key] = sec
+                    return sec
+        except Exception:
+            pass
+
+        # 4) Probe Qt (QMediaPlayer)
+        if QT_PLAYER_OK and QMediaPlayer is not None:
+            try:
+                from PySide6.QtCore import QEventLoop
+                probe = QMediaPlayer(self)
+                try:
+                    if QAudioOutput is not None:
+                        ao = QAudioOutput(self)
+                        ao.setVolume(0.0)
+                        probe.setAudioOutput(ao)
+                except Exception:
+                    pass
+                probe.setSource(QUrl.fromLocalFile(key))
+                loop = QEventLoop(self)
+                got = {"sec": 0.0}
+
+                def _on_dur(d):
+                    try:
+                        if int(d or 0) > 0:
+                            got["sec"] = int(d) / 1000.0
+                            loop.quit()
+                    except Exception:
+                        pass
+
+                def _on_status(st):
+                    try:
+                        bad = (
+                            int(getattr(QMediaPlayer.MediaStatus, "InvalidMedia", -2)),
+                            int(getattr(QMediaPlayer.MediaStatus, "NoMedia", -3)),
+                        )
+                        if int(st) in bad:
+                            loop.quit()
+                    except Exception:
+                        pass
+
+                try:
+                    probe.durationChanged.connect(_on_dur)
+                except Exception:
+                    pass
+                try:
+                    probe.mediaStatusChanged.connect(_on_status)
+                except Exception:
+                    pass
+                QTimer.singleShot(1200, loop.quit)
+                loop.exec()
+                try:
+                    probe.stop()
+                except Exception:
+                    pass
+                try:
+                    probe.deleteLater()
+                except Exception:
+                    pass
+                if got["sec"] > 0:
+                    cache[key] = got["sec"]
+                    return got["sec"]
+            except Exception:
+                pass
+
+        cache[key] = 0.0
+        return 0.0
+
+    def _timeline_fmt(self, sec):
+        sec = int(max(0, round(float(sec or 0))))
+        h, rem = divmod(sec, 3600)
+        m, s = divmod(rem, 60)
+        if h > 0:
+            return f"{h}:{m:02d}:{s:02d}"
+        return f"{m:02d}:{s:02d}"
+
+    def _timeline_stats(self):
+        """Retorna (total_sec, elapsed_sec, remaining_sec, n_videos, mode, playing)."""
+        q = list(getattr(self.capture, "vid_queue", []) or [])
+        mode = str(getattr(self.capture, "vid_queue_mode", "seq") or "seq")
+        try:
+            if hasattr(self, "combo_vidq_mode") and self.combo_vidq_mode is not None:
+                m = self.combo_vidq_mode.currentData()
+                if m:
+                    mode = str(m)
+        except Exception:
+            pass
+
+        playing = False
+        total = 0.0
+        elapsed = 0.0
+
+        if q:
+            idx = int(getattr(self.capture, "vid_queue_index", 0) or 0)
+            idx = max(0, min(len(q) - 1, idx))
+            for i, pth in enumerate(q):
+                d = float(self._probe_video_duration_sec(pth) or 0.0)
+                if d <= 0:
+                    # tenta duration do player se for o item atual
+                    if i == idx:
+                        try:
+                            pl = getattr(self, "_cap_player2", None)
+                            if pl is not None:
+                                md = int(pl.duration() or 0)
+                                if md > 0:
+                                    d = md / 1000.0
+                        except Exception:
+                            pass
+                total += max(0.0, d)
+                if i < idx:
+                    elapsed += max(0.0, d)
+                elif i == idx:
+                    pos = 0.0
+                    try:
+                        pl = getattr(self, "_cap_player2", None)
+                        if pl is not None:
+                            pos = max(0.0, int(pl.position() or 0) / 1000.0)
+                            try:
+                                st = int(pl.playbackState()) if hasattr(pl, "playbackState") else int(pl.state())
+                                playing_state = int(getattr(QMediaPlayer.PlaybackState, "PlayingState", 1))
+                                if st == playing_state:
+                                    playing = True
+                            except Exception:
+                                if getattr(self.capture, "vid2_playing", False):
+                                    playing = True
+                    except Exception:
+                        pos = 0.0
+                    if getattr(self.capture, "vid2_playing", False):
+                        playing = True
+                    elapsed += max(0.0, min(d if d > 0 else pos, pos))
+        else:
+            # vídeo de fundo único
+            try:
+                if str(getattr(self.capture, "bg_kind", "") or "") == "video":
+                    pl = getattr(self, "_cap_player", None)
+                    d = 0.0
+                    pos = 0.0
+                    if pl is not None:
+                        try:
+                            d = max(0.0, int(pl.duration() or 0) / 1000.0)
+                            pos = max(0.0, int(pl.position() or 0) / 1000.0)
+                        except Exception:
+                            pass
+                        try:
+                            st = int(pl.playbackState()) if hasattr(pl, "playbackState") else int(pl.state())
+                            playing_state = int(getattr(QMediaPlayer.PlaybackState, "PlayingState", 1))
+                            if st == playing_state:
+                                playing = True
+                        except Exception:
+                            pass
+                    if d <= 0:
+                        d = float(self._probe_video_duration_sec(getattr(self.capture, "bg_path", None)) or 0.0)
+                    total = d
+                    elapsed = min(d, pos) if d > 0 else pos
+                    if getattr(self.capture, "bg_playing", False):
+                        playing = True
+            except Exception:
+                pass
+
+        remaining = max(0.0, total - elapsed)
+        n = len(q) if q else (1 if total > 0 else 0)
+        return total, elapsed, remaining, n, mode, playing
+
+    def _update_timeline_progress(self):
+        """Barra + regressivo automático do tempo restante enquanto reproduz."""
+        try:
+            self._refresh_timeline_live()
+        except Exception:
+            pass
+
+    def _refresh_timeline_live(self):
+        """Atualiza label e barra: total, decorrido e RESTANTE (contagem regressiva)."""
+        lbl = getattr(self, "lbl_vidq_total", None)
+        bar = getattr(self, "bar_vidq_timeline", None)
+        try:
+            total, elapsed, remaining, n, mode, playing = self._timeline_stats()
+        except Exception:
+            return
+
+        mode_lbl = {"one": "um", "seq": "sequência", "loop": "loop fila"}.get(mode, mode)
+        fmt = self._timeline_fmt
+
+        if n <= 0 and total <= 0:
+            if lbl is not None:
+                try:
+                    lbl.setText("Timeline · adicione vídeos na fila para somar o tempo total")
+                except Exception:
+                    pass
+            if bar is not None:
+                try:
+                    bar.setValue(0)
+                except Exception:
+                    pass
+            try:
+                self.lbl_vidq_current.setText("VÍDEO ATUAL 00:00  ·  FALTAM 00:00")
+            except Exception:
+                pass
+            return
+
+        # Texto principal com regressivo
+        if playing:
+            status = "▶"
+            # destaque do restante
+            text = (
+                f"Timeline · {status} resta {fmt(remaining)} / {fmt(total)} "
+                f"· decorrido {fmt(elapsed)} · {n} vídeo(s) · {mode_lbl}"
+            )
+        else:
+            status = "⏸" if elapsed > 0.25 else "■"
+            if remaining <= 0.05 and total > 0 and elapsed >= total - 0.2:
+                text = (
+                    f"Timeline · fim · total {fmt(total)} · {n} vídeo(s) · {mode_lbl}"
+                )
+            else:
+                text = (
+                    f"Timeline · {status} resta {fmt(remaining)} / {fmt(total)} "
+                    f"· {n} vídeo(s) · {mode_lbl}"
+                )
+
+        if lbl is not None:
+            try:
+                lbl.setText(text)
+            except Exception:
+                pass
+
+        # Cronometragem do item atual: decorrido e regressivo individual.
+        try:
+            q_now = list(getattr(self.capture, "vid_queue", []) or [])
+            idx_now = int(getattr(self.capture, "vid_queue_index", 0) or 0)
+            cur_player = getattr(self, "_cap_player2", None) if q_now else getattr(self, "_cap_player", None)
+            cur_pos = 0.0
+            cur_dur = 0.0
+            if cur_player is not None:
+                cur_pos = max(0.0, int(cur_player.position() or 0) / 1000.0)
+                cur_dur = max(0.0, int(cur_player.duration() or 0) / 1000.0)
+            if q_now and 0 <= idx_now < len(q_now) and cur_dur <= 0:
+                cur_dur = float(self._probe_video_duration_sec(q_now[idx_now]) or 0.0)
+            elif not q_now and cur_dur <= 0:
+                cur_dur = float(self._probe_video_duration_sec(getattr(self.capture, "bg_path", None)) or 0.0)
+            cur_left = max(0.0, cur_dur - cur_pos) if cur_dur > 0 else 0.0
+            if cur_dur > 0:
+                current_text = f"VÍDEO {fmt(cur_pos)} / {fmt(cur_dur)}  ·  FALTAM {fmt(cur_left)}"
+            elif n > 0:
+                current_text = f"VÍDEO {max(1, idx_now + 1):02d}/{n:02d}  ·  DURAÇÃO CARREGANDO…"
+            else:
+                current_text = "VÍDEO ATUAL 00:00  ·  FALTAM 00:00"
+            if hasattr(self, "lbl_vidq_current"):
+                self.lbl_vidq_current.setText(current_text)
+                self.lbl_vidq_current.setToolTip(
+                    f"Vídeo atual: {fmt(cur_pos)} decorrido · {fmt(cur_left)} restante · duração {fmt(cur_dur)}"
+                )
+        except Exception:
+            pass
+
+        if bar is not None:
+            try:
+                if total <= 0:
+                    bar.setValue(0)
+                else:
+                    # barra = progresso decorrido (enche) — regressivo visual opcional no tooltip
+                    bar.setValue(int(max(0.0, min(1.0, elapsed / total)) * 1000))
+                    bar.setToolTip(
+                        f"Decorrido {fmt(elapsed)} · Resta {fmt(remaining)} · Total {fmt(total)}"
+                    )
+            except Exception:
+                pass
+
+    def _update_vidq_total_label(self):
+        """Compat: atualiza timeline (total + regressivo se em play)."""
+        try:
+            self._refresh_timeline_live()
+        except Exception:
+            try:
+                self.lbl_vidq_total.setText("Timeline · —")
+            except Exception:
+                pass
+
+
+    def _apply_vid2_loop_from_mode(self, player):
+        """Loop do vídeo SOBRE conforme modo da fila.
+        one  -> repete o item atual (Infinite no player)
+        seq  -> Once + avanço no fim
+        loop -> Once + avanço e volta ao 1º
+        NÃO usa _force_player_loops (esse liga handler do fundo).
+        """
+        if player is None:
+            return False
+        try:
+            mode = str(getattr(self.capture, "vid_queue_mode", "seq") or "seq")
+        except Exception:
+            mode = "seq"
+        try:
+            if hasattr(self, "combo_vidq_mode") and self.combo_vidq_mode is not None:
+                m = self.combo_vidq_mode.currentData()
+                if m:
+                    mode = str(m)
+                    self.capture.vid_queue_mode = mode
+        except Exception:
+            pass
+        want_loop = (mode == "one")
+        vals = []
+        if want_loop:
+            try:
+                vals.append(QMediaPlayer.Loops.Infinite)
+            except Exception:
+                pass
+            vals += [-1, 0]
+        else:
+            try:
+                vals.append(QMediaPlayer.Loops.Once)
+            except Exception:
+                pass
+            vals += [1]
+        for val in vals:
+            try:
+                player.setLoops(val)
+                return True
+            except Exception:
+                continue
+        return False
+
+    def _vidq_refresh_label(self):
+        """Atualiza rótulo da fila + timeline."""
+        try:
+            q = list(getattr(self.capture, "vid_queue", []) or [])
+        except Exception:
+            q = []
+        try:
+            idx = int(getattr(self.capture, "vid_queue_index", 0) or 0)
+        except Exception:
+            idx = 0
+        lbl = getattr(self, "lbl_vidq", None)
+        if lbl is not None:
+            try:
+                if not q:
+                    lbl.setText("Fila vazia")
+                else:
+                    idx = max(0, min(len(q) - 1, idx))
+                    name = Path(q[idx]).name
+                    if len(name) > 28:
+                        name = name[:25] + "…"
+                    lbl.setText(f"{idx + 1}/{len(q)} · {name}")
+            except Exception:
+                pass
+        try:
+            self._refresh_timeline_live()
+        except Exception:
+            try:
+                self._update_vidq_total_label()
+            except Exception:
+                pass
+
+    def _vidq_mode_changed(self, *_):
+
+        try:
+            mode = self.combo_vidq_mode.currentData() or "seq"
+        except Exception:
+            mode = "seq"
+        self.capture.vid_queue_mode = str(mode)
+        try:
+            self._apply_vid2_loop_from_mode(self._cap_player2)
+        except Exception:
+            pass
+        try:
+            names = {"one": "Um só (repete o atual)", "seq": "Sequencial", "loop": "Loop da fila"}
+            self._set_pvw_status(f"Fila · modo {names.get(mode, mode)}")
+        except Exception:
+            pass
+
+    def _vidq_add(self):
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Fila de vídeos (Vídeo sobre)",
+            str(Path.home()),
+            "Vídeos (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.mpg *.mpeg);;Todos (*.*)",
+        )
+        if not paths:
+            return
+        video_exts = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".mpg", ".mpeg"}
+        q = list(getattr(self.capture, "vid_queue", []) or [])
+        for path in paths:
+            try:
+                path = str(Path(path).resolve())
+            except Exception:
+                path = str(path)
+            if Path(path).suffix.lower() not in video_exts:
+                continue
+            if path not in q:
+                q.append(path)
+        if not q:
+            return
+        self.capture.vid_queue = q
+        # sempre garante o item atual carregado (evita fila cheia e player vazio/travado)
+        try:
+            idx = int(getattr(self.capture, "vid_queue_index", 0) or 0)
+        except Exception:
+            idx = 0
+        if idx >= len(q):
+            idx = 0
+        self.capture.vid_queue_index = idx
+        # se não há player ou path diferente do item da fila, recarrega
+        cur = getattr(self.capture, "vid2_path", None)
+        need = (not cur) or (cur not in q) or (self._cap_player2 is None)
+        if need:
+            self._vidq_load_index(idx, autoplay=False)
+        self._vidq_refresh_label()
+        try:
+            for pth in q:
+                try:
+                    self._probe_video_duration_sec(pth)
+                except Exception:
+                    pass
+            self._update_vidq_total_label()
+        except Exception:
+            pass
+        self._set_pvw_status(f"Fila · {len(q)} vídeo(s) — ▶ para iniciar")
+
+    def _vidq_load_index(self, index, autoplay=False):
+        q = list(getattr(self.capture, "vid_queue", []) or [])
+        if not q:
+            return
+        index = max(0, min(len(q) - 1, int(index)))
+        self.capture.vid_queue_index = index
+        path = q[index]
+        try:
+            self._stop_cap_media2(destroy=False)
+        except Exception:
+            pass
+        self._pending_video2_path = path
+        self.capture.vid2_path = path
+        self.capture.show_image2 = True
+        self.capture.vid2_playing = False
+        self._vidq_refresh_label()
+        self._set_pvw_status(f"Fila {index+1}/{len(q)} · {Path(path).name}")
+        QTimer.singleShot(40, lambda: self._load_cap_video2_deferred_play(autoplay))
+
+    def _load_cap_video2_deferred_play(self, autoplay=False):
+        self._load_cap_video2_deferred()
+        try:
+            if self._cap_player2 is not None:
+                # NÃO usar loop do fundo — regras da fila
+                self._apply_vid2_loop_from_mode(self._cap_player2)
+                try:
+                    self._cap_player2.mediaStatusChanged.disconnect(self._on_vid2_status)
+                except Exception:
+                    pass
+                try:
+                    self._cap_player2.mediaStatusChanged.connect(self._on_vid2_status)
+                except Exception:
+                    pass
+                try:
+                    if getattr(self, "_vid2_end_timer", None) is None:
+                        self._vid2_end_timer = QTimer(self)
+                        self._vid2_end_timer.setInterval(250)
+                        self._vid2_end_timer.timeout.connect(self._vid2_end_poll)
+                    self._vid2_end_timer.start()
+                except Exception:
+                    pass
+                try:
+                    self._cap_player2.setPosition(0)
+                except Exception:
+                    pass
+                if autoplay:
+                    try:
+                        self._cap_player2.play()
+                        self.capture.vid2_playing = True
+                    except Exception:
+                        pass
+                else:
+                    # evita frame preto / vídeo "travado": decodifica 1º frame e pausa
+                    try:
+                        self.capture.vid2_playing = False
+                        self._cap_player2.play()
+                        QTimer.singleShot(40, self._vid2_pause_after_first_frame)
+                    except Exception:
+                        try:
+                            self._cap_player2.pause()
+                        except Exception:
+                            pass
+        except Exception as e:
+            print("[vidq load]", e)
+        finally:
+            try:
+                self._vid2_busy = False
+            except Exception:
+                pass
+        self._vidq_refresh_label()
+
+    def _vid2_pause_after_first_frame(self):
+        """Após kick de decode, pausa no 1º frame (não deixa preto/travado)."""
+        try:
+            if getattr(self.capture, "vid2_playing", False):
+                return  # usuário já deu play
+            pl = getattr(self, "_cap_player2", None)
+            if pl is None:
+                return
+            pl.pause()
+            try:
+                if int(pl.position() or 0) > 200:
+                    pl.setPosition(0)
+                    pl.pause()
+            except Exception:
+                pass
+            try:
+                self.preview_capture.update()
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _on_vid2_status(self, status):
+        try:
+            end = int(getattr(QMediaPlayer.MediaStatus, "EndOfMedia", -1))
+        except Exception:
+            end = -1
+        if int(status) != end:
+            return
+        self._vidq_advance_after_end()
+
+    def _vid2_end_poll(self):
+        """Fallback se mediaStatus EndOfMedia não disparar + timeline ao vivo."""
+        try:
+            try:
+                self._refresh_timeline_live()
+            except Exception:
+                pass
+            if not getattr(self.capture, "vid2_playing", False):
+                return
+            pl = getattr(self, "_cap_player2", None)
+            if pl is None:
+                return
+            mode = str(getattr(self.capture, "vid_queue_mode", "seq") or "seq")
+            if mode == "one":
+                return  # loop infinito no item
+            try:
+                dur = int(pl.duration() or 0)
+                pos = int(pl.position() or 0)
+            except Exception:
+                return
+            if dur > 500 and pos >= max(0, dur - 120):
+                # evita retrigger
+                if getattr(self, "_vid2_end_guard", False):
+                    return
+                self._vid2_end_guard = True
+                try:
+                    pl.pause()
+                except Exception:
+                    pass
+                self._vidq_advance_after_end()
+                QTimer.singleShot(400, lambda: setattr(self, "_vid2_end_guard", False))
+        except Exception:
+            pass
+
+    def _vidq_advance_after_end(self):
+        """Chamado no fim de um item: one=recomeça; seq=próximo/para; loop=próximo/volta."""
+        if getattr(self, "_vid2_advancing", False):
+            return
+        self._vid2_advancing = True
+        try:
+            mode = str(getattr(self.capture, "vid_queue_mode", "seq") or "seq")
+            try:
+                if hasattr(self, "combo_vidq_mode") and self.combo_vidq_mode is not None:
+                    m = self.combo_vidq_mode.currentData()
+                    if m:
+                        mode = str(m)
+                        self.capture.vid_queue_mode = mode
+            except Exception:
+                pass
+            q = list(getattr(self.capture, "vid_queue", []) or [])
+            pl = getattr(self, "_cap_player2", None)
+
+            if mode == "one" or (len(q) <= 1 and mode != "seq"):
+                # modo "Um só": sempre recomeça o item
+                if mode == "one" and pl is not None:
+                    try:
+                        pl.setPosition(0)
+                        pl.play()
+                        self.capture.vid2_playing = True
+                        self._set_pvw_status("Vídeo sobre · loop item")
+                    except Exception:
+                        pass
+                    return
+                # um único item em seq: respeita Loop vídeo do fundo; senão para
+                if self._loop_enabled() and pl is not None:
+                    try:
+                        pl.setPosition(0)
+                        pl.play()
+                        self.capture.vid2_playing = True
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        self.capture.vid2_playing = False
+                        if pl is not None:
+                            pl.pause()
+                    except Exception:
+                        pass
+                    try:
+                        self._set_pvw_status("Vídeo sobre · fim")
+                    except Exception:
+                        pass
+                return
+
+            i = int(getattr(self.capture, "vid_queue_index", 0) or 0)
+            nxt = i + 1
+            if nxt >= len(q):
+                if mode == "loop":
+                    nxt = 0
+                else:
+                    # sequencial: fim da lista
+                    try:
+                        self.capture.vid2_playing = False
+                        if pl is not None:
+                            pl.pause()
+                    except Exception:
+                        pass
+                    self._set_pvw_status("Fila · fim da sequência")
+                    self._vidq_refresh_label()
+                    return
+            self._vidq_load_index(nxt, autoplay=True)
+        finally:
+            QTimer.singleShot(300, lambda: setattr(self, "_vid2_advancing", False))
+
+    def _vidq_step(self, delta):
+        q = list(getattr(self.capture, "vid_queue", []) or [])
+        if not q:
+            return
+        i = int(getattr(self.capture, "vid_queue_index", 0) or 0) + int(delta)
+        mode = str(getattr(self.capture, "vid_queue_mode", "seq") or "seq")
+        if mode == "loop":
+            i = i % len(q)
+        else:
+            i = max(0, min(len(q) - 1, i))
+        playing = bool(getattr(self.capture, "vid2_playing", False))
+        self._vidq_load_index(i, autoplay=playing)
+
+    def _vidq_play(self):
+        """Play do vídeo sobre / fila — carrega se preciso e inicia."""
+        q = list(getattr(self.capture, "vid_queue", []) or [])
+        # se fila vazia mas há path avulso, usa como item único
+        if not q:
+            p = getattr(self.capture, "vid2_path", None)
+            if p:
+                q = [str(p)]
+                self.capture.vid_queue = q
+                self.capture.vid_queue_index = 0
+            else:
+                try:
+                    self._set_pvw_status("Fila vazia — use ＋ Vídeos para adicionar")
+                except Exception:
+                    pass
+                return
+        # precisa carregar player?
+        need_load = (
+            self._cap_player2 is None
+            or not getattr(self.capture, "vid2_path", None)
+            or str(getattr(self.capture, "vid2_path", "")) not in [str(x) for x in q]
+        )
+        if need_load:
+            idx = int(getattr(self.capture, "vid_queue_index", 0) or 0)
+            self._vidq_load_index(idx, autoplay=True)
+            return
+        try:
+            self._apply_vid2_loop_from_mode(self._cap_player2)
+        except Exception as e:
+            print("[vidq loop]", e)
+        try:
+            # garante timer de fim / status
+            try:
+                self._cap_player2.mediaStatusChanged.disconnect(self._on_vid2_status)
+            except Exception:
+                pass
+            try:
+                self._cap_player2.mediaStatusChanged.connect(self._on_vid2_status)
+            except Exception:
+                pass
+            try:
+                if getattr(self, "_vid2_end_timer", None) is None:
+                    self._vid2_end_timer = QTimer(self)
+                    self._vid2_end_timer.setInterval(250)
+                    self._vid2_end_timer.timeout.connect(self._vid2_end_poll)
+                self._vid2_end_timer.start()
+            except Exception:
+                pass
+            self._cap_player2.play()
+            self.capture.vid2_playing = True
+            self.capture.show_image2 = True
+            mode = str(getattr(self.capture, "vid_queue_mode", "seq") or "seq")
+            self._set_pvw_status(f"Vídeo sobre · play ({mode})")
+            try:
+                self._vidq_refresh_label()
+            except Exception:
+                pass
+            try:
+                self.preview_capture.update()
+            except Exception:
+                pass
+        except Exception as e:
+            print("[vidq play]", e)
+            try:
+                self._set_pvw_status(f"Play falhou · {e}")
+            except Exception:
+                pass
+
+    def _vidq_pause(self):
+        try:
+            if self._cap_player2 is not None:
+                self._cap_player2.pause()
+                self.capture.vid2_playing = False
+                self._set_pvw_status("Vídeo sobre · pause")
+            try:
+                t = getattr(self, "_vid2_end_timer", None)
+                if t is not None:
+                    t.stop()
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _vidq_stop(self):
+        try:
+            if self._cap_player2 is not None:
+                self._cap_player2.pause()
+                self._cap_player2.setPosition(0)
+                self.capture.vid2_playing = False
+                self._set_pvw_status("Vídeo sobre · stop")
+            try:
+                t = getattr(self, "_vid2_end_timer", None)
+                if t is not None:
+                    t.stop()
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _vidq_clear(self):
+        self.capture.vid_queue = []
+        self.capture.vid_queue_index = 0
+        try:
+            self._stop_cap_media2(destroy=True)
+        except Exception:
+            pass
+        self.capture.image2 = None
+        self.capture.video_frame2 = None
+        self.capture.vid2_path = None
+        self._vidq_refresh_label()
+        self._set_pvw_status("Fila limpa")
+        try:
+            self.preview_capture.update()
+        except Exception:
+            pass
+
+    def capture_load_media2(self):
+        """Vídeo/imagem POR CIMA do fundo — mesma composição 1920×1080."""
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Vídeo sobre o fundo",
+            str(Path.home()),
+            "Vídeos (*.mp4 *.mkv *.mov *.webm *.avi *.m4v);;"
+            "Imagens (*.png *.jpg *.jpeg *.bmp *.webp);;"
+            "Mídia (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.png *.jpg *.jpeg *.bmp *.webp);;"
+            "Todos (*.*)",
+        )
+        if not path:
+            return
+        try:
+            path = str(Path(path).resolve())
+        except Exception:
+            path = str(path)
+        ext = Path(path).suffix.lower()
+        video_exts = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".mpg", ".mpeg"}
+        try:
+            self._stop_cap_media2(destroy=False)
+        except Exception:
+            pass
+        if ext in video_exts:
+            if not QT_PLAYER_OK or QMediaPlayer is None:
+                try:
+                    QMessageBox.warning(self, "Mídia 2", "Player de vídeo indisponível.")
+                except Exception:
+                    pass
+                return
+            self._pending_video2_path = path
+            self.capture.vid2_path = path
+            self.capture.show_image2 = True
+            self.capture.vid2_playing = False
+            # se a fila estiver vazia, este arquivo vira item único
+            try:
+                q = list(getattr(self.capture, "vid_queue", []) or [])
+                if path not in q:
+                    # não apaga fila existente se usuário só trocou um overlay avulso
+                    if not q:
+                        self.capture.vid_queue = [path]
+                        self.capture.vid_queue_index = 0
+                else:
+                    self.capture.vid_queue_index = q.index(path)
+                self._vidq_refresh_label()
+            except Exception:
+                pass
+            self._set_pvw_status(f"Carregando vídeo sobre fundo… {Path(path).name}")
+            QTimer.singleShot(40, lambda: self._load_cap_video2_deferred_play(False))
+            return
+        pix = QPixmap(path)
+        if pix.isNull():
+            try:
+                QMessageBox.warning(self, "Mídia 2", "Não foi possível carregar.")
+            except Exception:
+                pass
+            return
+        if pix.width() > 1280:
+            pix = pix.scaledToWidth(1280, Qt.SmoothTransformation)
+        self.capture.image2 = self._limit_pixmap(pix, 1920) if hasattr(self, "_limit_pixmap") else pix
+        self.capture.video_frame2 = None
+        self.capture.show_image2 = True
+        self.capture.vid2_path = path
+        # mantém escala/posição se já havia camada sobre ajustada
+        self._set_pvw_status(f"Imagem sobre fundo · {Path(path).name}")
+        try:
+            self.preview_capture.update()
+        except Exception:
+            pass
+
+    def _load_cap_video2_deferred(self):
+        path = getattr(self, "_pending_video2_path", None)
+        if not path:
+            return
+        self._pending_video2_path = None
+        self._vid2_busy = True
+        self._last_vid2_frame_t = 0.0
+        try:
+            reused = False
+            if self._cap_player2 is not None and self._cap_vsink2 is not None:
+                try:
+                    try:
+                        self._cap_vsink2.videoFrameChanged.disconnect(self._on_bg_video2_frame)
+                    except Exception:
+                        pass
+                    try:
+                        self._cap_player2.pause()
+                    except Exception:
+                        pass
+                    # stop() em alguns backends trava a UI — setSource já troca a mídia
+                    try:
+                        self._cap_player2.setSource(QUrl.fromLocalFile(path))
+                    except Exception:
+                        try:
+                            self._cap_player2.stop()
+                            self._cap_player2.setSource(QUrl.fromLocalFile(path))
+                        except Exception:
+                            raise
+                    try:
+                        self._apply_vid2_loop_from_mode(self._cap_player2)
+                    except Exception:
+                        pass
+                    try:
+                        self._cap_player2.setPlaybackRate(1.0)
+                    except Exception:
+                        pass
+                    try:
+                        self._cap_vsink2.videoFrameChanged.connect(
+                            self._on_bg_video2_frame, Qt.ConnectionType.QueuedConnection
+                        )
+                    except Exception:
+                        self._cap_vsink2.videoFrameChanged.connect(self._on_bg_video2_frame)
+                    self._cap_player2.pause()
+                    try:
+                        self._cap_player2.setPosition(0)
+                    except Exception:
+                        pass
+                    reused = True
+                except Exception:
+                    reused = False
+                    try:
+                        self._stop_cap_media2(destroy=True)
+                    except Exception:
+                        pass
+            if not reused:
+                player, sink = self._safe_make_player(path, self._on_bg_video2_frame, None)
+                self._cap_player2 = player
+                self._cap_vsink2 = sink
+                self._cap_audio2 = None
+            try:
+                self._apply_vid2_loop_from_mode(self._cap_player2)
+            except Exception:
+                pass
+            try:
+                self._cap_player2.mediaStatusChanged.disconnect(self._on_vid2_status)
+            except Exception:
+                pass
+            try:
+                self._cap_player2.mediaStatusChanged.connect(self._on_vid2_status)
+            except Exception:
+                pass
+            self.capture.vid2_path = path
+            self.capture.show_image2 = True
+            self.capture.vid2_playing = False
+            self._set_pvw_status(
+                f"Vídeo sobre fundo · {Path(path).name} (pause) · clique=play · scroll=tamanho · arraste"
+            )
+            try:
+                # atualiza duração quando metadata chegar
+                QTimer.singleShot(400, self._update_vidq_total_label)
+                QTimer.singleShot(1200, self._update_vidq_total_label)
+            except Exception:
+                pass
+            try:
+                self.preview_capture.update()
+            except Exception:
+                pass
+        except Exception as e:
+            try:
+                self._stop_cap_media2(destroy=True)
+            except Exception:
+                pass
+            try:
+                QMessageBox.warning(self, "Vídeo sobre", "Falha ao abrir:\n" + str(e))
+            except Exception:
+                pass
+        finally:
+            self._vid2_busy = False
+
+    def _on_bg_video2_frame(self, frame):
+        self._ingest_video_frame(frame, 2)
+
+    def _cap_video_soft_recover(self):
+        """Erro do decoder: pausa / isola — nunca fecha o app."""
+        try:
+            self.capture.bg_playing = False
+            if self._cap_player is not None:
+                try:
+                    self._cap_player.pause()
+                except Exception:
+                    pass
+            self._set_pvw_status("Vídeo com erro — pausado (app continua)")
+        except Exception:
+            pass
+
+    def _list_active_capture_elements(self):
+        """Elementos atualmente presentes na cena de captura (id, rótulo)."""
+        items = []
+        st = getattr(self, "capture", None)
+        if st is None:
+            return items
+        try:
+            if getattr(st, "camera_on", False):
+                items.append(("camera", "Câmera / captura HDMI-USB"))
+        except Exception:
+            pass
+        try:
+            kind = getattr(st, "bg_kind", "") or ""
+            if kind == "video" and getattr(st, "bg_path", None):
+                name = Path(str(st.bg_path)).name
+                items.append(("bg_video", f"Vídeo de fundo · {name}"))
+            elif kind == "image" and getattr(st, "image", None) is not None:
+                items.append(("bg_image", "Imagem de fundo"))
+            elif kind == "slideshow" and list(getattr(st, "slide_paths", []) or []):
+                n = len(st.slide_paths)
+                items.append(("slideshow", f"Slideshow · {n} foto(s)"))
+            elif kind == "gif" and getattr(st, "bg_path", None):
+                name = Path(str(st.bg_path)).name
+                items.append(("gif", f"GIF de fundo · {name}"))
+            elif getattr(st, "image", None) is not None and kind not in ("video", "slideshow"):
+                items.append(("bg_image", "Imagem de fundo"))
+        except Exception:
+            pass
+        try:
+            if getattr(st, "image2", None) is not None or getattr(st, "vid2_path", None):
+                p2 = getattr(st, "vid2_path", None)
+                label = f"Mídia sobre (vídeo 2) · {Path(str(p2)).name}" if p2 else "Mídia sobre (imagem/vídeo 2)"
+                items.append(("media2", label))
+        except Exception:
+            pass
+        try:
+            q = list(getattr(st, "vid_queue", []) or [])
+            if q:
+                items.append(("vid_queue", f"Fila de vídeos · {len(q)} item(ns)"))
+        except Exception:
+            pass
+        try:
+            col = getattr(st, "bg_color", None)
+            if col is not None and QColor(col).name().lower() not in ("#000000", "#000"):
+                items.append(("bg_color", f"Cor de fundo · {QColor(col).name()}"))
+        except Exception:
+            pass
+        try:
+            if getattr(st, "overlay_crono", False):
+                items.append(("overlay_crono", "Overlay · Cronômetro"))
+            if getattr(st, "overlay_clock", False):
+                items.append(("overlay_clock", "Overlay · Relógio"))
+        except Exception:
+            pass
+        try:
+            if getattr(self, "footer_cap_active", False) and (getattr(self, "footer_cap_text", "") or "").strip():
+                items.append(("footer_cap", "Texto da captura (rodapé)"))
+        except Exception:
+            pass
+        return items
+
+    def _clear_capture_element(self, key):
+        """Remove um elemento da captura pelo id."""
+        st = self.capture
+        if key == "camera":
+            self.capture_stop_camera()
+            self._set_pvw_status("Câmera desligada")
+        elif key in ("bg_video", "bg_image", "gif", "slideshow"):
+            self.capture_clear_image()
+        elif key == "media2":
+            try:
+                self._stop_cap_media2()
+            except Exception:
+                pass
+            st.image2 = None
+            st.vid2_path = None
+            st.show_image2 = False
+            self._set_pvw_status("Mídia sobre removida")
+        elif key == "vid_queue":
+            try:
+                self._vidq_clear()
+            except Exception:
+                st.vid_queue = []
+                st.vid_queue_index = 0
+            self._set_pvw_status("Fila de vídeos limpa")
+        elif key == "bg_color":
+            st.bg_color = QColor("#000000")
+            try:
+                self.btn_cap_bg.setStyleSheet(
+                    "background:#000; color:#fff; font-weight:700; padding:4px 8px;"
+                )
+            except Exception:
+                pass
+            self._set_pvw_status("Cor de fundo → preto")
+        elif key == "overlay_crono":
+            st.overlay_crono = False
+            try:
+                self.chk_cap_overlay_crono.blockSignals(True)
+                self.chk_cap_overlay_crono.setChecked(False)
+                self.chk_cap_overlay_crono.blockSignals(False)
+            except Exception:
+                pass
+            self._set_pvw_status("Overlay cronômetro oculto")
+        elif key == "overlay_clock":
+            st.overlay_clock = False
+            try:
+                self.chk_cap_overlay_clock.blockSignals(True)
+                self.chk_cap_overlay_clock.setChecked(False)
+                self.chk_cap_overlay_clock.blockSignals(False)
+            except Exception:
+                pass
+            self._set_pvw_status("Overlay relógio oculto")
+        elif key == "footer_cap":
+            self.footer_cap_active = False
+            try:
+                self.chk_footer_cap.blockSignals(True)
+                self.chk_footer_cap.setChecked(False)
+                self.chk_footer_cap.blockSignals(False)
+            except Exception:
+                pass
+            self._set_pvw_status("Texto da captura oculto")
+        try:
+            self._cap_composite_t = 0.0
+        except Exception:
+            pass
+        try:
+            self.preview_capture.update()
+            for w in list(getattr(self, "capture_outputs", {}).values()):
+                w.update()
+        except Exception:
+            pass
+
+    def capture_clear_menu(self):
+        """Diálogo: lista elementos ativos e permite apagar um ou todos."""
+        from PySide6.QtWidgets import QDialog, QVBoxLayout, QListWidget, QListWidgetItem, QDialogButtonBox, QLabel
+
+        items = self._list_active_capture_elements()
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Limpar elementos da captura")
+        dlg.resize(420, 360)
+        lay = QVBoxLayout(dlg)
+        if not items:
+            lay.addWidget(QLabel("Nenhum elemento ativo na captura no momento."))
+            bb = QDialogButtonBox(QDialogButtonBox.Close)
+            bb.rejected.connect(dlg.reject)
+            bb.accepted.connect(dlg.accept)
+            lay.addWidget(bb)
+            dlg.exec()
+            return
+
+        lay.addWidget(QLabel(
+            "Marque o que deseja remover da janela de captura\n"
+            "(pode escolher um, vários ou todos):"
+        ))
+        lst = QListWidget()
+        lst.setSelectionMode(QListWidget.NoSelection)
+        for key, label in items:
+            it = QListWidgetItem(label)
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Unchecked)
+            it.setData(Qt.UserRole, key)
+            lst.addItem(it)
+        lay.addWidget(lst, 1)
+
+        row = QHBoxLayout()
+        btn_all = QPushButton("Marcar todos")
+        btn_none = QPushButton("Desmarcar")
+        btn_all.clicked.connect(lambda: [lst.item(i).setCheckState(Qt.Checked) for i in range(lst.count())])
+        btn_none.clicked.connect(lambda: [lst.item(i).setCheckState(Qt.Unchecked) for i in range(lst.count())])
+        row.addWidget(btn_all)
+        row.addWidget(btn_none)
+        row.addStretch(1)
+        lay.addLayout(row)
+
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Apagar selecionados")
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        lay.addWidget(bb)
+
+        if dlg.exec() != QDialog.Accepted:
+            return
+
+        keys = []
+        for i in range(lst.count()):
+            it = lst.item(i)
+            if it.checkState() == Qt.Checked:
+                keys.append(it.data(Qt.UserRole))
+        if not keys:
+            return
+        # ordem segura: mídias antes de overlays
+        order = ["camera", "bg_video", "bg_image", "gif", "slideshow", "media2",
+                 "vid_queue", "bg_color", "footer_cap", "overlay_crono", "overlay_clock"]
+        keys_sorted = [k for k in order if k in keys] + [k for k in keys if k not in order]
+        for k in keys_sorted:
+            try:
+                self._clear_capture_element(k)
+            except Exception as e:
+                print("[clear element]", k, e)
+        self._set_pvw_status(f"Removidos: {len(keys_sorted)} elemento(s)")
+        try:
+            self._cap_composite_t = 0.0
+            self.preview_capture.update()
+        except Exception:
+            pass
+
+    def capture_clear_image(self):
+        try:
+            self._slide_timer.stop()
+        except Exception:
+            pass
+        try:
+            self._slide_fade_timer.stop()
+        except Exception:
+            pass
+        self.capture.slide_paths = []
+        self.capture.slide_index = 0
+        self.capture.slide_running = False
+        self.capture.slide_fading = False
+        self.capture.slide_prev = None
+        self.capture.slide_frame = None
+        self.capture.slide_cache = {}
+        try:
+            self.btn_slide_play.blockSignals(True)
+            self.btn_slide_play.setChecked(False)
+            self.btn_slide_play.setText("▶ slides")
+            self.btn_slide_play.blockSignals(False)
+        except Exception:
+            pass
+        self._stop_cap_bg_media()
+        self.capture.image = None
+        self._set_pvw_status("Imagem/vídeo removido")
+        try:
+            self.preview_capture.update()
+        except Exception:
+            pass
+
+    def capture_pick_bg(self):
+        """Fundo: cor sólida OU imagem de fundo."""
+        from PySide6.QtWidgets import QMenu
+        menu = QMenu(self)
+        act_col = menu.addAction("Cor de fundo…")
+        act_img = menu.addAction("Imagem de fundo…")
+        chosen = menu.exec(self.btn_cap_bg.mapToGlobal(self.btn_cap_bg.rect().bottomLeft()))
+        if chosen == act_col:
+            c = QColorDialog.getColor(self.capture.bg_color, self, "Cor de fundo da captura")
+            if c.isValid():
+                self.capture.bg_color = c
+                self.btn_cap_bg.setStyleSheet(
+                    f"background:{c.name()}; color:#fff; font-weight:700; padding:4px 8px;"
+                )
+                try:
+                    self.preview_capture.update()
+                except Exception:
+                    pass
+        elif chosen == act_img:
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Imagem de fundo",
+                str(Path.home()),
+                "Imagens (*.png *.jpg *.jpeg *.bmp *.webp);;Todos (*.*)",
+            )
+            if not path:
+                return
+            pix = QPixmap(path)
+            if pix.isNull():
+                QMessageBox.warning(self, "Fundo", "Não foi possível carregar.")
+                return
+            kind = str(getattr(self.capture, "bg_kind", "") or "")
+            if kind in ("video", "gif"):
+                self._stop_cap_bg_media()
+            self.capture.image = pix
+            self.capture.show_image = True
+            if kind != "slideshow":
+                self.capture.bg_kind = "image"
+                self.capture.bg_path = path
+            self._set_pvw_status(f"Fundo imagem · {Path(path).name}")
+            try:
+                self.preview_capture.update()
+            except Exception:
+                pass
+
+    def _on_cap_fill_changed(self, *_):
+        """Modo de encaixe no telão da captura: fill / fit / stretch."""
+        try:
+            self.cap_fill_mode = self.combo_cap_fill.currentData() or "fill"
+        except Exception:
+            self.cap_fill_mode = "fill"
+        try:
+            self.preview_capture.update()
+        except Exception:
+            pass
+        try:
+            for w in list(getattr(self, "capture_outputs", {}).values()):
+                w.update()
+        except Exception:
+            pass
+        try:
+            mode = str(getattr(self, "cap_fill_mode", "fill") or "fill")
+            labels = {"fill": "Preencher (sem cortar)", "fit": "Fit 16:9", "stretch": "Esticar"}
+            self._set_pvw_status(f"Captura · {labels.get(mode, mode)}")
+        except Exception:
+            pass
+
+    def _cap_overlay_flags(self, *_):
+        try:
+            self.capture.overlay_crono = self.chk_cap_overlay_crono.isChecked()
+            self.capture.overlay_clock = self.chk_cap_overlay_clock.isChecked()
+        except Exception:
+            pass
+        try:
+            self.preview_capture.update()
+        except Exception:
+            pass
+        try:
+            for w in list(getattr(self, "capture_outputs", {}).values()):
+                w.update()
+        except Exception:
+            pass
+
+    def _cap_zoom(self, direction):
+        s = float(getattr(self.capture, "media_scale", 0.42) or 0.42)
+        s = max(0.08, min(1.5, s + (0.06 if direction > 0 else -0.06)))
+        self.capture.media_scale = s
+        try:
+            self.slider_cam_size.blockSignals(True)
+            self.slider_cam_size.setValue(int(round(s * 100)))
+            self.slider_cam_size.blockSignals(False)
+            self.lbl_cam_size.setText(f"{int(s * 100)}%")
+        except Exception:
+            pass
+        try:
+            self.preview_capture.update()
+            for w in self.capture_outputs.values():
+                w.update()
+        except Exception:
+            pass
+
+    def _on_cam_size_slider(self, v):
+        s = max(0.06, min(3.0, int(v) / 100.0))
+        self.capture.media_scale = s
+        try:
+            shape = str(getattr(self.capture, "cam_shape", "full") or "full")
+            fr = getattr(self.capture, "camera_frame", None)
+            frame_ar = (fr.width() / float(max(1, fr.height()))) if fr is not None and not fr.isNull() else (16 / 9)
+            nx, ny = self.capture.media_pos
+            self.capture.media_pos = clamp_camera_norm(nx, ny, s, shape, frame_ar)
+        except Exception:
+            pass
+        try:
+            self.lbl_cam_size.setText(f"{int(s * 100)}%")
+        except Exception:
+            pass
+        try:
+            self.preview_capture.update()
+            for w in self.capture_outputs.values():
+                w.update()
+        except Exception:
+            pass
+
+    def _cam_preset_pip(self):
+        """Câmera pequena no canto — deixa imagem/vídeo de fundo bem visível."""
+        self.capture.media_scale = 0.32
+        self.capture.media_pos = (0.82, 0.78)
+        try:
+            self.slider_cam_size.blockSignals(True)
+            self.slider_cam_size.setValue(32)
+            self.slider_cam_size.blockSignals(False)
+            self.lbl_cam_size.setText("32%")
+        except Exception:
+            pass
+        self._set_pvw_status("PiP · câmera 32% canto")
+        try:
+            self.preview_capture.update()
+            for w in self.capture_outputs.values():
+                w.update()
+        except Exception:
+            pass
+
+    def _cap_reset_media(self):
+        self.capture.media_scale = 0.42
+        self.capture.media_pos = (0.78, 0.72)
+        self.capture.bg_scale = 1.0
+        self.capture.bg_pos = (0.50, 0.50)
+        try:
+            self.slider_cam_size.blockSignals(True)
+            self.slider_cam_size.setValue(42)
+            self.slider_cam_size.blockSignals(False)
+            self.lbl_cam_size.setText("42%")
+        except Exception:
+            pass
+        try:
+            self.preview_capture.update()
+            for w in self.capture_outputs.values():
+                w.update()
+        except Exception:
+            pass
+
+
+    def _toggle_cap_play(self, checked):
+        """Play/pause do cronômetro da captura — independente do principal."""
+        checked = bool(checked)
+        try:
+            if hasattr(self, "chk_cap_overlay_crono") and self.chk_cap_overlay_crono is not None:
+                if not self.chk_cap_overlay_crono.isChecked():
+                    self.chk_cap_overlay_crono.setChecked(True)
+                    self.capture.overlay_crono = True
+        except Exception:
+            pass
+        self.running_cap = checked
+        if checked:
+            self.expired_cap_active = False
+            self.overtime_running_cap = False
+            self.overtime_seconds_cap = 0.0
+            self._cap_text_edit_busy = False  # garante repaint do tick
+        try:
+            self.btn_cap_play.blockSignals(True)
+            self.btn_cap_play.setChecked(checked)
+            self.btn_cap_play.setText("⏸" if checked else "▶")
+            self.btn_cap_play.blockSignals(False)
+        except Exception:
+            pass
+        try:
+            sec = int(getattr(self, "total_seconds_cap", 0) or 0)
+            mode = "regressivo" if self.count_down_cap else "progressivo"
+            if checked:
+                self._set_pvw_status(f"Crono captura ▶ {mode} · {sec}s")
+            else:
+                self._set_pvw_status(f"Crono captura ⏸ · {sec}s")
+        except Exception:
+            pass
+        try:
+            self.preview_capture.update()
+            for w in list(getattr(self, "capture_outputs", {}).values()):
+                w.update()
+        except Exception:
+            pass
+
+    def _cap_regressivo(self, checked):
+        self.count_down_cap = bool(checked)
+        try:
+            self._set_pvw_status(
+                "Crono captura · regressivo ON" if checked else "Crono captura · progressivo"
+            )
+        except Exception:
+            pass
+        try:
+            self.preview_capture.update()
+            for w in list(getattr(self, "capture_outputs", {}).values()):
+                w.update()
+        except Exception:
+            pass
+
+    def _on_cap_expired_option(self, checked):
+        self.auto_expired_cap = bool(checked)
+        if not checked:
+            self.expired_cap_active = False
+            self.overtime_running_cap = False
+            self.overtime_seconds_cap = 0.0
+            try:
+                self.preview_capture.update()
+            except Exception:
+                pass
+
+    def _apply_cap_time(self):
+        try:
+            m = int(self.spin_cap_min.value()) if hasattr(self, "spin_cap_min") else 0
+            s = int(self.spin_cap_sec.value()) if hasattr(self, "spin_cap_sec") else 0
+        except Exception:
+            m, s = 0, 0
+        self.total_seconds_cap = max(0, min(359999, m * 60 + s))
+        self.expired_cap_active = False
+        self.overtime_running_cap = False
+        self.overtime_seconds_cap = 0.0
+        try:
+            self.capture.overlay_crono = True
+            if hasattr(self, "chk_cap_overlay_crono"):
+                self.chk_cap_overlay_crono.blockSignals(True)
+                self.chk_cap_overlay_crono.setChecked(True)
+                self.chk_cap_overlay_crono.blockSignals(False)
+        except Exception:
+            pass
+        try:
+            self._set_pvw_status(f"Crono captura · tempo {m:02d}:{s:02d}")
+        except Exception:
+            pass
+        try:
+            self.preview_capture.update()
+            for w in list(getattr(self, "capture_outputs", {}).values()):
+                w.update()
+        except Exception:
+            pass
+
+    def _reset_cap_timer(self):
+        self.running_cap = False
+        self.total_seconds_cap = 0
+        self.expired_cap_active = False
+        self.overtime_running_cap = False
+        self.overtime_seconds_cap = 0.0
+        try:
+            self.btn_cap_play.blockSignals(True)
+            self.btn_cap_play.setChecked(False)
+            self.btn_cap_play.setText("▶")
+            self.btn_cap_play.blockSignals(False)
+        except Exception:
+            pass
+        try:
+            if hasattr(self, "spin_cap_min") and self.spin_cap_min is not None:
+                self.spin_cap_min.blockSignals(True)
+                self.spin_cap_sec.blockSignals(True)
+                self.spin_cap_min.setValue(0)
+                self.spin_cap_sec.setValue(0)
+                self.spin_cap_min.blockSignals(False)
+                self.spin_cap_sec.blockSignals(False)
+        except Exception:
+            pass
+        try:
+            self.atualizar_texto_cronometro_cap()
+        except Exception:
+            pass
+        try:
+            self.preview_capture.update()
+            for w in self.capture_outputs.values():
+                w.update()
+        except Exception:
+            pass
+        try:
+            self._update_vidq_total_label()
+        except Exception:
+            pass
+
+    def _effective_crono_color_cap(self):
+        """Cor do regressivo na captura: amarelo ≤20 min, vermelho ≤10 min."""
+        base = getattr(self, "_user_color_crono_cap", None) or getattr(self, "color_crono_cap", "#00FFCC")
+        if not getattr(self, "count_down_cap", False):
+            return base
+        sec = max(0, int(getattr(self, "total_seconds_cap", 0)))
+        if sec <= 600:
+            return "#FF2222"
+        if sec <= 1200:
+            return "#FFD600"
+        return base
+
+    def atualizar_texto_cronometro_cap(self):
+        """Atualiza dígitos MM:SS do cronômetro da captura."""
+        sec = max(0, int(getattr(self, "total_seconds_cap", 0) or 0))
+        mm = (sec // 60) % 100
+        ss = sec % 60
+        try:
+            self.dig_cap_min_dez.setText(str(mm // 10))
+            self.dig_cap_min_uni.setText(str(mm % 10))
+            self.dig_cap_seg_dez.setText(str(ss // 10))
+            self.dig_cap_seg_uni.setText(str(ss % 10))
+        except Exception:
+            pass
+
+    def _style_cap_color_btn(self, btn, hx):
+        """Relevo 3D + cor escolhida (Crono / Relógio)."""
+        btn.setStyleSheet(
+            f"QPushButton{{"
+            f"  background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            f"    stop:0 {hx}, stop:1 #1A2430);"
+            f"  color:#0A1018; font-size:12px; font-weight:900;"
+            f"  border:1px solid #9AAABC; border-top:1px solid #E0F0FF;"
+            f"  border-bottom:2px solid #060A10; border-radius:7px; padding:2px 10px;"
+            f"}}"
+            f"QPushButton:hover{{border-top:1px solid #FFFFFF;}}"
+        )
+
+    def _pick_color_cap(self, which):
+        initial = self.color_crono_cap if which == "crono" else self.color_clock_cap
+        col = QColorDialog.getColor(QColor(initial), self, "Cor do overlay (captura)")
+        if not col.isValid():
+            return
+        hx = col.name()
+        if which == "crono":
+            self.color_crono_cap = hx
+            self._user_color_crono_cap = hx
+            self._style_cap_color_btn(self.btn_color_crono_cap, hx)
+        else:
+            self.color_clock_cap = hx
+            self._style_cap_color_btn(self.btn_color_clock_cap, hx)
+        try:
+            self.preview_capture.update()
+            for w in self.capture_outputs.values():
+                w.update()
+        except Exception:
+            pass
+
+
+    def project_capture(self):
+        try:
+            # usa o modo do combo (padrão: Preencher tela — sem faixas)
+            if hasattr(self, "combo_cap_fill"):
+                self.cap_fill_mode = self.combo_cap_fill.currentData() or "fill"
+            else:
+                self.cap_fill_mode = "fill"
+        except Exception:
+            self.cap_fill_mode = "fill"
+        try:
+            self._refill_cap_monitors()
+        except Exception:
+            pass
+        try:
+            idxs = self._monitor_indices(self.combo_cap_mon)
+        except Exception:
+            idxs = [0]
+        if not idxs:
+            idxs = [0]
+        self.close_capture_outputs()
+        opened = []
+        for i in idxs:
+            try:
+                w = CaptureOutput(self)
+                w.set_blackout(False)
+                # garante paint ativo
+                try:
+                    w._timer.start()
+                except Exception:
+                    pass
+                w.show_on_screen(i, fullscreen=True)
+                w.update()
+                self.capture_outputs[f"cap_{i}"] = w
+                opened.append(i)
+            except Exception as e:
+                print("[project_capture]", i, e)
+        if opened:
+            self._set_pvw_status(f"TELÃO · captura · monitor(es) {opened}")
+            self._mark_proj_btn_active(getattr(self, "btn_proj_cap", None))
+        else:
+            self._set_pvw_status("Falha ao abrir telão da captura")
+
+    def toggle_cap_blackout(self, on):
+        for w in self.capture_outputs.values():
+            try:
+                w.set_blackout(bool(on))
+            except Exception:
+                pass
+        try:
+            self.btn_cap_blackout.setText("Mostrar" if on else "Blackout")
+        except Exception:
+            pass
+
+    def close_capture_outputs(self):
+        for w in list(self.capture_outputs.values()):
+            try:
+                w.close()
+            except Exception:
+                pass
+        self.capture_outputs.clear()
+        try:
+            self.btn_cap_blackout.blockSignals(True)
+            self.btn_cap_blackout.setChecked(False)
+            self.btn_cap_blackout.setText("Blackout")
+            self.btn_cap_blackout.blockSignals(False)
+        except Exception:
+            pass
+        try:
+            self._clear_proj_btn(getattr(self, "btn_proj_cap", None))
+        except Exception:
+            pass
+
+
+    def emergency_escape(self):
+        """Esc: se a projeção cobriu o moderador (ex.: 'todos os monitores'),
+        fecha SÓ a saída nesse monitor e devolve a mesa de controle.
+        Os outros monitores continuam projetando e seguem nos controles normais.
+        Se não houver saída no moderador, zera o cronômetro.
+        """
+        mod = self._moderator_screen_index()
+        closed = 0
+        try:
+            closed = self._close_outputs_on_screen(mod)
+        except Exception as e:
+            print("[emergency_escape]", e)
+            closed = 0
+
+        # garante mesa visível no moderador
+        try:
+            if self.isMinimized():
+                self.showNormal()
+            self.show()
+            self.raise_()
+            self.activateWindow()
+        except Exception:
+            pass
+
+        if closed:
+            try:
+                if not self.outputs:
+                    for name in ("btn_proj_crono", "btn_proj_clock", "btn_proj_both"):
+                        self._clear_proj_btn(getattr(self, name, None))
+                if not getattr(self, "weekday_outputs", None):
+                    self._clear_proj_btn(getattr(self, "btn_proj_weekday", None))
+            except Exception:
+                pass
+            try:
+                self._set_pvw_status(
+                    f"Esc · mesa liberada (monitor {mod + 1}) · outros telões seguem ativos"
+                )
+            except Exception:
+                pass
+            return
+
+        # nada cobrindo o moderador → zerar cronômetro
+        try:
+            self.reset()
+        except Exception:
+            pass
+
+    def close_all_outputs(self):
+        for w in list(self.outputs.values()):
+            try:
+                w.close()
+            except Exception:
+                pass
+        self.outputs.clear()
+        try:
+            self.close_weekday()
+        except Exception:
+            pass
+        self._set_pvw_status("PVW · nada projetado no telão")
+        self.btn_blackout.blockSignals(True)
+        self.btn_blackout.setChecked(False)
+        self.btn_blackout.setText("Blackout")
+        self.btn_blackout.blockSignals(False)
+        self._blackout = False
+        try:
+            self._clear_all_proj_btns()
+        except Exception:
+            pass
+
+
+    def _on_expired_option(self, checked):
+        self.auto_expired_screen = bool(checked)
+        if not checked:
+            self.clear_expired_screen()
+
+    def force_expired_screen(self):
+        self.expired_active = True
+        self.running = False
+        # inicia contagem crescente do tempo excedente (acima de TEMPO ESGOTADO)
+        self.overtime_seconds = 0.0
+        self.overtime_running = True
+        try:
+            self.btn_play.setStyleSheet("")
+        except Exception:
+            pass
+        self.refresh_outputs()
+        try:
+            self.preview.update()
+        except Exception:
+            pass
+
+
+    def _layout_crono_for_aviso(self, active: bool):
+        """Com aviso ligado: sobe o cronômetro para o topo (limite máximo da tela).
+        Com aviso desligado: devolve o cronômetro ao centro (ou posição salva)."""
+        try:
+            if active:
+                # salva posição atual só na primeira vez que o aviso sobe
+                if getattr(self, "_pos_crono_before_aviso", None) is None:
+                    self._pos_crono_before_aviso = tuple(self.pos_crono)
+                # topo máximo permitido pelo clamp (texto cabe sem sair da tela)
+                nx, ny = clamp_norm_pos(
+                    self.crono_text(), self.font_crono, 0.50, 0.0
+                )
+                self.pos_crono = (nx, ny)
+            else:
+                # restaura centro / posição anterior
+                prev = getattr(self, "_pos_crono_before_aviso", None)
+                if prev is not None:
+                    self.pos_crono = tuple(prev)
+                    self._pos_crono_before_aviso = None
+                else:
+                    self.pos_crono = (0.50, 0.48)
+                nx, ny = clamp_norm_pos(
+                    self.crono_text(), self.font_crono, *self.pos_crono
+                )
+                self.pos_crono = (nx, ny)
+        except Exception as e:
+            print("[layout crono aviso]", e)
+
+    def _set_aviso_active(self, on: bool):
+        """Liga/desliga aviso e reposiciona o cronômetro automaticamente."""
+        was = bool(getattr(self, "aviso_active", False))
+        on = bool(on)
+        self.aviso_active = on
+        if on != was:
+            self._layout_crono_for_aviso(on)
+
+    def clear_expired_screen(self):
+        self.expired_active = False
+        self.overtime_running = False
+        self.overtime_seconds = 0.0
+        self._set_aviso_active(False)
+        try:
+            self.btn_aviso.blockSignals(True)
+            self.btn_aviso.setChecked(False)
+            self.btn_aviso.blockSignals(False)
+        except Exception:
+            pass
+        self.refresh_outputs()
+        try:
+            self.preview.update()
+        except Exception:
+            pass
+
+
+    def _aviso_live_text(self):
+        try:
+            self.aviso_text = self.edit_aviso.toPlainText()
+        except Exception:
+            return
+        code = str(getattr(self, "aviso_lang", "pt") or "pt")
+        try:
+            if not isinstance(self.aviso_texts, dict):
+                self.aviso_texts = {}
+            self.aviso_texts[code] = self.aviso_text
+        except Exception:
+            pass
+        # grava lista (debounce)
+        try:
+            if getattr(self, "_aviso_hist_timer", None) is None:
+                self._aviso_hist_timer = QTimer(self)
+                self._aviso_hist_timer.setSingleShot(True)
+                self._aviso_hist_timer.timeout.connect(
+                    lambda: self._push_history("aviso", str(getattr(self, "aviso_lang", "pt")), getattr(self, "aviso_text", ""))
+                )
+            self._aviso_hist_timer.start(1200)
+        except Exception:
+            pass
+        try:
+            if getattr(self, "_mem_save_timer", None) is None:
+                self._mem_save_timer = QTimer(self)
+                self._mem_save_timer.setSingleShot(True)
+                self._mem_save_timer.timeout.connect(self._save_text_memories)
+            self._mem_save_timer.start(800)
+        except Exception:
+            pass
+        # ao vivo na tela
+        try:
+            live = True
+            if live:
+                if (self.aviso_text or "").strip():
+                    self.expired_active = False
+                    self._set_aviso_active(True)
+                    try:
+                        self.btn_aviso.setChecked(True)
+                    except Exception:
+                        pass
+                else:
+                    self._set_aviso_active(False)
+                    try:
+                        self.btn_aviso.setChecked(False)
+                    except Exception:
+                        pass
+                self._refresh_text_previews("aviso")
+        except Exception:
+            pass
+
+    def _aviso_live_font(self, v):
+        self.aviso_font = int(v)
+        try:
+            nx, ny = clamp_aviso_pos(self.aviso_text, self.aviso_font, *self.pos_aviso)
+            self.pos_aviso = (nx, ny)
+        except Exception:
+            pass
+        self.refresh_outputs()
+        try:
+            self.preview.update()
+        except Exception:
+            pass
+
+    def _aviso_pick_color(self):
+        c = QColorDialog.getColor(QColor(self.aviso_color), self, "Cor do aviso")
+        if c.isValid():
+            self.aviso_color = c.name()
+            self.btn_aviso_color.setStyleSheet(
+                f"background:{c.name()}; color:#111; font-weight:800;"
+            )
+            self.refresh_outputs()
+            try:
+                self.preview.update()
+            except Exception:
+                pass
+
+    def _aviso_send_telao(self):
+        """Envia aviso ao telão SE estiver ligado; senão só no PVW (pode escrever sem projeção)."""
+        try:
+            self.aviso_text = self.edit_aviso.toPlainText()
+            self.aviso_font = int(self.spin_aviso_font.value())
+        except Exception:
+            pass
+        if not (self.aviso_text or "").strip():
+            return
+        self.expired_active = False
+        self._set_aviso_active(True)
+        try:
+            self.btn_aviso.setChecked(True)
+        except Exception:
+            pass
+        # NÃO abre telão sozinho — só atualiza saídas se já existirem
+        try:
+            self.refresh_outputs()
+        except Exception:
+            pass
+        try:
+            self.preview.update()
+        except Exception:
+            pass
+        try:
+            if self.outputs:
+                self._mark_proj_btn_active(getattr(self, "btn_aviso_telao", None))
+                self._set_pvw_status("Aviso no telão + PVW")
+            else:
+                self._style_proj_btn_idle(getattr(self, "btn_aviso_telao", None))
+                self._set_pvw_status("Aviso no PVW (telão desligado — use → Telão quando quiser projetar)")
+        except Exception:
+            pass
+
+    def _aviso_hide(self):
+        self._set_aviso_active(False)
+        try:
+            self.btn_aviso.setChecked(False)
+        except Exception:
+            pass
+        try:
+            self._clear_proj_btn(getattr(self, "btn_aviso_telao", None))
+        except Exception:
+            pass
+        self.refresh_outputs()
+        try:
+            self.preview.update()
+        except Exception:
+            pass
+
+    def _aviso_lang_code(self):
+        try:
+            return self.combo_aviso_lang.currentData() or getattr(self, "aviso_lang", "pt") or "pt"
+        except Exception:
+            return getattr(self, "aviso_lang", "pt") or "pt"
+
+    def _aviso_list_for_lang(self, code=None):
+        code = code or self._aviso_lang_code()
+        if not isinstance(self.aviso_presets, dict):
+            # migração de lista antiga
+            old = self.aviso_presets if isinstance(self.aviso_presets, list) else []
+            self.aviso_presets = {"pt": list(old)}
+        if code not in self.aviso_presets:
+            self.aviso_presets[code] = []
+        return self.aviso_presets[code]
+
+    def _text_memory_dir(self):
+        d = _app_data_dir()
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+        return d
+
+    def _load_text_memories(self):
+        """Carrega textos salvos por idioma (aviso + captura)."""
+        import json
+        try:
+            p = getattr(self, "_aviso_texts_path", None)
+            if p and Path(p).is_file():
+                data = json.loads(Path(p).read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    self.aviso_texts = {str(k): str(v) for k, v in data.items()}
+        except Exception as e:
+            print("[aviso_texts load]", e)
+        try:
+            p = getattr(self, "_footer_cap_texts_path", None)
+            if p and Path(p).is_file():
+                data = json.loads(Path(p).read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    self.footer_cap_texts = {str(k): str(v) for k, v in data.items()}
+        except Exception as e:
+            print("[cap_texts load]", e)
+        # aplica no editor o texto do idioma atual (sem apagar se vazio e já houver algo na caixa)
+        try:
+            code = str(getattr(self, "aviso_lang", "pt") or "pt")
+            mem = (self.aviso_texts or {}).get(code, "")
+            if (mem or "").strip():
+                self.edit_aviso.blockSignals(True)
+                self.edit_aviso.setPlainText(mem)
+                self.edit_aviso.blockSignals(False)
+                self.aviso_text = mem
+        except Exception:
+            pass
+        try:
+            code = str(getattr(self, "footer_cap_lang", "pt") or "pt")
+            mem = (self.footer_cap_texts or {}).get(code, "")
+            if (mem or "").strip():
+                self.edit_footer_cap.blockSignals(True)
+                self.edit_footer_cap.setPlainText(mem)
+                self.edit_footer_cap.blockSignals(False)
+                self.footer_cap_text = mem
+        except Exception:
+            pass
+
+    def _save_text_memories(self):
+        """Persiste memória das frases por idioma."""
+        import json
+        try:
+            self._text_memory_dir()
+            # snapshot dos editores atuais
+            try:
+                ac = str(getattr(self, "aviso_lang", "pt") or "pt")
+                if not isinstance(self.aviso_texts, dict):
+                    self.aviso_texts = {}
+                self.aviso_texts[ac] = self.edit_aviso.toPlainText()
+            except Exception:
+                pass
+            try:
+                cc = str(getattr(self, "footer_cap_lang", "pt") or "pt")
+                if not isinstance(self.footer_cap_texts, dict):
+                    self.footer_cap_texts = {}
+                self.footer_cap_texts[cc] = self.edit_footer_cap.toPlainText()
+            except Exception:
+                pass
+            p = getattr(self, "_aviso_texts_path", None)
+            if p:
+                Path(p).write_text(
+                    json.dumps(self.aviso_texts or {}, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+            p2 = getattr(self, "_footer_cap_texts_path", None)
+            if p2:
+                Path(p2).write_text(
+                    json.dumps(self.footer_cap_texts or {}, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+        except Exception as e:
+            print("[text memory save]", e)
+
+    def _remember_phrase(self, kind, code, text):
+        """Guarda frase não vazia na memória do idioma (+ preset se novo)."""
+        text = (text or "").strip()
+        if not text:
+            return
+        code = str(code or "pt")
+        if kind == "aviso":
+            if not isinstance(self.aviso_texts, dict):
+                self.aviso_texts = {}
+            self.aviso_texts[code] = text
+            # também na lista de presets desse idioma
+            try:
+                lst = self._aviso_list_for_lang(code)
+                if text not in lst:
+                    lst.append(text)
+                    self._aviso_save_presets_file()
+                    self._aviso_refresh_preset_combo()
+            except Exception:
+                pass
+        else:
+            if not isinstance(self.footer_cap_texts, dict):
+                self.footer_cap_texts = {}
+            self.footer_cap_texts[code] = text
+
+
+    def _refresh_text_previews(self, channel="both"):
+        """Atualiza só os PVWs — funciona com telão ligado ou desligado."""
+        if channel in ("both", "aviso"):
+            try:
+                self.preview.update()
+            except Exception:
+                pass
+            try:
+                self.refresh_outputs()  # no-op visual se não houver saídas
+            except Exception:
+                pass
+        if channel in ("both", "cap"):
+            # durante digitação, não força repaint de todos os outputs
+            if getattr(self, "_cap_text_edit_busy", False):
+                try:
+                    self.preview_capture.update()
+                except Exception:
+                    pass
+                return
+            try:
+                self.preview_capture.update()
+            except Exception:
+                pass
+            try:
+                for w in list(getattr(self, "capture_outputs", {}).values()):
+                    w.update()
+            except Exception:
+                pass
+
+    def _channel_history(self, channel, code=None):
+        """Lista de frases gravadas por canal (aviso|cap) e idioma."""
+        if channel == "aviso":
+            if not isinstance(getattr(self, "aviso_presets", None), dict):
+                self.aviso_presets = {}
+            code = code or str(getattr(self, "aviso_lang", "pt") or "pt")
+            if code not in self.aviso_presets:
+                self.aviso_presets[code] = []
+            return self.aviso_presets[code]
+        if not isinstance(getattr(self, "footer_cap_presets", None), dict):
+            self.footer_cap_presets = {}
+        code = code or str(getattr(self, "footer_cap_lang", "pt") or "pt")
+        if code not in self.footer_cap_presets:
+            self.footer_cap_presets[code] = []
+        return self.footer_cap_presets[code]
+
+    def _push_history(self, channel, code, text):
+        """Grava na lista tudo que for escrito (sem duplicar o último)."""
+        text = (text or "").strip()
+        if not text:
+            return
+        lst = self._channel_history(channel, code)
+        if not lst or lst[-1] != text:
+            if text in lst:
+                lst.remove(text)
+            lst.append(text)
+            # limita histórico
+            if len(lst) > 80:
+                del lst[:-80]
+        try:
+            if channel == "aviso":
+                self._aviso_save_presets_file()
+                self._aviso_refresh_preset_combo()
+            else:
+                self._cap_save_presets_file()
+                self._cap_refresh_preset_combo()
+        except Exception:
+            pass
+
+    def _switch_channel_lang(self, channel, new_code, from_main=False):
+        """
+        Troca de idioma SEM travar a UI:
+        1) salva texto do idioma antigo
+        2) aplica memória ou tradução OFFLINE na hora
+        3) se precisar de online, traduz em thread e atualiza depois
+        """
+        new_code = str(new_code or "pt")
+        if channel == "aviso":
+            old_code = str(getattr(self, "aviso_lang", "pt") or "pt")
+            edit = getattr(self, "edit_aviso", None)
+            store = getattr(self, "aviso_texts", None)
+            if not isinstance(store, dict):
+                store = {}
+                self.aviso_texts = store
+        else:
+            old_code = str(getattr(self, "footer_cap_lang", "pt") or "pt")
+            edit = getattr(self, "edit_footer_cap", None)
+            store = getattr(self, "footer_cap_texts", None)
+            if not isinstance(store, dict):
+                store = {}
+                self.footer_cap_texts = store
+
+        try:
+            cur = edit.toPlainText() if edit is not None else ""
+        except Exception:
+            cur = ""
+
+        if new_code != old_code:
+            store[old_code] = cur
+            try:
+                self._push_history(channel, old_code, cur)
+            except Exception:
+                pass
+
+        txt = ""
+        need_online = False
+        if new_code != old_code and (cur or "").strip():
+            # 1) memória já traduzida deste idioma
+            mem = (store.get(new_code) or "").strip()
+            # 2) offline instantâneo (sem rede)
+            off = None
+            try:
+                off = _offline_translate(cur, old_code, new_code)
+            except Exception:
+                off = None
+            if off and str(off).strip():
+                txt = str(off).strip()
+            elif mem and mem != cur.strip():
+                # usa memória se parece tradução anterior
+                txt = mem
+            else:
+                # aplica original já e traduz online em background
+                txt = cur.strip()
+                need_online = True
+            store[new_code] = txt
+            try:
+                self._push_history(channel, new_code, txt)
+            except Exception:
+                pass
+        else:
+            txt = (store.get(new_code) or cur or "").strip()
+            if not txt:
+                txt = cur
+            store[new_code] = txt
+
+        self._apply_channel_lang_ui(channel, new_code, store, txt, from_main=from_main)
+
+        if need_online and (cur or "").strip() and new_code != old_code:
+            try:
+                self._set_pvw_status("Traduzindo em segundo plano…")
+            except Exception:
+                pass
+            self._translate_async(channel, cur, old_code, new_code)
+
+    def _apply_channel_lang_ui(self, channel, new_code, store, txt, from_main=False):
+        """Aplica texto/idioma nos widgets (sempre na thread da UI)."""
+        if channel == "aviso":
+            self.aviso_lang = new_code
+            self.aviso_texts = store
+            self.aviso_text = txt or ""
+            try:
+                self.edit_aviso.setPlaceholderText(sys_str(new_code, "aviso_ph"))
+            except Exception:
+                pass
+            try:
+                self.edit_aviso.blockSignals(True)
+                self.edit_aviso.setPlainText(txt or "")
+                self.edit_aviso.blockSignals(False)
+            except Exception:
+                pass
+            try:
+                self._aviso_refresh_preset_combo()
+            except Exception:
+                pass
+            try:
+                if (txt or "").strip():
+                    self.expired_active = False
+                    self._set_aviso_active(True)
+                    try:
+                        self.btn_aviso.setChecked(True)
+                    except Exception:
+                        pass
+                self._refresh_text_previews("aviso")
+            except Exception:
+                pass
+        else:
+            self.footer_cap_lang = new_code
+            self.footer_cap_texts = store
+            self.footer_cap_text = txt or ""
+            try:
+                self.edit_footer_cap.setPlaceholderText(sys_str(new_code, "cap_ph"))
+            except Exception:
+                pass
+            try:
+                self.edit_footer_cap.blockSignals(True)
+                self.edit_footer_cap.setPlainText(txt or "")
+                self.edit_footer_cap.blockSignals(False)
+            except Exception:
+                pass
+            try:
+                self._cap_refresh_preset_combo()
+            except Exception:
+                pass
+            try:
+                if (txt or "").strip():
+                    self.footer_cap_active = True
+                    if hasattr(self, "chk_footer_cap"):
+                        self.chk_footer_cap.blockSignals(True)
+                        self.chk_footer_cap.setChecked(True)
+                        self.chk_footer_cap.blockSignals(False)
+                self._refresh_text_previews("cap")
+            except Exception:
+                pass
+
+        try:
+            # grava memória sem bloquear (timer já existe em outros fluxos)
+            if getattr(self, "_mem_save_timer", None) is None:
+                self._mem_save_timer = QTimer(self)
+                self._mem_save_timer.setSingleShot(True)
+                self._mem_save_timer.timeout.connect(self._save_text_memories)
+            self._mem_save_timer.start(500)
+        except Exception:
+            try:
+                self._save_text_memories()
+            except Exception:
+                pass
+        if not from_main:
+            try:
+                name = lang_pack(new_code).get("name", new_code)
+                label = "Aviso" if channel == "aviso" else "Captura"
+                self._set_pvw_status(f"{label} · {name} (PVW — telão opcional)")
+            except Exception:
+                pass
+
+    def _translate_async(self, channel, text, src_lang, dst_lang):
+        """Tradução online em thread — UI permanece fluida."""
+        try:
+            from concurrent.futures import ThreadPoolExecutor
+        except Exception:
+            # fallback: só offline, já aplicado
+            return
+        if not hasattr(self, "_translate_pool") or self._translate_pool is None:
+            try:
+                self._translate_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tr")
+            except Exception:
+                return
+        # token para descartar resultado se o usuário mudou de idioma de novo
+        tok = int(getattr(self, "_translate_tok", 0) or 0) + 1
+        self._translate_tok = tok
+        channel = str(channel)
+        src_lang = str(src_lang)
+        dst_lang = str(dst_lang)
+        text = str(text or "")
+
+        def _job():
+            try:
+                return translate_text(text, src_lang, dst_lang, prefer_offline=False, online=True)
+            except Exception:
+                return text
+
+        def _done(fut, ch=channel, dst=dst_lang, token=tok, original=text):
+            try:
+                result = fut.result(timeout=0.05)
+            except Exception:
+                return
+            # agenda na thread da UI
+            try:
+                QTimer.singleShot(0, lambda: self._on_translate_done(ch, dst, result, token, original))
+            except Exception:
+                pass
+
+        try:
+            fut = self._translate_pool.submit(_job)
+            fut.add_done_callback(_done)
+        except Exception as e:
+            print("[translate async]", e)
+
+    def _on_translate_done(self, channel, dst_lang, result, token, original):
+        """Recebe tradução online e aplica se o idioma ainda for o mesmo."""
+        try:
+            if int(getattr(self, "_translate_tok", 0) or 0) != int(token):
+                return  # idioma mudou de novo
+        except Exception:
+            return
+        result = (result or "").strip()
+        if not result or result == (original or "").strip():
+            try:
+                self._set_pvw_status("Tradução: usando texto original (sem rede/frase conhecida)")
+            except Exception:
+                pass
+            return
+        # confirma idioma atual do canal
+        if channel == "aviso":
+            if str(getattr(self, "aviso_lang", "") or "") != str(dst_lang):
+                return
+            store = getattr(self, "aviso_texts", None)
+            if not isinstance(store, dict):
+                store = {}
+            store[dst_lang] = result
+            self._apply_channel_lang_ui("aviso", dst_lang, store, result, from_main=True)
+        else:
+            if str(getattr(self, "footer_cap_lang", "") or "") != str(dst_lang):
+                return
+            store = getattr(self, "footer_cap_texts", None)
+            if not isinstance(store, dict):
+                store = {}
+            store[dst_lang] = result
+            self._apply_channel_lang_ui("cap", dst_lang, store, result, from_main=True)
+        try:
+            self._push_history(channel, dst_lang, result)
+        except Exception:
+            pass
+        try:
+            name = lang_pack(dst_lang).get("name", dst_lang)
+            label = "Aviso" if channel == "aviso" else "Captura"
+            self._set_pvw_status(f"{label} · traduzido · {name}")
+        except Exception:
+            pass
+
+    def _apply_aviso_lang(self, new_code, from_main=False):
+        self._switch_channel_lang("aviso", new_code, from_main=from_main)
+
+    def _apply_cap_lang(self, new_code, from_main=False):
+        self._switch_channel_lang("cap", new_code, from_main=from_main)
+
+    def _on_aviso_lang_changed(self, *_):
+        if getattr(self, "_lang_switch_lock", False):
+            return
+        try:
+            new_code = self.combo_aviso_lang.currentData() or "pt"
+        except Exception:
+            new_code = "pt"
+        self._lang_switch_lock = True
+        try:
+            self._switch_channel_lang("aviso", str(new_code), from_main=False)
+        finally:
+            self._lang_switch_lock = False
+
+    def _on_cap_lang_changed(self, *_):
+        if getattr(self, "_lang_switch_lock", False):
+            return
+        try:
+            new_code = self.combo_cap_lang.currentData() or "pt"
+        except Exception:
+            new_code = "pt"
+        self._lang_switch_lock = True
+        try:
+            self._switch_channel_lang("cap", str(new_code), from_main=False)
+        finally:
+            self._lang_switch_lock = False
+
+    def _aviso_load_presets_file(self):
+        try:
+            import json
+            p = self._aviso_presets_path
+            if p.is_file():
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    self.aviso_presets = {
+                        str(k): [str(x) for x in (v or []) if str(x).strip()]
+                        for k, v in data.items()
+                        if isinstance(v, list)
+                    }
+                elif isinstance(data, list):
+                    # formato antigo: lista única → português
+                    self.aviso_presets = {"pt": [str(x) for x in data if str(x).strip()]}
+                else:
+                    self.aviso_presets = {}
+            if not isinstance(self.aviso_presets, dict):
+                self.aviso_presets = {}
+            self._aviso_refresh_preset_combo()
+        except Exception as e:
+            print("[aviso presets]", e)
+
+    def _aviso_save_presets_file(self):
+        try:
+            import json
+            p = self._aviso_presets_path
+            p.parent.mkdir(parents=True, exist_ok=True)
+            if not isinstance(self.aviso_presets, dict):
+                self.aviso_presets = {"pt": list(self.aviso_presets or [])}
+            p.write_text(json.dumps(self.aviso_presets, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as e:
+            print("[aviso save]", e)
+
+    def _aviso_refresh_preset_combo(self):
+        try:
+            self.combo_aviso_preset.clear()
+            lst = self._aviso_list_for_lang()
+            for i, txt in enumerate(lst):
+                label = txt.replace("\n", " · ")
+                if len(label) > 60:
+                    label = label[:57] + "…"
+                self.combo_aviso_preset.addItem(f"{i+1}. {label}", i)
+        except Exception:
+            pass
+
+    def _cap_save_presets_file(self):
+        try:
+            import json
+            p = getattr(self, "_footer_cap_presets_path", None)
+            if not p:
+                return
+            Path(p).parent.mkdir(parents=True, exist_ok=True)
+            if not isinstance(self.footer_cap_presets, dict):
+                self.footer_cap_presets = {}
+            Path(p).write_text(json.dumps(self.footer_cap_presets, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as e:
+            print("[cap presets save]", e)
+
+    def _cap_load_presets_file(self):
+        try:
+            import json
+            p = getattr(self, "_footer_cap_presets_path", None)
+            if p and Path(p).is_file():
+                data = json.loads(Path(p).read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    self.footer_cap_presets = {
+                        str(k): [str(x) for x in (v or []) if str(x).strip()]
+                        for k, v in data.items() if isinstance(v, list)
+                    }
+            if not isinstance(self.footer_cap_presets, dict):
+                self.footer_cap_presets = {}
+            self._cap_refresh_preset_combo()
+        except Exception as e:
+            print("[cap presets load]", e)
+
+    def _cap_refresh_preset_combo(self):
+        try:
+            self.combo_cap_preset.clear()
+            lst = self._channel_history("cap")
+            for i, txt in enumerate(lst):
+                label = txt.replace("\n", " · ")
+                if len(label) > 60:
+                    label = label[:57] + "…"
+                self.combo_cap_preset.addItem(f"{i+1}. {label}", i)
+        except Exception:
+            pass
+
+    def _cap_save_preset(self):
+        try:
+            txt = (self.edit_footer_cap.toPlainText() or "").strip()
+        except Exception:
+            txt = ""
+        if not txt:
+            return
+        code = str(getattr(self, "footer_cap_lang", "pt") or "pt")
+        self._push_history("cap", code, txt)
+        self._set_pvw_status(f"Frase captura salva ({code})")
+
+    def _cap_load_preset(self):
+        try:
+            i = self.combo_cap_preset.currentData()
+            if i is None:
+                return
+            lst = self._channel_history("cap")
+            txt = lst[int(i)]
+            self.edit_footer_cap.setPlainText(txt)
+            self.footer_cap_text = txt
+            self.footer_cap_active = True
+            try:
+                self.chk_footer_cap.setChecked(True)
+            except Exception:
+                pass
+            self.preview_capture.update()
+            for w in list(getattr(self, "capture_outputs", {}).values()):
+                w.update()
+        except Exception as e:
+            print("[cap load]", e)
+
+    def _cap_del_preset(self):
+        try:
+            i = self.combo_cap_preset.currentData()
+            if i is None:
+                return
+            lst = self._channel_history("cap")
+            i = int(i)
+            if 0 <= i < len(lst):
+                lst.pop(i)
+                self._cap_save_presets_file()
+                self._cap_refresh_preset_combo()
+        except Exception as e:
+            print("[cap del]", e)
+
+    def _aviso_save_preset(self):
+        try:
+            txt = (self.edit_aviso.toPlainText() or "").strip()
+        except Exception:
+            txt = ""
+        if not txt:
+            return
+        lst = self._aviso_list_for_lang()
+        lst.append(txt)
+        self._aviso_save_presets_file()
+        self._aviso_refresh_preset_combo()
+        code = self._aviso_lang_code()
+        self._set_pvw_status(f"Frase salva em {code} ({len(lst)})")
+
+    def _aviso_load_preset(self):
+        try:
+            i = self.combo_aviso_preset.currentData()
+            if i is None:
+                return
+            lst = self._aviso_list_for_lang()
+            txt = lst[int(i)]
+            self.edit_aviso.setPlainText(txt)
+            self.aviso_text = txt
+            if True:  # aviso sempre ao vivo
+                self._set_aviso_active(True)
+                self.refresh_outputs()
+                self.preview.update()
+        except Exception as e:
+            print("[aviso load]", e)
+
+    def _aviso_del_preset(self):
+        try:
+            i = self.combo_aviso_preset.currentData()
+            if i is None:
+                return
+            i = int(i)
+            lst = self._aviso_list_for_lang()
+            if 0 <= i < len(lst):
+                lst.pop(i)
+                self._aviso_save_presets_file()
+                self._aviso_refresh_preset_combo()
+        except Exception as e:
+            print("[aviso del]", e)
+
+    def toggle_aviso(self, checked=None):
+        """Botão Aviso: abre textbox (texto + tamanho + cor) e exibe no telão."""
+        from PySide6.QtWidgets import QDialog, QTextEdit, QDialogButtonBox, QFormLayout
+
+        # Clique para desligar (botão estava marcado e agora desmarca)
+        try:
+            is_on = bool(self.btn_aviso.isChecked()) if checked is None else bool(checked)
+        except Exception:
+            is_on = True
+        if not is_on and getattr(self, "aviso_active", False):
+            self._set_aviso_active(False)
+            self.refresh_outputs()
+            try:
+                self.preview.update()
+            except Exception:
+                pass
+            self._set_pvw_status("Aviso desligado")
+            return
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Aviso — texto no telão do cronômetro")
+        dlg.resize(480, 280)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel("Escreva o aviso que aparece no PVW e no telão:"))
+        edit = QTextEdit()
+        edit.setPlaceholderText("Ex.: INTERVALO · 10 MINUTOS")
+        edit.setPlainText(getattr(self, "aviso_text", "") or "AVISO")
+        edit.setMinimumHeight(110)
+        lay.addWidget(edit)
+
+        form = QFormLayout()
+        spin = QSpinBox()
+        spin.setRange(24, 900)
+        spin.setValue(int(getattr(self, "aviso_font", 96) or 96))
+        spin.setSuffix(" px")
+        form.addRow("Tamanho da fonte", spin)
+        btn_col = QPushButton("Escolher cor")
+        col = QColor(getattr(self, "aviso_color", "#FFEE88"))
+        btn_col.setStyleSheet(f"background:{col.name()}; color:#111; font-weight:800; min-height:28px;")
+
+        def _pick():
+            nonlocal col
+            c = QColorDialog.getColor(col, dlg, "Cor do aviso")
+            if c.isValid():
+                col = c
+                btn_col.setStyleSheet(
+                    f"background:{c.name()}; color:#111; font-weight:800; min-height:28px;"
+                )
+
+        btn_col.clicked.connect(_pick)
+        form.addRow("Cor do texto", btn_col)
+        lay.addLayout(form)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText("Mostrar no telão")
+        buttons.button(QDialogButtonBox.Cancel).setText("Cancelar")
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        lay.addWidget(buttons)
+
+        if dlg.exec() != QDialog.Accepted:
+            try:
+                self.btn_aviso.blockSignals(True)
+                self.btn_aviso.setChecked(bool(getattr(self, "aviso_active", False)))
+                self.btn_aviso.blockSignals(False)
+            except Exception:
+                pass
+            return
+
+        txt = (edit.toPlainText() or "").strip()
+        if not txt:
+            self._set_aviso_active(False)
+            try:
+                self.btn_aviso.setChecked(False)
+            except Exception:
+                pass
+            self.refresh_outputs()
+            return
+
+        self.aviso_text = txt
+        self.aviso_font = int(spin.value())
+        self.aviso_color = col.name()
+        self.expired_active = False
+        self._set_aviso_active(True)
+        try:
+            self.btn_aviso.blockSignals(True)
+            self.btn_aviso.setChecked(True)
+            self.btn_aviso.blockSignals(False)
+        except Exception:
+            pass
+        self.refresh_outputs()
+        try:
+            self.preview.update()
+        except Exception:
+            pass
+        self._set_pvw_status("Aviso ativo no telão")
+
+    def weekday_text(self):
+        names = lang_pack(getattr(self, "ui_lang", "pt"))["weekdays_full"]
+        return names[datetime.now().weekday()]
+
+    def weekday_date_text(self):
+        now = datetime.now()
+        fmt = "dmy"
+        try:
+            fmt = self.combo_date_fmt.currentData() or "dmy"
+        except Exception:
+            pass
+        pack = lang_pack(getattr(self, "ui_lang", "pt"))
+        months = pack["months_lower"]
+        if fmt == "dm":
+            return f"{now.day:02d}/{now.month:02d}"
+        if fmt == "long":
+            of = pack.get("of") or ""
+            if of:
+                return f"{now.day} {of} {months[now.month]}"
+            # chinês / alemão: dia + mês sem preposição
+            code = getattr(self, "ui_lang", "pt")
+            if code == "zh":
+                return f"{now.month}月{now.day}日"
+            if code == "de":
+                return f"{now.day}. {months[now.month]}"
+            return f"{now.day} {months[now.month]}"
+        return f"{now.day:02d}/{now.month:02d}/{now.year}"
+
+    def _weekday_compose(self, *_):
+        try:
+            self.weekday_show_name = self.chk_weekday_name.isChecked()
+            self.weekday_show_date = self.chk_weekday_date.isChecked()
+            self.weekday_show_time = self.chk_weekday_time.isChecked()
+            self.weekday_date_size = int(self.spin_weekday_date_size.value())
+            self.weekday_time_size = int(self.spin_weekday_time_size.value())
+        except Exception:
+            pass
+        self._update_weekday_preview_label()
+        try:
+            if hasattr(self, "preview_compose"):
+                self.preview_compose.update()
+        except Exception:
+            pass
+        for w in self.weekday_outputs.values():
+            try:
+                w.update()
+            except Exception:
+                pass
+
+    def _update_weekday_preview_label(self):
+        try:
+            if hasattr(self, "preview_compose"):
+                self.preview_compose.update()
+        except Exception:
+            pass
+
+
+
+
+
+
+
+    def _weekday_style(self, *_):
+        try:
+            self.weekday_font_size = int(self.spin_weekday_size.value())
+            self.weekday_font_family = self.combo_weekday_font.currentText() or "Segoe UI"
+            self.weekday_bold = self.chk_weekday_bold.isChecked()
+            self.weekday_italic = self.chk_weekday_italic.isChecked()
+        except Exception:
+            pass
+        self._weekday_compose()
+
+    def _weekday_text_toggled(self, on):
+        self.weekday_text_active = bool(on)
+        try:
+            self.preview_compose.update()
+            for w in self.weekday_outputs.values():
+                w.update()
+        except Exception:
+            pass
+
+    def _weekday_text_changed(self):
+        try:
+            self.weekday_text_content = self.edit_weekday_text.toPlainText()
+        except Exception:
+            pass
+        if not getattr(self, "weekday_text_active", False):
+            # ativa automaticamente ao digitar
+            try:
+                self.chk_weekday_text.blockSignals(True)
+                self.chk_weekday_text.setChecked(True)
+                self.chk_weekday_text.blockSignals(False)
+                self.weekday_text_active = True
+            except Exception:
+                self.weekday_text_active = True
+        try:
+            self.preview_compose.update()
+            for w in self.weekday_outputs.values():
+                w.update()
+        except Exception:
+            pass
+
+    def _weekday_text_font_changed(self, v):
+        try:
+            self.weekday_text_font = max(16, min(300, int(v)))
+        except Exception:
+            pass
+        try:
+            self.preview_compose.update()
+            for w in self.weekday_outputs.values():
+                w.update()
+        except Exception:
+            pass
+
+    def _weekday_text_pick_color(self):
+        c = QColorDialog.getColor(QColor(self.weekday_text_color), self, "Cor do texto (Painel C)")
+        if c.isValid():
+            self.weekday_text_color = c.name()
+            try:
+                self.btn_weekday_text_color.setStyleSheet(
+                    f"background:{self.weekday_text_color}; color:#111; font-weight:800; padding:4px 10px;"
+                )
+            except Exception:
+                pass
+            try:
+                self.preview_compose.update()
+                for w in self.weekday_outputs.values():
+                    w.update()
+            except Exception:
+                pass
+
+    def _weekday_text_style_changed(self, *_):
+        try:
+            self.weekday_text_family = self.combo_weekday_text_font.currentText() or "Segoe UI"
+            self.weekday_text_bold = self.chk_weekday_text_bold.isChecked()
+            self.weekday_text_italic = self.chk_weekday_text_italic.isChecked()
+            self.weekday_text_underline = self.chk_weekday_text_underline.isChecked()
+            self.weekday_text_align = self.combo_weekday_text_align.currentData() or "center"
+        except Exception:
+            pass
+        try:
+            self.preview_compose.update()
+            for w in self.weekday_outputs.values():
+                w.update()
+        except Exception:
+            pass
+
+    def cycle_weekday_color(self):
+        self._color_idx_weekday = (self._color_idx_weekday + 1) % len(self.COLORS)
+        self.weekday_color = self.COLORS[self._color_idx_weekday]
+        self.btn_weekday_color.setStyleSheet(
+            f"background:{self.weekday_color}; color:#000; font-weight:700;"
+        )
+        self._weekday_style()
+
+    def pick_weekday_color(self):
+        col = QColorDialog.getColor(QColor(self.weekday_color), self, "Cor do dia")
+        if not col.isValid():
+            return
+        self.weekday_color = col.name()
+        self.btn_weekday_color.setStyleSheet(
+            f"background:{self.weekday_color}; color:#000; font-weight:700;"
+        )
+        self._weekday_style()
+
+    def project_weekday(self):
+        idxs = self._monitor_indices(self.combo_weekday_mon)
+        self.close_weekday()
+        for i in idxs:
+            w = WeekdayOutput(self)
+            w.set_blackout(self.weekday_blackout)
+            w.show_on_screen(i, fullscreen=True)
+            self.weekday_outputs[f"wd_{i}"] = w
+        self._set_pvw_status(f"TELÃO · dia da semana · monitor(es) {idxs}")
+        self._mark_proj_btn_active(getattr(self, "btn_proj_weekday", None))
+
+    def toggle_weekday_blackout(self, on):
+        self.weekday_blackout = bool(on)
+        for w in self.weekday_outputs.values():
+            try:
+                w.set_blackout(self.weekday_blackout)
+            except Exception:
+                pass
+        try:
+            self.btn_weekday_blackout.setText("Mostrar" if on else "Blackout")
+        except Exception:
+            pass
+
+    def close_weekday(self):
+        for w in list(self.weekday_outputs.values()):
+            try:
+                w.close()
+            except Exception:
+                pass
+        self.weekday_outputs.clear()
+        try:
+            self.btn_weekday_blackout.blockSignals(True)
+            self.btn_weekday_blackout.setChecked(False)
+            self.btn_weekday_blackout.setText("Blackout")
+            self.btn_weekday_blackout.blockSignals(False)
+            self.weekday_blackout = False
+        except Exception:
+            pass
+        try:
+            self._clear_proj_btn(getattr(self, "btn_proj_weekday", None))
+        except Exception:
+            pass
+
+    def _refresh_pvw_guides(self, *_):
+        try:
+            self.preview.update()
+        except Exception:
+            pass
+        try:
+            self.preview_compose.update()
+        except Exception:
+            pass
+
+    def mostrar_autor(self):
+        """Diálogo Sobre — texto completo sem corte."""
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Sobre — A Media Cronômetro")
+        dlg.setMinimumSize(440, 500)
+        dlg.resize(480, 540)
+        dlg.setStyleSheet("QDialog{background:#12081f;}")
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(10)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet("QScrollArea{background:transparent; border:none;}")
+        body = QWidget()
+        body.setStyleSheet("background:transparent;")
+        bl = QVBoxLayout(body)
+        bl.setSpacing(8)
+        lbl = QLabel(
+            "<h2 style='color:#ff8c00; margin:0;'>Alan Hércules Alves Ferreira</h2>"
+            "<p style='color:#b388ff;'><b>Autor / Proprietário</b><br>"
+            "A Media Presenter · Cronômetro &amp; Relógio · 2026</p>"
+            "<p style='color:#eee;'>Brasileiro<br>"
+            "Nascido em 10 de maio de 1980<br>"
+            "Niterói — RJ</p>"
+            "<p style='color:#ff8c00;'><b>Formação e atuação</b></p>"
+            "<ul style='color:#eee;'>"
+            "<li>Professor de Educação Digital</li>"
+            "<li>Professor de Matemática</li>"
+            "<li>Técnico de Áudio Visual</li>"
+            "<li>Tecnólogo em Redes de Computadores</li>"
+            "<li>Telecomunicação</li>"
+            "<li>Técnico em Informática</li>"
+            "</ul>"
+            "<p style='color:#eee;'>Instagram: <b style='color:#ff8c00;'>@alan.coruja</b><br>"
+            "TikTok: <b style='color:#ff8c00;'>@corujaxsoundentertainmen</b></p>"
+            "<hr style='border-color:#4a235a;'>"
+            "<p style='color:#C0C8D0;'>Produto comercializado sob valor simbólico "
+            "de apoio ao desenvolvedor.<br>Obrigado por contribuir com o projeto.</p>"
+        )
+        lbl.setTextFormat(Qt.RichText)
+        lbl.setWordWrap(True)
+        lbl.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        lbl.setStyleSheet("color:#eee; font-size:13px;")
+        bl.addWidget(lbl)
+        bl.addStretch(1)
+        scroll.setWidget(body)
+        lay.addWidget(scroll, 1)
+        btn = QPushButton("OK")
+        btn.setMinimumHeight(34)
+        btn.setStyleSheet(
+            "QPushButton{background:#4a235a; color:#ff8c00; border:1px solid #7b2cbf;"
+            " border-radius:6px; padding:6px 18px; font-weight:bold;}"
+            "QPushButton:hover{background:#5a336a;}"
+        )
+        btn.clicked.connect(dlg.accept)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(btn)
+        lay.addLayout(row)
+        dlg.exec()
+
+    def toggle_main_fullscreen(self):
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+
+    def _set_pvw_status(self, text):
+        try:
+            self.lbl_pvw_status.setText(str(text))
+        except Exception:
+            pass
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        try:
+            self._adapt_layout_to_size()
+        except Exception:
+            pass
+
+    def _apply_balanced_splitters(self):
+        """Abre controles + PVWs equilibrados, sem cortar painéis."""
+        try:
+            # Trava colapso e define handles
+            for name in ("_splitter", "_pvw_top_split", "_pvw_split"):
+                sp = getattr(self, name, None)
+                if sp is None:
+                    continue
+                sp.setChildrenCollapsible(False)
+                sp.setHandleWidth(8)
+
+            # Coluna esquerda | direita — exatamente meio a meio
+            if hasattr(self, "_splitter") and self._splitter is not None:
+                w0 = self._splitter.widget(0)
+                if w0 is not None:
+                    w0.setMinimumWidth(360)
+                    w0.setMaximumWidth(16777215)
+                total_w = max(800, self._splitter.width())
+                half = max(360, total_w // 2)
+                # garante 50/50 (diferença de 1 px se ímpar)
+                left_w = half
+                right_w = total_w - half
+                self._splitter.setSizes([left_w, right_w])
+                self._splitter.setStretchFactor(0, 1)
+                self._splitter.setStretchFactor(1, 1)
+
+            # Monitores A | B = 50/50
+            if hasattr(self, "_pvw_top_split") and self._pvw_top_split is not None:
+                total_tw = max(240, self._pvw_top_split.width())
+                half = max(120, total_tw // 2)
+                self._pvw_top_split.setSizes([half, half])
+                self._pvw_top_split.setStretchFactor(0, 1)
+                self._pvw_top_split.setStretchFactor(1, 1)
+
+            # Topo (A+B) 58% | Monitor C 42%
+            if hasattr(self, "_pvw_split") and self._pvw_split is not None:
+                total_h = max(280, self._pvw_split.height())
+                top_h = max(160, int(total_h * 0.58))
+                bot_h = max(120, total_h - top_h)
+                self._pvw_split.setSizes([top_h, bot_h])
+                self._pvw_split.setStretchFactor(0, 58)
+                self._pvw_split.setStretchFactor(1, 42)
+        except Exception:
+            pass
+
+        # PVWs sem teto artificial
+        for name in ("preview", "preview_capture", "preview_compose"):
+            try:
+                w = getattr(self, name, None)
+                if w is not None:
+                    w.setMaximumHeight(16777215)
+                    w.setMinimumHeight(100)
+                    w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            except Exception:
+                pass
+
+
+    def _adapt_layout_to_size(self):
+        """Ajusta dígitos conforme a janela (estilo limpo, só o número)."""
+        w = max(1, self.width())
+        h = max(1, self.height())
+        if h < 700 or w < 900:
+            dw, dh, fs, sep_h, sep_fs = 88, 104, 64, 104, 64
+        elif w < 1200:
+            dw, dh, fs, sep_h, sep_fs = 96, 112, 70, 112, 70
+        else:
+            dw, dh, fs, sep_h, sep_fs = 104, 120, 77, 120, 77
+        for dig in (
+            getattr(self, "dig_min_dez", None),
+            getattr(self, "dig_min_uni", None),
+            getattr(self, "dig_seg_dez", None),
+            getattr(self, "dig_seg_uni", None),
+        ):
+            if dig is None:
+                continue
+            try:
+                dig.applySize(dw, dh, fs)
+            except Exception:
+                dig.setFixedSize(dw, dh)
+        try:
+            sep = getattr(self, "_sep_colon", None)
+            if sep is not None:
+                sep.setFixedSize(max(12, dw // 3), sep_h)
+                col = getattr(self, "color_crono", "#00FFCC") or "#00FFCC"
+                sep.setStyleSheet(f"color:{col}; font: bold {sep_fs}px Consolas;")
+            if hasattr(self, "lbl_hour_h") and self.lbl_hour_h is not None:
+                self.lbl_hour_h.setFixedSize(max(22, dw // 3), dh)
+        except Exception:
+            pass
+
+    def _settings_path(self):
+        """settings.json: preferências do app (janela, idioma, preenchimento)."""
+        try:
+            d = _app_data_dir()
+            d.mkdir(parents=True, exist_ok=True)
+            return d / "settings.json"
+        except Exception:
+            return Path("settings.json")
+
+    def _save_settings(self, quiet=True):
+        """Salva geometria da janela e preferências do app em JSON."""
+        try:
+            import json
+            try:
+                geo = self.geometry()
+                maximized = bool(self.isMaximized())
+            except Exception:
+                geo, maximized = None, True
+            data = {
+                "version": APP_VERSION,
+                "saved_at": datetime.now().isoformat(timespec="seconds"),
+                "maximized": maximized,
+                "geometry": [int(geo.x()), int(geo.y()), int(geo.width()), int(geo.height())] if geo is not None else None,
+                "ui_lang": str(getattr(self, "ui_lang", "pt") or "pt"),
+                "output_fill_mode": str(getattr(self, "output_fill_mode", "fit") or "fit"),
+            }
+            self._settings_path().write_text(
+                json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            return True
+        except Exception as e:
+            try:
+                log_error("settings save", e)
+            except Exception:
+                pass
+            return False
+
+    def _load_settings(self):
+        """Restaura geometria/idioma/modo de preenchimento salvos (se válidos).
+        A geometria é limitada à área visível do monitor principal, para não
+        abrir fora da tela se o monitor mudou."""
+        self._restored_maximized = True
+        try:
+            import json
+            path = self._settings_path()
+            if not path.is_file():
+                return False
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return False
+            maximized = data.get("maximized", True)
+            self._restored_maximized = bool(maximized)
+            geo = data.get("geometry")
+            if (not maximized) and isinstance(geo, (list, tuple)) and len(geo) == 4:
+                try:
+                    x, y, w, h = (int(v) for v in geo)
+                    w = max(800, min(w, 3840))
+                    h = max(600, min(h, 2160))
+                    try:
+                        avail = QGuiApplication.primaryScreen().availableGeometry()
+                        x = max(avail.x() - w + 80, min(x, avail.x() + avail.width() - 80))
+                        y = max(avail.y(), min(y, avail.y() + avail.height() - 80))
+                    except Exception:
+                        pass
+                    self.setGeometry(x, y, w, h)
+                except Exception:
+                    pass
+            lang = str(data.get("ui_lang") or "").strip()
+            if lang in LANG_PACKS:
+                self.ui_lang = lang
+            mode = str(data.get("output_fill_mode") or "").strip()
+            if mode in ("fit", "fill", "stretch"):
+                self.output_fill_mode = mode
+            return True
+        except Exception as e:
+            try:
+                log_error("settings load", e)
+            except Exception:
+                pass
+            return False
+
+    def _scene_backup_path(self):
+        d = _app_data_dir()
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+        return d / "last_scene_backup.json"
+
+    def _collect_scene_state(self):
+        """Snapshot da cena atual (cronômetro, textos, posições, mídias, fila)."""
+        def _path(p):
+            try:
+                return str(p) if p else ""
+            except Exception:
+                return ""
+
+        state = {
+            "version": 1,
+            "saved_at": datetime.now().isoformat(timespec="seconds"),
+            "total_seconds": int(getattr(self, "total_seconds", 0) or 0),
+            "count_down": bool(getattr(self, "count_down", False)),
+            "show_crono": bool(getattr(self, "show_crono", True)),
+            "show_clock": bool(getattr(self, "show_clock", True)),
+            "color_crono": str(getattr(self, "color_crono", "#00FFCC")),
+            "color_clock": str(getattr(self, "color_clock", "#FFFFFF")),
+            "font_crono": int(getattr(self, "font_crono", 380) or 380),
+            "font_clock": int(getattr(self, "font_clock", 80) or 80),
+            "pos_crono": list(getattr(self, "pos_crono", (0.5, 0.48))),
+            "pos_clock": list(getattr(self, "pos_clock", (0.5, 0.72))),
+            "aviso_active": bool(getattr(self, "aviso_active", False)),
+            "aviso_text": str(getattr(self, "aviso_text", "") or ""),
+            "aviso_font": int(getattr(self, "aviso_font", 120) or 120),
+            "aviso_color": str(getattr(self, "aviso_color", "#FFEE88")),
+            "pos_aviso": list(getattr(self, "pos_aviso", (0.5, 0.88))),
+            "aviso_lang": str(getattr(self, "aviso_lang", "pt") or "pt"),
+            "ui_lang": str(getattr(self, "ui_lang", "pt") or "pt"),
+            "footer_cap_active": bool(getattr(self, "footer_cap_active", False)),
+            "footer_cap_text": str(getattr(self, "footer_cap_text", "") or ""),
+            "footer_cap_font": int(getattr(self, "footer_cap_font", 42) or 42),
+            "footer_cap_color": str(getattr(self, "footer_cap_color", "#FFFFFF")),
+            "pos_footer_cap": list(getattr(self, "pos_footer_cap", (0.5, 0.94))),
+            "footer_cap_lang": str(getattr(self, "footer_cap_lang", "pt") or "pt"),
+            "output_fill_mode": str(getattr(self, "output_fill_mode", "fit") or "fit"),
+            "cap_fill_mode": str(getattr(self, "cap_fill_mode", "fill") or "fill"),
+            "cap_volume": int(getattr(self, "cap_volume", 80) or 80),
+            "weekday_color": str(getattr(self, "weekday_color", "#FFCC66")),
+            "weekday_font_size": int(getattr(self, "weekday_font_size", 120) or 120),
+            "weekday_font_family": str(getattr(self, "weekday_font_family", "Segoe UI")),
+            "pos_weekday": list(getattr(self, "pos_weekday", (0.5, 0.42))),
+            "pos_weekday_date": list(getattr(self, "pos_weekday_date", (0.5, 0.58))),
+            "pos_weekday_time": list(getattr(self, "pos_weekday_time", (0.5, 0.72))),
+            "weekday_show_name": bool(getattr(self, "weekday_show_name", True)),
+            "weekday_show_date": bool(getattr(self, "weekday_show_date", False)),
+            "weekday_show_time": bool(getattr(self, "weekday_show_time", False)),
+            "weekday_date_size": int(getattr(self, "weekday_date_size", 56) or 56),
+            "weekday_time_size": int(getattr(self, "weekday_time_size", 64) or 64),
+            "weekday_text_active": bool(getattr(self, "weekday_text_active", False)),
+            "weekday_text_content": str(getattr(self, "weekday_text_content", "") or ""),
+            "weekday_text_font": int(getattr(self, "weekday_text_font", 48) or 48),
+            "weekday_text_color": str(getattr(self, "weekday_text_color", "#FFEE88")),
+            "pos_weekday_text": list(getattr(self, "pos_weekday_text", (0.5, 0.88))),
+            "weekday_text_family": str(getattr(self, "weekday_text_family", "Segoe UI")),
+            "weekday_text_bold": bool(getattr(self, "weekday_text_bold", True)),
+            "weekday_text_italic": bool(getattr(self, "weekday_text_italic", False)),
+            "weekday_text_underline": bool(getattr(self, "weekday_text_underline", False)),
+            "weekday_text_align": str(getattr(self, "weekday_text_align", "center") or "center"),
+            "cap_muted": bool(getattr(self, "cap_muted", False)),
+            "bg_color_a": str(getattr(self, "bg_color_a", "#000000") or "#000000"),
+            "bg_color_a_bottom": str(getattr(self, "bg_color_a_bottom", "#111111") or "#111111"),
+            "bg_dual_a": bool(getattr(self, "bg_dual_a", False)),
+            "bg_split_a": float(getattr(self, "bg_split_a", 0.72) or 0.72),
+            "bg_color_c": str(getattr(self, "bg_color_c", "#000000") or "#000000"),
+            "bg_color_c_bottom": str(getattr(self, "bg_color_c_bottom", "#111111") or "#111111"),
+            "bg_split_c": float(getattr(self, "bg_split_c", 0.72) or 0.72),
+            "bg_dual_c": bool(getattr(self, "bg_dual_c", False)),
+            "bg_image_c_path": _path(getattr(self, "bg_image_c_path", None)),
+        }
+        try:
+            cap = getattr(self, "capture", None)
+            if cap is not None:
+                state["bg_path"] = _path(getattr(cap, "bg_path", None))
+                state["bg_kind"] = str(getattr(cap, "bg_kind", "") or "")
+                state["bg_scale"] = float(getattr(cap, "bg_scale", 1.0) or 1.0)
+                state["bg_pos"] = list(getattr(cap, "bg_pos", (0.5, 0.5)))
+                state["vid_queue"] = [_path(p) for p in list(getattr(cap, "vid_queue", []) or [])]
+                state["vid_queue_index"] = int(getattr(cap, "vid_queue_index", 0) or 0)
+                state["vid_queue_mode"] = str(getattr(cap, "vid_queue_mode", "one") or "one")
+                state["vid2_path"] = _path(getattr(cap, "vid2_path", None))
+                state["vid2_scale"] = float(getattr(cap, "vid2_scale", 0.4) or 0.4)
+                state["vid2_pos"] = list(getattr(cap, "vid2_pos", (0.75, 0.75)))
+                state["slide_paths"] = [_path(p) for p in list(getattr(cap, "slide_paths", []) or [])]
+                state["media_scale"] = float(getattr(cap, "media_scale", 0.42) or 0.42)
+                state["media_pos"] = list(getattr(cap, "media_pos", (0.5, 0.5)))
+                state["cam_shape"] = str(getattr(cap, "cam_shape", "full") or "full")
+                state["bg_shape"] = str(getattr(cap, "bg_shape", "full") or "full")
+                state["vid2_shape"] = str(getattr(cap, "vid2_shape", "full") or "full")
+                state["overlay_crono"] = bool(getattr(cap, "overlay_crono", True))
+                state["overlay_clock"] = bool(getattr(cap, "overlay_clock", False))
+        except Exception:
+            pass
+        try:
+            # proporções dos splitters
+            if hasattr(self, "_splitter") and self._splitter is not None:
+                state["splitter_sizes"] = list(self._splitter.sizes())
+            if hasattr(self, "_pvw_top_split") and self._pvw_top_split is not None:
+                state["pvw_top_sizes"] = list(self._pvw_top_split.sizes())
+            if hasattr(self, "_pvw_split") and self._pvw_split is not None:
+                state["pvw_sizes"] = list(self._pvw_split.sizes())
+        except Exception:
+            pass
+        return state
+
+    def _save_scene_backup(self, quiet=True):
+        """Salva backup da última cena (para fechar de repente ou restaurar)."""
+        try:
+            import json
+            path = self._scene_backup_path()
+            state = self._collect_scene_state()
+            path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+            if not quiet:
+                try:
+                    self._set_pvw_status("Backup da cena salvo")
+                except Exception:
+                    pass
+            return True
+        except Exception as e:
+            print("[scene backup]", e)
+            try:
+                log_error("scene backup", e)
+            except Exception:
+                pass
+            return False
+
+    def _restore_scene_backup(self):
+        """Restaura a última cena salva (se existir)."""
+        try:
+            import json
+            path = self._scene_backup_path()
+            if not path.is_file():
+                return False
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return False
+
+            def _tup(v, default):
+                try:
+                    if isinstance(v, (list, tuple)) and len(v) >= 2:
+                        return (float(v[0]), float(v[1]))
+                except Exception:
+                    pass
+                return default
+
+            self.total_seconds = int(data.get("total_seconds", 0) or 0)
+            self.count_down = bool(data.get("count_down", False))
+            self.show_crono = bool(data.get("show_crono", True))
+            self.show_clock = bool(data.get("show_clock", True))
+            self.color_crono = str(data.get("color_crono", self.color_crono))
+            self.color_clock = str(data.get("color_clock", self.color_clock))
+            self.font_crono = int(data.get("font_crono", self.font_crono) or self.font_crono)
+            self.font_clock = int(data.get("font_clock", self.font_clock) or self.font_clock)
+            self.pos_crono = _tup(data.get("pos_crono"), self.pos_crono)
+            self.pos_clock = _tup(data.get("pos_clock"), self.pos_clock)
+            self.aviso_text = str(data.get("aviso_text", "") or "")
+            self.aviso_font = int(data.get("aviso_font", self.aviso_font) or self.aviso_font)
+            self.aviso_color = str(data.get("aviso_color", self.aviso_color))
+            self.pos_aviso = _tup(data.get("pos_aviso"), self.pos_aviso)
+            self.aviso_lang = str(data.get("aviso_lang", "pt") or "pt")
+            if data.get("aviso_active"):
+                try:
+                    self._set_aviso_active(True)
+                except Exception:
+                    self.aviso_active = True
+            self.footer_cap_text = str(data.get("footer_cap_text", "") or "")
+            self.footer_cap_font = int(data.get("footer_cap_font", self.footer_cap_font) or self.footer_cap_font)
+            self.footer_cap_color = str(data.get("footer_cap_color", self.footer_cap_color))
+            self.pos_footer_cap = _tup(data.get("pos_footer_cap"), self.pos_footer_cap)
+            self.footer_cap_lang = str(data.get("footer_cap_lang", "pt") or "pt")
+            self.footer_cap_active = bool(data.get("footer_cap_active", False))
+            self.output_fill_mode = str(data.get("output_fill_mode", "fit") or "fit")
+            self.cap_fill_mode = str(data.get("cap_fill_mode", "fill") or "fill")
+            self.cap_volume = int(data.get("cap_volume", 80) or 80)
+            self.weekday_color = str(data.get("weekday_color", self.weekday_color))
+            self.weekday_font_size = int(data.get("weekday_font_size", self.weekday_font_size) or self.weekday_font_size)
+            self.pos_weekday = _tup(data.get("pos_weekday"), self.pos_weekday)
+            self.pos_weekday_date = _tup(data.get("pos_weekday_date"), getattr(self, "pos_weekday_date", (0.5, 0.58)))
+            self.pos_weekday_time = _tup(data.get("pos_weekday_time"), getattr(self, "pos_weekday_time", (0.5, 0.72)))
+            self.weekday_show_name = bool(data.get("weekday_show_name", True))
+            self.weekday_show_date = bool(data.get("weekday_show_date", False))
+            self.weekday_show_time = bool(data.get("weekday_show_time", False))
+            self.weekday_date_size = int(data.get("weekday_date_size", getattr(self, "weekday_date_size", 56)) or 56)
+            self.weekday_time_size = int(data.get("weekday_time_size", getattr(self, "weekday_time_size", 64)) or 64)
+            self.weekday_text_active = bool(data.get("weekday_text_active", False))
+            self.weekday_text_content = str(data.get("weekday_text_content", "") or "")
+            self.weekday_text_font = int(data.get("weekday_text_font", getattr(self, "weekday_text_font", 48)) or 48)
+            self.weekday_text_color = str(data.get("weekday_text_color", getattr(self, "weekday_text_color", "#FFEE88")))
+            self.pos_weekday_text = _tup(data.get("pos_weekday_text"), getattr(self, "pos_weekday_text", (0.5, 0.88)))
+            self.weekday_text_family = str(data.get("weekday_text_family", getattr(self, "weekday_text_family", "Segoe UI")))
+            self.weekday_text_bold = bool(data.get("weekday_text_bold", True))
+            self.weekday_text_italic = bool(data.get("weekday_text_italic", False))
+            self.weekday_text_underline = bool(data.get("weekday_text_underline", False))
+            self.weekday_text_align = str(data.get("weekday_text_align", "center") or "center")
+            self.cap_muted = bool(data.get("cap_muted", False))
+            self.bg_color_a = str(data.get("bg_color_a", getattr(self, "bg_color_a", "#000000")) or "#000000")
+            self.bg_color_a_bottom = str(data.get("bg_color_a_bottom", getattr(self, "bg_color_a_bottom", "#111111")) or "#111111")
+            self.bg_dual_a = bool(data.get("bg_dual_a", False))
+            try:
+                self.bg_split_a = max(0.30, min(0.90, float(data.get("bg_split_a", 0.72) or 0.72)))
+            except Exception:
+                self.bg_split_a = 0.72
+            self.bg_color_c = str(data.get("bg_color_c", getattr(self, "bg_color_c", "#000000")) or "#000000")
+
+            try:
+                self.bg_color_c_bottom = str(data.get("bg_color_c_bottom", getattr(self, "bg_color_c_bottom", "#111111")) or "#111111")
+                self.bg_split_c = float(data.get("bg_split_c", getattr(self, "bg_split_c", 0.72)) or 0.72)
+                self.bg_dual_c = bool(data.get("bg_dual_c", False))
+                if hasattr(self, "chk_bg_dual_c"):
+                    self.chk_bg_dual_c.blockSignals(True)
+                    self.chk_bg_dual_c.setChecked(self.bg_dual_c)
+                    self.chk_bg_dual_c.blockSignals(False)
+                if hasattr(self, "spin_bg_split_c"):
+                    self.spin_bg_split_c.blockSignals(True)
+                    self.spin_bg_split_c.setValue(int(round(self.bg_split_c * 100)))
+                    self.spin_bg_split_c.blockSignals(False)
+                if hasattr(self, "btn_bg_color_c2"):
+                    self.btn_bg_color_c2.setStyleSheet(
+                        f"background:{self.bg_color_c_bottom}; color:#fff; font-weight:800; padding:4px 8px;"
+                    )
+            except Exception:
+                pass
+            try:
+                if hasattr(self, "btn_bg_color_a"):
+                    self.btn_bg_color_a.setStyleSheet(
+                        f"background:{self.bg_color_a}; color:#fff; font-weight:800; padding:4px 10px;"
+                    )
+                if hasattr(self, "btn_bg_color_a2"):
+                    self.btn_bg_color_a2.setStyleSheet(
+                        f"background:{self.bg_color_a_bottom}; color:#fff; font-weight:800; padding:4px 10px;"
+                    )
+                if hasattr(self, "chk_bg_dual_a"):
+                    self.chk_bg_dual_a.blockSignals(True)
+                    self.chk_bg_dual_a.setChecked(self.bg_dual_a)
+                    self.chk_bg_dual_a.blockSignals(False)
+                if hasattr(self, "spin_bg_split_a"):
+                    self.spin_bg_split_a.blockSignals(True)
+                    self.spin_bg_split_a.setValue(int(round(self.bg_split_a * 100)))
+                    self.spin_bg_split_a.blockSignals(False)
+                if hasattr(self, "btn_bg_color_c"):
+                    self.btn_bg_color_c.setStyleSheet(
+                        f"background:{self.bg_color_c}; color:#fff; font-weight:800; padding:4px 8px;"
+                    )
+            except Exception:
+                pass
+            # sincroniza checkboxes / spins do dia da semana
+            try:
+                if hasattr(self, "chk_weekday_name"):
+                    self.chk_weekday_name.blockSignals(True)
+                    self.chk_weekday_name.setChecked(self.weekday_show_name)
+                    self.chk_weekday_name.blockSignals(False)
+                if hasattr(self, "chk_weekday_date"):
+                    self.chk_weekday_date.blockSignals(True)
+                    self.chk_weekday_date.setChecked(self.weekday_show_date)
+                    self.chk_weekday_date.blockSignals(False)
+                if hasattr(self, "chk_weekday_time"):
+                    self.chk_weekday_time.blockSignals(True)
+                    self.chk_weekday_time.setChecked(self.weekday_show_time)
+                    self.chk_weekday_time.blockSignals(False)
+                if hasattr(self, "spin_weekday_date_size"):
+                    self.spin_weekday_date_size.blockSignals(True)
+                    self.spin_weekday_date_size.setValue(self.weekday_date_size)
+                    self.spin_weekday_date_size.blockSignals(False)
+                if hasattr(self, "spin_weekday_time_size"):
+                    self.spin_weekday_time_size.blockSignals(True)
+                    self.spin_weekday_time_size.setValue(self.weekday_time_size)
+                    self.spin_weekday_time_size.blockSignals(False)
+                if hasattr(self, "btn_cap_mute"):
+                    self.btn_cap_mute.blockSignals(True)
+                    self.btn_cap_mute.setChecked(self.cap_muted)
+                    self.btn_cap_mute.setText("🔇" if self.cap_muted else "🔊")
+                    self.btn_cap_mute.blockSignals(False)
+                if hasattr(self, "chk_weekday_text"):
+                    self.chk_weekday_text.blockSignals(True)
+                    self.chk_weekday_text.setChecked(self.weekday_text_active)
+                    self.chk_weekday_text.blockSignals(False)
+                if hasattr(self, "edit_weekday_text"):
+                    self.edit_weekday_text.blockSignals(True)
+                    self.edit_weekday_text.setPlainText(self.weekday_text_content)
+                    self.edit_weekday_text.blockSignals(False)
+                if hasattr(self, "spin_weekday_text_font"):
+                    self.spin_weekday_text_font.blockSignals(True)
+                    self.spin_weekday_text_font.setValue(self.weekday_text_font)
+                    self.spin_weekday_text_font.blockSignals(False)
+            except Exception:
+                pass
+
+            # UI text boxes
+            try:
+                if hasattr(self, "edit_aviso") and self.edit_aviso is not None:
+                    self.edit_aviso.blockSignals(True)
+                    self.edit_aviso.setPlainText(self.aviso_text)
+                    self.edit_aviso.blockSignals(False)
+            except Exception:
+                pass
+            try:
+                if hasattr(self, "edit_footer_cap") and self.edit_footer_cap is not None:
+                    self.edit_footer_cap.blockSignals(True)
+                    self.edit_footer_cap.setPlainText(self.footer_cap_text)
+                    self.edit_footer_cap.blockSignals(False)
+            except Exception:
+                pass
+            try:
+                self.atualizar_texto_cronometro()
+            except Exception:
+                pass
+
+            # captura / fila — caminhos + parâmetros de layout
+            try:
+                cap = getattr(self, "capture", None)
+                if cap is not None:
+                    q = [p for p in list(data.get("vid_queue") or []) if p and Path(p).is_file()]
+                    cap.vid_queue = q
+                    cap.vid_queue_index = max(0, min(len(q) - 1, int(data.get("vid_queue_index", 0) or 0))) if q else 0
+                    cap.vid_queue_mode = str(data.get("vid_queue_mode", "one") or "one")
+                    bg = data.get("bg_path") or ""
+                    if bg and Path(bg).is_file():
+                        cap.bg_path = bg
+                        cap.bg_kind = str(data.get("bg_kind", "video") or "video")
+                    try:
+                        cap.bg_scale = float(data.get("bg_scale", getattr(cap, "bg_scale", 1.0)) or 1.0)
+                        bp = data.get("bg_pos")
+                        if isinstance(bp, (list, tuple)) and len(bp) >= 2:
+                            cap.bg_pos = (float(bp[0]), float(bp[1]))
+                    except Exception:
+                        pass
+                    try:
+                        cap.vid2_scale = float(data.get("vid2_scale", getattr(cap, "vid2_scale", 0.4)) or 0.4)
+                        vp = data.get("vid2_pos")
+                        if isinstance(vp, (list, tuple)) and len(vp) >= 2:
+                            cap.vid2_pos = (float(vp[0]), float(vp[1]))
+                    except Exception:
+                        pass
+                    try:
+                        slides = [p for p in list(data.get("slide_paths") or []) if p and Path(p).is_file()]
+                        if slides:
+                            cap.slide_paths = slides
+                    except Exception:
+                        pass
+                    try:
+                        cap.media_scale = float(data.get("media_scale", getattr(cap, "media_scale", 0.42)) or 0.42)
+                        mp = data.get("media_pos")
+                        if isinstance(mp, (list, tuple)) and len(mp) >= 2:
+                            cap.media_pos = (float(mp[0]), float(mp[1]))
+                        cap.cam_shape = str(data.get("cam_shape", getattr(cap, "cam_shape", "full")) or "full")
+                        cap.bg_shape = "full"
+                        cap.vid2_shape = str(data.get("vid2_shape", getattr(cap, "vid2_shape", "full")) or "full")
+                        try:
+                            if hasattr(self, "combo_vid2_shape"):
+                                for i in range(self.combo_vid2_shape.count()):
+                                    if self.combo_vid2_shape.itemData(i) == cap.vid2_shape:
+                                        self.combo_vid2_shape.blockSignals(True)
+                                        self.combo_vid2_shape.setCurrentIndex(i)
+                                        self.combo_vid2_shape.blockSignals(False)
+                                        break
+                        except Exception:
+                            pass
+                        cap.overlay_crono = bool(data.get("overlay_crono", True))
+                        cap.overlay_clock = bool(data.get("overlay_clock", False))
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            # imagem de fundo do Painel C
+            try:
+                p_c = data.get("bg_image_c_path") or ""
+                if p_c and Path(p_c).is_file():
+                    img = QImage(p_c)
+                    if not img.isNull():
+                        if max(img.width(), img.height()) > 1920:
+                            img = img.scaled(1920, 1080, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+                        self.bg_image_c = img
+                        self.bg_image_c_path = p_c
+            except Exception:
+                pass
+
+            try:
+                self._update_vidq_total_label()
+            except Exception:
+                pass
+            # recarrega mídias de forma assíncrona (não trava a UI)
+            try:
+                QTimer.singleShot(120, lambda: self._reload_media_from_state(data))
+            except Exception:
+                try:
+                    self._reload_media_from_state(data)
+                except Exception:
+                    pass
+            try:
+                self.refresh_outputs()
+                self.preview.update()
+                self.preview_capture.update()
+                if hasattr(self, "preview_compose"):
+                    self.preview_compose.update()
+            except Exception:
+                pass
+            try:
+                self._set_pvw_status("Cena restaurada do backup")
+            except Exception:
+                pass
+            return True
+        except Exception as e:
+            print("[scene restore]", e)
+            return False
+
+    def _reload_media_from_state(self, data):
+        """Recarrega arquivos de mídia salvos no setup (leve, em passos)."""
+        if not isinstance(data, dict):
+            return
+        try:
+            bg = data.get("bg_path") or ""
+            kind = str(data.get("bg_kind", "") or "")
+            if bg and Path(bg).is_file():
+                low = Path(bg).suffix.lower()
+                if kind == "image" or low in (".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"):
+                    try:
+                        pix = QPixmap(bg)
+                        if not pix.isNull():
+                            try:
+                                pix = self._limit_pixmap(pix, 1920)
+                            except Exception:
+                                pass
+                            self.capture.image = pix
+                            self.capture.show_image = True
+                            self.capture.bg_kind = "image"
+                            self.capture.bg_path = bg
+                    except Exception:
+                        pass
+                elif kind == "gif" or low == ".gif":
+                    try:
+                        self.capture.bg_path = bg
+                        self.capture.bg_kind = "gif"
+                        # reutiliza loader de GIF se existir
+                        if hasattr(self, "_load_cap_gif"):
+                            self._load_cap_gif(bg)
+                    except Exception:
+                        pass
+                else:
+                    # vídeo — não bloqueia: agenda play depois
+                    try:
+                        self.capture.bg_path = bg
+                        self.capture.bg_kind = "video"
+                        QTimer.singleShot(50, lambda p=bg: self._open_bg_video_soft(p))
+                    except Exception:
+                        pass
+            vid2 = data.get("vid2_path") or ""
+            if vid2 and Path(vid2).is_file():
+                try:
+                    QTimer.singleShot(180, lambda p=vid2: self._open_media2_soft(p))
+                except Exception:
+                    pass
+            q = [p for p in list(data.get("vid_queue") or []) if p and Path(p).is_file()]
+            if q:
+                try:
+                    self.capture.vid_queue = q
+                    idx = max(0, min(len(q) - 1, int(data.get("vid_queue_index", 0) or 0)))
+                    self.capture.vid_queue_index = idx
+                    mode = str(data.get("vid_queue_mode", "one") or "one")
+                    self.capture.vid_queue_mode = mode
+                    try:
+                        if hasattr(self, "combo_vidq_mode"):
+                            for i in range(self.combo_vidq_mode.count()):
+                                if self.combo_vidq_mode.itemData(i) == mode:
+                                    self.combo_vidq_mode.setCurrentIndex(i)
+                                    break
+                    except Exception:
+                        pass
+                    self._vidq_refresh_label()
+                except Exception:
+                    pass
+            try:
+                self.preview_capture.update()
+            except Exception:
+                pass
+        except Exception as e:
+            print("[reload media]", e)
+
+    def _open_bg_video_soft(self, path):
+        """Abre vídeo de fundo sem travar (reusa pipeline se possível)."""
+        try:
+            if not path or not Path(path).is_file():
+                return
+            self._load_cap_video(path)
+        except Exception as e:
+            print("[open bg video soft]", e)
+
+    def _open_media2_soft(self, path):
+        """Abre mídia sobre (vídeo 2) de forma leve."""
+        try:
+            if not path or not Path(path).is_file():
+                return
+            low = Path(path).suffix.lower()
+            if low in (".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"):
+                pix = QPixmap(path)
+                if not pix.isNull():
+                    try:
+                        pix = self._limit_pixmap(pix, 1920)
+                    except Exception:
+                        pass
+                    self.capture.image2 = pix
+                    self.capture.show_image2 = True
+                    self.capture.vid2_path = path
+                    try:
+                        self.preview_capture.update()
+                    except Exception:
+                        pass
+                return
+            # vídeo 2 — usa o loader deferred existente
+            try:
+                self.capture.vid2_path = path
+                self.capture.show_image2 = True
+                self._pending_video2_path = path
+                QTimer.singleShot(40, lambda: self._load_cap_video2_deferred())
+            except Exception:
+                pass
+        except Exception as e:
+            print("[open media2 soft]", e)
+
+    def save_setup_dialog(self):
+        """Salva setup completo (estilo vMix) em arquivo .json escolhido pelo usuário."""
+        try:
+            default_dir = _app_data_dir() / "Setups"
+            default_dir.mkdir(parents=True, exist_ok=True)
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Salvar setup (cena completa)",
+                str(default_dir / "setup.json"),
+                "Setup A Media (*.json);;Todos (*.*)",
+            )
+            if not path:
+                return
+            if not str(path).lower().endswith(".json"):
+                path = str(path) + ".json"
+            state = self._collect_scene_state()
+            state["version"] = 2
+            state["kind"] = "a_media_setup"
+            import json
+            Path(path).write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+            # também atualiza o backup automático
+            try:
+                self._save_scene_backup(quiet=True)
+            except Exception:
+                pass
+            self._set_pvw_status(f"Setup salvo · {Path(path).name}")
+            QMessageBox.information(
+                self, "Setup salvo",
+                f"Setup salvo com sucesso:\n{path}\n\n"
+                "Inclui textos, posições, cores, fila e caminhos das mídias."
+            )
+        except Exception as e:
+            QMessageBox.warning(self, "Salvar setup", str(e))
+
+    def load_setup_dialog(self):
+        """Abre setup salvo e restaura estado + mídias."""
+        try:
+            default_dir = _app_data_dir() / "Setups"
+            try:
+                default_dir.mkdir(parents=True, exist_ok=True)
+            except Exception:
+                pass
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Abrir setup",
+                str(default_dir),
+                "Setup A Media (*.json);;Todos (*.*)",
+            )
+            if not path:
+                return
+            import json
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                QMessageBox.warning(self, "Abrir setup", "Arquivo inválido.")
+                return
+            # grava como backup atual e restaura pelo mesmo pipeline
+            try:
+                bp = self._scene_backup_path()
+                bp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            except Exception:
+                pass
+            ok = self._restore_scene_backup()
+            if ok:
+                self._set_pvw_status(f"Setup carregado · {Path(path).name}")
+            else:
+                QMessageBox.warning(self, "Abrir setup", "Não foi possível restaurar o setup.")
+        except Exception as e:
+            QMessageBox.warning(self, "Abrir setup", str(e))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        try:
+            # Equilibra painéis depois do maximize (várias passagens = DPI/1º paint)
+            QTimer.singleShot(0, self._apply_balanced_splitters)
+            QTimer.singleShot(30, self._adapt_layout_to_size)
+            QTimer.singleShot(50, self._apply_balanced_splitters)
+            QTimer.singleShot(150, self._apply_balanced_splitters)
+            QTimer.singleShot(400, self._apply_balanced_splitters)
+            QTimer.singleShot(800, self._apply_balanced_splitters)
+            QTimer.singleShot(1200, self._apply_balanced_splitters)
+        except Exception:
+            pass
+        # Restaura backup só uma vez por sessão, se ainda não houver cena carregada
+    def _maybe_offer_restore_scene(self):
+        """Se houver backup recente, pergunta se deseja restaurar a última cena."""
+        try:
+            path = self._scene_backup_path()
+            if not path.is_file():
+                return
+            # só oferece se backup tiver menos de 7 dias
+            age = time.time() - path.stat().st_mtime
+            if age > 7 * 24 * 3600:
+                return
+            import json
+            data = json.loads(path.read_text(encoding="utf-8"))
+            when = str((data or {}).get("saved_at", "") or "")
+            msg = "Foi encontrado um backup da última cena"
+            if when:
+                msg += f" ({when})"
+            msg += ".\n\nDeseja restaurar cronômetro, textos, posições e fila de vídeos?"
+            r = QMessageBox.question(
+                self,
+                "Restaurar última cena",
+                msg,
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes,
+            )
+            if r == QMessageBox.Yes:
+                self._restore_scene_backup()
+        except Exception as e:
+            print("[offer restore]", e)
+
+    def closeEvent(self, event):
+        # Confirmação antes de fechar
+        try:
+            if not getattr(self, "_force_quit", False):
+                r = QMessageBox.question(
+                    self,
+                    "Fechar o programa",
+                    "Tem certeza que deseja fechar o A Media Presenter?\n\n"
+                    "Um backup da cena atual será salvo automaticamente.",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
+                )
+                if r != QMessageBox.Yes:
+                    event.ignore()
+                    return
+        except Exception:
+            pass
+
+        # Backup da cena antes de desligar tudo
+        try:
+            self._save_scene_backup(quiet=True)
+        except Exception:
+            pass
+        try:
+            self._save_settings(quiet=True)
+        except Exception:
+            pass
+        try:
+            self._save_text_memories()
+        except Exception:
+            pass
+        # para timers primeiro (evita tick após widgets destruídos → freeze/crash)
+        for name in (
+            "_slide_timer", "_slide_fade_timer", "_studio_header_timer",
+            "_timeline_timer", "_scene_backup_timer", "_device_watch_timer",
+            "timer", "_timer", "tick",
+        ):
+            try:
+                t = getattr(self, name, None)
+                if t is not None:
+                    t.stop()
+            except Exception:
+                pass
+        try:
+            if getattr(self, "preview", None) is not None and hasattr(self.preview, "_timer"):
+                self.preview._timer.stop()
+        except Exception:
+            pass
+        try:
+            if getattr(self, "preview_capture", None) is not None and hasattr(self.preview_capture, "_timer"):
+                self.preview_capture._timer.stop()
+        except Exception:
+            pass
+        try:
+            self.capture.slide_running = False
+        except Exception:
+            pass
+        try:
+            self.running = False
+            self.running_cap = False
+        except Exception:
+            pass
+        try:
+            self.close_all_outputs()
+        except Exception:
+            pass
+        try:
+            self.close_weekday()
+        except Exception:
+            pass
+        try:
+            for w in list(getattr(self, "capture_outputs", {}).values()):
+                try:
+                    w.close()
+                except Exception:
+                    pass
+            if hasattr(self, "capture_outputs"):
+                self.capture_outputs.clear()
+        except Exception:
+            pass
+        try:
+            self._stop_cap_bg_media()
+        except Exception:
+            pass
+        try:
+            self._stop_cap_media2()
+        except Exception:
+            pass
+        try:
+            self.capture_stop_camera()
+        except Exception:
+            pass
+        event.accept()
+        try:
+            super().closeEvent(event)
+        except Exception:
+            pass
+
+
+def main():
+    try:
+        import os
+        os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
+        os.environ.setdefault("QT_AUTO_SCREEN_SCALE_FACTOR", "1")
+        # ao lado do .exe: cwd portátil (configs, setups, backups)
+        if getattr(sys, "frozen", False):
+            try:
+                os.chdir(str(Path(sys.executable).resolve().parent))
+            except Exception:
+                pass
+    except Exception:
+        pass
+    try:
+        QApplication.setHighDpiScaleFactorRoundingPolicy(
+            Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+        )
+    except Exception:
+        pass
+    app = QApplication(sys.argv)
+    app.setApplicationName("A Media Cronometro")
+    app.setOrganizationName("A Media Presenter")
+    try:
+        app.setFont(QFont("Segoe UI", 10))
+    except Exception:
+        app.setFont(QFont("Arial", 10))
+    try:
+        app.setStyleSheet(APP_CONTROL_QSS)
+    except Exception:
+        pass
+    # evita crash silencioso em slots Qt — agora também registra em arquivo
+    try:
+        def _excepthook(t, v, tb):
+            try:
+                import traceback
+                traceback.print_exception(t, v, tb)
+            except Exception:
+                pass
+            try:
+                log_error("excepthook", v)
+            except Exception:
+                pass
+        sys.excepthook = _excepthook
+    except Exception:
+        pass
+    w = CronometroApp()
+    try:
+        QTimer.singleShot(0, lambda: w._polish_spinboxes(w))
+    except Exception:
+        pass
+    try:
+        # respeita a geometria salva em settings.json (maximizado ou janela)
+        if getattr(w, "_restored_maximized", True):
+            w.showMaximized()
+        else:
+            w.show()
+    except Exception:
+        w.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
