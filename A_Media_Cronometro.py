@@ -14,6 +14,11 @@ from __future__ import annotations
 import sys
 from datetime import datetime
 import time
+import json
+import queue
+import socket
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 # ---------------------------------------------------------------------------
@@ -762,7 +767,10 @@ CANVAS_W, CANVAS_H = 1920, 1080
 # para os painéis não cortarem; geometria restaurada limitada à tela.
 # v1.2.1: pasta de dados do usuário no Linux quando instalado via .deb
 # (executável em /usr/bin não é gravável).
-APP_VERSION = "1.2.1"
+# v1.3.0: controle remoto pelo iPhone — o app serve uma página de controle
+# na rede local (Wi-Fi) em http://<IP-do-PC>:8765 para iniciar/pausar,
+# zerar, ajustar o tempo, blackout e o modo regressiva/progressiva.
+APP_VERSION = "1.3.0"
 
 
 def _app_data_dir():
@@ -2850,6 +2858,150 @@ class CaptureOutput(QWidget):
 
 
 
+# ---------------------------------------------------------------------------
+# Controle remoto pelo iPhone (v1.3.0) — servidor HTTP na rede local
+# ---------------------------------------------------------------------------
+# O app serve uma página de controle (celular) na mesma rede Wi-Fi e uma
+# API JSON. O iPhone abre http://<IP-do-computador>:8765 e controla o
+# cronômetro do desktop: iniciar/pausar, zerar, +/−1 min, tempos prontos,
+# blackout e modo regressiva/progressiva. Sem dependências externas
+# (só a biblioteca padrão do Python). Os comandos chegam numa fila e são
+# aplicados pela thread principal do Qt, para não tocar na interface
+# fora da thread certa.
+_REMOTE_HTML = '''<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>A Media — Controle Remoto</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; background: #000; color: #fff; font-family: -apple-system, 'Segoe UI', sans-serif; text-align: center; padding: 18px 16px 32px; }
+  h1 { font-size: 17px; font-weight: 700; color: #888; margin: 4px 0 2px; letter-spacing: 1px; text-transform: uppercase; }
+  #tempo { font-size: 92px; font-weight: 800; color: #00FFCC; line-height: 1.1; margin: 10px 0 2px; font-variant-numeric: tabular-nums; }
+  #status { font-size: 15px; color: #aaa; margin-bottom: 18px; }
+  #status b { color: #fff; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 520px; margin: 0 auto; }
+  button { font-size: 20px; font-weight: 700; color: #fff; background: #1c1c1e; border: 1px solid #333; border-radius: 14px; padding: 18px 8px; cursor: pointer; }
+  button:active { background: #333; }
+  button.big { grid-column: 1 / -1; background: #d83b01; border-color: #d83b01; font-size: 24px; padding: 20px 8px; }
+  button.big.paused { background: #0a7d4f; border-color: #0a7d4f; }
+  button.active { background: #0a5d8f; border-color: #0a5d8f; }
+  .label { grid-column: 1 / -1; text-align: left; color: #888; font-size: 13px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; margin-top: 10px; }
+  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; max-width: 520px; margin: 0 auto; }
+  .presets button { font-size: 18px; }
+  .foot { margin-top: 22px; color: #666; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>A Media &middot; Controle Remoto</h1>
+<div id="tempo">00:00</div>
+<div id="status">conectando&hellip;</div>
+<div class="grid">
+  <button id="btnPlay" class="big" onclick="send('toggle')">&#9654; Iniciar</button>
+  <button onclick="send('reset')">&#10227; Zerar</button>
+  <button onclick="send('blackout')" id="btnBlack">Blackout</button>
+  <button onclick="send('add', {seconds: 60})">+1 min</button>
+  <button onclick="send('sub', {seconds: 60})">&minus;1 min</button>
+</div>
+<div class="grid"><div class="label">Tempo pronto</div></div>
+<div class="presets">
+  <button onclick="send('preset', {minutes: 5})">5 min</button>
+  <button onclick="send('preset', {minutes: 10})">10 min</button>
+  <button onclick="send('preset', {minutes: 15})">15 min</button>
+  <button onclick="send('preset', {minutes: 30})">30 min</button>
+  <button onclick="send('preset', {minutes: 45})">45 min</button>
+  <button onclick="send('preset', {minutes: 60})">60 min</button>
+</div>
+<div class="grid"><div class="label">Modo</div>
+  <button id="btnDown" onclick="send('mode', {value: 'down'})">Regressiva</button>
+  <button id="btnUp" onclick="send('mode', {value: 'up'})">Progressiva</button>
+</div>
+<div class="foot">Conectado ao A Media Presenter na mesma rede Wi-Fi.</div>
+<script>
+  async function send(cmd, extra) {
+    try {
+      await fetch('/api/cmd', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(Object.assign({cmd: cmd}, extra || {}))});
+      refresh();
+    } catch (e) {}
+  }
+  async function refresh() {
+    try {
+      const r = await fetch('/api/state');
+      const s = await r.json();
+      document.getElementById('tempo').textContent = s.text || '00:00';
+      const st = document.getElementById('status');
+      st.innerHTML = '<b>' + (s.running ? 'Rodando' : 'Pausado') + '</b> &middot; ' + (s.count_down ? 'Regressiva' : 'Progressiva') + (s.blackout ? ' &middot; <b>BLACKOUT</b>' : '');
+      const bp = document.getElementById('btnPlay');
+      bp.textContent = s.running ? '\u23F8 Pausar' : '\u25B6 Iniciar';
+      bp.classList.toggle('paused', !s.running);
+      document.getElementById('btnBlack').classList.toggle('active', !!s.blackout);
+      document.getElementById('btnDown').classList.toggle('active', !!s.count_down);
+      document.getElementById('btnUp').classList.toggle('active', !s.count_down);
+    } catch (e) {
+      document.getElementById('status').textContent = 'sem conexão — verifique se está na mesma rede Wi-Fi';
+    }
+  }
+  setInterval(refresh, 500);
+  refresh();
+</script>
+</body>
+</html>
+'''
+
+
+class _RemoteHandler(BaseHTTPRequestHandler):
+    """Servidor do controle remoto (v1.3.0): página + API JSON na rede local."""
+
+    def log_message(self, *args):
+        pass
+
+    def _send_json(self, data, code=200):
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        app = getattr(self.server, "app", None)
+        if self.path in ("/", "/index.html"):
+            body = _REMOTE_HTML.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path == "/api/state":
+            if app is None:
+                self._send_json({"error": "app indisponível"}, 503)
+            else:
+                self._send_json(app._remote_state())
+        else:
+            self._send_json({"error": "não encontrado"}, 404)
+
+    def do_POST(self):
+        app = getattr(self.server, "app", None)
+        if self.path != "/api/cmd" or app is None:
+            self._send_json({"error": "não encontrado"}, 404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length) if length > 0 else b"{}"
+            cmd = json.loads(raw.decode("utf-8"))
+        except Exception:
+            self._send_json({"error": "comando inválido"}, 400)
+            return
+        try:
+            app._remote_cmd_queue.put(cmd)
+            self._send_json({"ok": True})
+        except Exception:
+            self._send_json({"error": "fila indisponível"}, 503)
+
+
 class CronometroApp(QMainWindow):
     COLORS = [
         "#00FFCC", "#FFFFFF", "#FFCC00", "#FF4444", "#66B2FF",
@@ -3085,6 +3237,12 @@ class CronometroApp(QMainWindow):
         except Exception:
             pass
 
+        # v1.3.0: controle remoto pelo iPhone (servidor na rede local).
+        try:
+            self._remote_start()
+        except Exception:
+            pass
+
     def _update_studio_header(self):
         """Atualiza o relógio da barra operacional sem alterar o relógio projetado."""
         try:
@@ -3097,6 +3255,164 @@ class CronometroApp(QMainWindow):
                 self.btn_studio_pause.setEnabled(running)
         except RuntimeError:
             pass
+
+    # -- Controle remoto pelo iPhone (v1.3.0) -------------------------------
+    def _remote_lan_ip(self):
+        """IP do computador na rede local (para abrir o controle no iPhone)."""
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                s.connect(("8.8.8.8", 80))
+                return s.getsockname()[0]
+            finally:
+                s.close()
+        except Exception:
+            pass
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except Exception:
+            return "127.0.0.1"
+
+    def _remote_start(self):
+        """Sobe o servidor do controle remoto (Wi-Fi/rede local)."""
+        self._remote_cmd_queue = queue.Queue()
+        self._remote_server = None
+        self._remote_port = None
+        self._remote_url = ""
+        try:
+            server = None
+            for port in (8765, 8766, 8767, 8768, 8769):
+                try:
+                    server = ThreadingHTTPServer(("0.0.0.0", port), _RemoteHandler)
+                    server.daemon_threads = True
+                    server.app = self
+                    break
+                except OSError:
+                    server = None
+                    continue
+            if server is None:
+                return
+            self._remote_server = server
+            self._remote_port = port
+            t = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True
+            )
+            t.start()
+            ip = self._remote_lan_ip()
+            self._remote_url = f"http://{ip}:{port}"
+            try:
+                self.statusBar().showMessage(
+                    f"Controle remoto (iPhone): {self._remote_url}"
+                )
+            except Exception:
+                pass
+            self._remote_timer = QTimer(self)
+            self._remote_timer.setInterval(100)
+            self._remote_timer.timeout.connect(self._remote_drain_queue)
+            self._remote_timer.start()
+        except Exception as e:
+            try:
+                log_error("remote start", e)
+            except Exception:
+                pass
+
+    def _remote_stop(self):
+        try:
+            t = getattr(self, "_remote_timer", None)
+            if t is not None:
+                t.stop()
+        except Exception:
+            pass
+        try:
+            server = getattr(self, "_remote_server", None)
+            if server is not None:
+                server.shutdown()
+                server.server_close()
+                self._remote_server = None
+        except Exception:
+            pass
+
+    def _remote_drain_queue(self):
+        """Aplica, na thread do Qt, os comandos que chegaram do iPhone."""
+        q = getattr(self, "_remote_cmd_queue", None)
+        if q is None:
+            return
+        while True:
+            try:
+                cmd = q.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                self._remote_apply_cmd(cmd)
+            except Exception as e:
+                try:
+                    log_error("remote cmd", e, text=str(cmd))
+                except Exception:
+                    pass
+
+    def _remote_apply_cmd(self, cmd):
+        if not isinstance(cmd, dict):
+            return
+        action = str(cmd.get("cmd") or "").strip().lower()
+        if action == "toggle":
+            self.toggle_play()
+        elif action == "reset":
+            self.reset()
+        elif action == "blackout":
+            self.toggle_blackout(not bool(getattr(self, "_blackout", False)))
+        elif action == "preset":
+            minutes = max(0, min(599, int(cmd.get("minutes", 0) or 0)))
+            try:
+                self.spin_min.setValue(minutes)
+                self.spin_sec.setValue(0)
+            except Exception:
+                pass
+            self.apply_preset_time()
+        elif action in ("add", "sub"):
+            delta = int(cmd.get("seconds", 60) or 60)
+            if action == "sub":
+                delta = -delta
+            self.total_seconds = max(
+                0, float(getattr(self, "total_seconds", 0) or 0) + delta
+            )
+            self.atualizar_texto_cronometro()
+            self.refresh_outputs()
+        elif action == "mode":
+            down = str(cmd.get("value") or "").strip().lower() in (
+                "down", "regressiva", "countdown", "true", "1",
+            )
+            try:
+                self.chk_countdown.setChecked(down)
+            except Exception:
+                pass
+            try:
+                self._flags()
+            except Exception:
+                self.count_down = down
+                self.refresh_outputs()
+        elif action == "set":
+            minutes = max(0, min(599, int(cmd.get("minutes", 0) or 0)))
+            seconds = max(0, min(59, int(cmd.get("seconds", 0) or 0)))
+            try:
+                self.spin_min.setValue(minutes)
+                self.spin_sec.setValue(seconds)
+            except Exception:
+                pass
+            self.apply_preset_time()
+
+    def _remote_state(self):
+        try:
+            text = self.crono_text()
+        except Exception:
+            text = "00:00"
+        return {
+            "version": APP_VERSION,
+            "running": bool(getattr(self, "running", False)),
+            "count_down": bool(getattr(self, "count_down", False)),
+            "total_seconds": int(getattr(self, "total_seconds", 0) or 0),
+            "text": text,
+            "blackout": bool(getattr(self, "_blackout", False)),
+        }
 
     def crono_text(self):
         sec = max(0, int(self.total_seconds))
@@ -12289,11 +12605,16 @@ class CronometroApp(QMainWindow):
             self._save_text_memories()
         except Exception:
             pass
+        # v1.3.0: desliga o servidor do controle remoto.
+        try:
+            self._remote_stop()
+        except Exception:
+            pass
         # para timers primeiro (evita tick após widgets destruídos → freeze/crash)
         for name in (
             "_slide_timer", "_slide_fade_timer", "_studio_header_timer",
             "_timeline_timer", "_scene_backup_timer", "_device_watch_timer",
-            "timer", "_timer", "tick",
+            "_remote_timer", "timer", "_timer", "tick",
         ):
             try:
                 t = getattr(self, name, None)
