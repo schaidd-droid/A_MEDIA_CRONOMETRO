@@ -29,8 +29,39 @@ jobs:
       - name: Compactar o executável
         run: zip -j A_Media_Cronometro_linux.zip dist/A_Media_Cronometro
 
-      - name: Publicar o zip como artefato
+      - name: Montar pacote .deb (clicar e instalar)
+        run: |
+          PKG=A_Media_Cronometro_linux
+          mkdir -p $PKG/DEBIAN $PKG/usr/bin $PKG/usr/share/applications
+          cp dist/A_Media_Cronometro $PKG/usr/bin/A_Media_Cronometro
+          chmod 755 $PKG/usr/bin/A_Media_Cronometro
+          cat > $PKG/DEBIAN/control <<'EOF'
+          Package: a-media-cronometro
+          Version: 1.2.1
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Maintainer: Alan Ferreira <schaid@hotmail.com>
+          Description: A Media Presenter — Cronometro & Relogio
+           Cronometro e relogio para apresentacao com pre-visualizacao,
+           captura de camera/placa 1920x1080 e avisos.
+          EOF
+          cat > $PKG/usr/share/applications/a-media-cronometro.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=A Media Cronometro
+          Comment=Cronometro e relogio para apresentacao
+          Exec=/usr/bin/A_Media_Cronometro
+          Icon=applications-multimedia
+          Terminal=false
+          Categories=AudioVideo;Utility;
+          EOF
+          dpkg-deb --build $PKG
+
+      - name: Publicar os arquivos como artefatos
         uses: actions/upload-artifact@v4
         with:
           name: A_Media_Cronometro_linux
-          path: A_Media_Cronometro_linux.zip
+          path: |
+            A_Media_Cronometro_linux.zip
+            A_Media_Cronometro_linux.deb
