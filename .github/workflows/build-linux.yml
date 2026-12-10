@@ -1,0 +1,36 @@
+# Gera o executável Linux na nuvem, sem precisar compilar localmente.
+# Como usar:
+#   1. No GitHub, vá em Actions > "Build Linux app" > Run workflow
+#      (ou faça push de uma alteração no .py que o build inicia sozinho)
+#   2. Baixe o artefato "A_Media_Cronometro_linux" (um .zip com o binário)
+name: Build Linux app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependências
+        run: pip install -r requirements.txt PyInstaller
+
+      - name: Compilar com PyInstaller
+        run: python -m PyInstaller --noconfirm --onefile --windowed --name "A_Media_Cronometro" A_Media_Cronometro.py
+
+      - name: Compactar o executável
+        run: zip -j A_Media_Cronometro_linux.zip dist/A_Media_Cronometro
+
+      - name: Publicar o zip como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: A_Media_Cronometro_linux
+          path: A_Media_Cronometro_linux.zip
