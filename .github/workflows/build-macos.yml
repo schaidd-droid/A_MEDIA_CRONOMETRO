@@ -29,6 +29,9 @@ jobs:
 
       # Sem estas descrições no Info.plist o macOS bloqueia a câmera e o
       # microfone do aplicativo (a captura não aparece no Monitor B).
+      # Depois de editar o Info.plist é OBRIGATÓRIO reassinar o .app
+      # (assinatura ad-hoc): sem isso o selo da assinatura quebra e o
+      # macOS diz que o aplicativo "está danificado".
       - name: Permissões de câmera e microfone no .app
         run: |
           PLIST="dist/A_Media_Cronometro.app/Contents/Info.plist"
@@ -36,6 +39,7 @@ jobs:
             || /usr/libexec/PlistBuddy -c "Set :NSCameraUsageDescription 'A Media Presenter usa a câmera/placa de captura para mostrar a imagem no Monitor B.'" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'A Media Presenter usa a entrada de áudio da captura.'" "$PLIST" \
             || /usr/libexec/PlistBuddy -c "Set :NSMicrophoneUsageDescription 'A Media Presenter usa a entrada de áudio da captura.'" "$PLIST"
+          codesign --force --deep --sign - "dist/A_Media_Cronometro.app"
 
       - name: Compactar o .app
         run: ditto -c -k --sequesterRsrc --keepParent dist/A_Media_Cronometro.app A_Media_Cronometro_mac.zip
