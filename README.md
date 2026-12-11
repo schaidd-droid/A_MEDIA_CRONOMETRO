@@ -15,6 +15,18 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Melhorias da v1.3.7 (sobre a v1.3.6)
+
+1. **Logo no topo (Mac)** — a imagem do logo (`a_media_presenter_logo.png`)
+   agora vai embutida no aplicativo do Mac e aparece no topo da coluna de
+   controles, como na versão Windows. Antes, sem o arquivo ao lado do
+   programa, o Mac mostrava só o texto “A Media Presenter”.
+2. **Ícone do aplicativo (Mac)** — o `.app` agora tem o ícone do programa
+   (`logo.icns`, gerado a partir do logo), então o atalho no Finder/Dock
+   mostra o logo em vez do ícone genérico.
+3. **Migração** — quem vem de versão anterior à 1.3.7 abre maximizado uma
+   vez; depois o programa respeita o tamanho que o usuário deixar.
+
 ## Melhorias da v1.3.6 (sobre a v1.3.5)
 
 1. **Correção do pedido de permissão de câmera (Mac)** — a chamada de

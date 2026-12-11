@@ -773,7 +773,7 @@ CANVAS_W, CANVAS_H = 1920, 1080
 # v1.3.1: layout responsivo no Mac — janela de 50% de verdade, dígitos e
 # fileiras de controles se ajustam à largura do painel (sem cortar nem
 # sobrepor controles e monitores); migração única da geometria antiga.
-APP_VERSION = "1.3.6"
+APP_VERSION = "1.3.7"
 
 
 def _app_data_dir():
@@ -12188,7 +12188,7 @@ class CronometroApp(QMainWindow):
             skip_geo = False
             if sys.platform == "darwin":
                 try:
-                    if str(data.get("version") or "") < "1.3.6":
+                    if str(data.get("version") or "") < "1.3.7":
                         maximized = True
                         skip_geo = True
                 except Exception:
