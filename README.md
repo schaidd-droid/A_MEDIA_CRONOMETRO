@@ -15,6 +15,18 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Melhorias da v1.3.6 (sobre a v1.3.5)
+
+1. **Correção do pedido de permissão de câmera (Mac)** — a chamada de
+   permissão do Qt no PySide6 exige três argumentos
+   (`requestPermission(permissão, contexto, retorno)`); com dois, ela
+   levantava erro e o macOS nunca mostrava o pedido, então a captura
+   abria sem imagem. O diagnóstico da v1.3.5 mostrou o erro exato na
+   barra de status. Agora o pedido é feito do jeito certo e o Mac
+   mostra “Permitir” ao chamar a câmera.
+2. **Migração** — quem vem de versão anterior à 1.3.6 abre maximizado uma
+   vez; depois o programa respeita o tamanho que o usuário deixar.
+
 ## Melhorias da v1.3.5 (sobre a v1.3.4)
 
 1. **Identidade própria do aplicativo no Mac** — a build agora usa um

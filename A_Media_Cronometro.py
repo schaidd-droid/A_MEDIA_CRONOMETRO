@@ -773,7 +773,7 @@ CANVAS_W, CANVAS_H = 1920, 1080
 # v1.3.1: layout responsivo no Mac — janela de 50% de verdade, dígitos e
 # fileiras de controles se ajustam à largura do painel (sem cortar nem
 # sobrepor controles e monitores); migração única da geometria antiga.
-APP_VERSION = "1.3.5"
+APP_VERSION = "1.3.6"
 
 
 def _app_data_dir():
@@ -6999,7 +6999,13 @@ class CronometroApp(QMainWindow):
                     except Exception as e:
                         log_error("cam-permission-callback", e)
                         self._capture_start_camera_now()
-                app.requestPermission(permission, _after_permission)
+                # PySide6: requestPermission(permission, context, callback)
+                # — com 2 argumentos levanta TypeError e o Mac nunca
+                # mostra o pedido de permissão.
+                try:
+                    app.requestPermission(permission, self, _after_permission)
+                except TypeError:
+                    app.requestPermission(permission, _after_permission)
                 return
         except Exception as e:
             self._cam_perm_status = f"erro: {e}"
@@ -12182,7 +12188,7 @@ class CronometroApp(QMainWindow):
             skip_geo = False
             if sys.platform == "darwin":
                 try:
-                    if str(data.get("version") or "") < "1.3.5":
+                    if str(data.get("version") or "") < "1.3.6":
                         maximized = True
                         skip_geo = True
                 except Exception:
