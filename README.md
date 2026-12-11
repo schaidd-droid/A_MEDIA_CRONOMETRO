@@ -1,0 +1,206 @@
+# A Media Cronômetro — versão melhorada v1.2.0
+
+Cronômetro e relógio para apresentação (telão / projeção), com pré-visualização
+(PVW), captura de câmera/placa 1920×1080, textos de aviso, dia da semana e
+tradução de avisos em 7 idiomas.
+
+## O que há neste pacote
+
+- `A_Media_Cronometro` — executável **Linux** compilado (este computador é
+  Linux; o binário **não** é um .exe de Windows — ver "Versão para Windows").
+- `A_Media_Cronometro.py` — código-fonte melhorado (v1.2.0).
+- `A_Media_Cronometro.original.py` — código original, sem alterações, para referência.
+- `requirements.txt` — dependências Python.
+- `build_windows.bat` — script para gerar o .exe (rodar num Windows).
+- `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
+- Este `README.md`.
+
+## Melhorias da v1.3.3 (sobre a v1.3.2)
+
+1. **Câmera automática** — ao escolher a câmera/placa na lista, a captura
+   começa sozinha e aparece no Monitor B, sem precisar clicar no botão
+   “▶ Câmera” (o botão continua existindo para reiniciar a captura).
+   A lista de câmeras agora preserva a seleção ao recarregar (hot-plug);
+   antes ela voltava para a primeira câmera e a captura podia abrir o
+   dispositivo errado.
+2. **Permissão de câmera no Mac** — a build do Mac agora declara o uso de
+   câmera e microfone no `Info.plist` do `.app`
+   (`NSCameraUsageDescription`/`NSMicrophoneUsageDescription`). Sem isso o
+   macOS bloqueava a captura e a câmera não aparecia no Monitor B. Na
+   primeira chamada da câmera, o Mac pede a autorização do usuário.
+3. **Botão universal de saídas** — novo botão **▶ ABRIR SAÍDAS** na barra
+   superior, ao lado do **■ FECHAR SAÍDAS**: um clique projeta tudo de uma
+   vez (cronômetro+relógio juntos, dia da semana e captura), cada saída no
+   monitor roteado na sua seção.
+4. **Migração** — quem vem de versão anterior à 1.3.3 abre maximizado uma
+   vez; depois o programa respeita o tamanho que o usuário deixar.
+
+## Melhorias da v1.3.2 (sobre a v1.3.1)
+
+1. **Corrige o corte dos controles no Mac em tela cheia** — na v1.3.1, ao
+   maximizar a janela, os campos de número (spins) eram restaurados com
+   640 px de largura por engano, e o painel de controles ficava com 1377 px
+   de largura dentro de um espaço de ~685 px: os monitores cortavam os
+   controles, o logo aparecia só como “A Med” e só dois dígitos do
+   cronômetro ficavam visíveis. Agora a largura dos campos é sempre a
+   polida (78/88 px), em qualquer tamanho de janela.
+2. **Migração** — quem vem de versão anterior à 1.3.2 abre maximizado uma
+   vez; depois o programa respeita o tamanho que o usuário deixar.
+
+## Melhorias da v1.3.1 (sobre a v1.3.0)
+
+1. **Abre em tela cheia (maximizado) no Mac** — antes abria numa janela de
+   50% que parecia minimizada; agora ocupa a tela toda na abertura, como no
+   Windows e no Linux. Quem vem de versão anterior abre maximizado uma vez;
+   depois o programa respeita o tamanho que o usuário deixar.
+2. **Layout responsivo** — os dígitos do cronômetro e da captura passam a
+   ser dimensionados pela largura real do painel de controles, e as fileiras
+   mais largas (captura, fila de vídeos, botões de saída, aviso, texto do
+   Painel C e timeline) foram divididas em duas ou três linhas — nada mais
+   corta nem sobrepõe nada, em qualquer tamanho de janela. Em janelas
+   estreitas os campos de número e as listas também encolhem
+   automaticamente. Os painéis continuam lado a lado, 50/50, dentro da
+   janela.
+
+## Melhorias da v1.3.0 (sobre a v1.2.1)
+
+1. **Controle remoto pelo iPhone** — o programa agora serve uma página de
+   controle na rede local (Wi-Fi). Com o programa aberto no computador, o
+   endereço aparece na barra inferior da janela, algo como
+   `http://192.168.0.10:8765`: é só abrir esse endereço no Safari do iPhone
+   (na mesma rede Wi-Fi) e controlar o cronômetro do desktop — iniciar,
+   pausar, zerar, +1/−1 min, tempos prontos (5 a 60 min), blackout e o modo
+   regressiva/progressiva. A página mostra o tempo ao vivo. Na primeira vez,
+   o Mac ou o Windows pode pedir permissão para o programa receber conexões
+   na rede local: é só permitir. O controle só funciona na mesma rede
+   Wi-Fi do computador (não é pela internet).
+
+## Melhorias da v1.2.1 (sobre a v1.2.0)
+
+1. **Instalação no Linux com um clique** — o build do Linux agora gera também
+   um pacote `.deb`: é só clicar duas vezes nele que o sistema instala o
+   programa e ele aparece no menu de aplicativos, com a mesma facilidade do
+   `.app` no Mac. O `.zip` com o binário continua disponível como alternativa.
+2. **Pasta de dados do usuário no Linux** — quando instalado via `.deb`, o
+   executável fica em `/usr/bin` (só de leitura); as configurações e o log
+   passam a ficar em `~/.local/share/A_Media_Presenter`, para tudo continuar
+   funcionando sem permissão de administrador.
+
+## Melhorias da v1.2.0 (sobre a v1.1.0)
+
+1. **Abertura no Mac em janela** — no macOS o programa agora abre em janela
+   com ~50% da largura da tela e 80% da altura, com os controles e os painéis
+   lado a lado 50/50, sem cortar nada. Antes ele abria maximizado e os painéis
+   podiam ficar cortados em telas menores. No Windows/Linux continua abrindo
+   maximizado como antes. Quem já tinha o app maximizado no Mac passa a abrir
+   em janela uma vez; depois o programa respeita a escolha do usuário.
+2. **Janela restaurada limitada à tela** — a geometria salva nunca mais abre
+   maior que a área visível do monitor (antes, uma geometria salva num monitor
+   grande podia abrir cortada num Mac menor).
+3. **Divisória 50/50 com a largura real** — o equilíbrio dos painéis agora usa
+   a largura real da janela, sem um piso fixo que estourava janelas menores.
+
+## Melhorias da v1.1.0 (sobre a versão original)
+
+1. **Log de erros em arquivo** — erros inesperados agora são gravados em
+   `A_Media_Presenter_Data/app_errors.log`, ao lado do executável, com data e
+   hora (o arquivo é aparado automaticamente em ~200 KB). Antes os erros só
+   apareciam no console e se perdiam.
+2. **Configurações salvas em JSON** — ao fechar, o programa salva
+   `A_Media_Presenter_Data/settings.json` com o tamanho/posição da janela,
+   se estava maximizado, o idioma e o modo de preenchimento da saída. Na
+   próxima abertura, tudo é restaurado (a posição é limitada à área visível
+   do monitor, para a janela não abrir fora da tela se o monitor mudou).
+3. **Versão no título** — a janela principal agora mostra `v1.1.0`, para
+   saber de imediato qual versão está rodando.
+4. **Compatibilidade com macOS** — no Mac em formato .app, os dados
+   (configurações, backups e log) passam a ficar em
+   `~/Library/Application Support/A_Media_Presenter`, pois o pacote .app pode
+   estar em local só de leitura. No Windows e no Linux nada mudou.
+5. **Verificado, sem mudança necessária** — a tradução online já roda numa
+   thread separada e com timeout curto (3 s), então uma falha de rede não
+   trava a interface; a abertura da câmera já trata câmera ausente com
+   mensagem; o backup automático da cena a cada 30 s já existia e foi mantido.
+
+Nada do comportamento original foi alterado: mesmos botões, atalhos e telas.
+
+## Como rodar no Linux
+
+1. Descompacte este zip.
+2. Dê permissão de execução (só na primeira vez):
+   `chmod +x A_Media_Cronometro`
+3. Rode: `./A_Media_Cronometro`
+   (ou clique duas vezes no arquivo no gerenciador de arquivos).
+
+Também é possível rodar direto do código-fonte:
+`python3 A_Media_Cronometro.py` (precisa de Python 3.12 e `pip install PySide6`).
+
+Em Linux, o programa usa as bibliotecas gráficas do sistema (Mesa/libEGL),
+presentes na maioria das distribuições com interface gráfica.
+
+Na primeira execução é criada a pasta `A_Media_Presenter_Data` ao lado do
+executável, com as configurações, o backup da última cena e o log de erros.
+
+## Versão para Windows (.exe)
+
+O PyInstaller **só compila para o sistema onde ele roda**. Como este pacote
+foi gerado num Linux, não foi possível gerar o .exe aqui. O pacote já inclui
+o script `build_windows.bat` para gerar no Windows:
+
+1. Instale o Python 3.12 (https://www.python.org/downloads/windows/) e
+   marque a opção "Add Python to PATH" durante a instalação.
+2. Copie para o Windows: `A_Media_Cronometro.py`, `requirements.txt` e
+   `build_windows.bat` (todos na mesma pasta).
+3. Clique duas vezes em `build_windows.bat` (ou rode no Prompt de Comando).
+   O script instala as dependências e compila sozinho.
+4. O .exe fica em `dist\A_Media_Cronometro.exe`.
+
+Se preferir compilar manualmente, o comando é o mesmo:
+`python -m PyInstaller --noconfirm --onefile --windowed --name "A_Media_Cronometro" A_Media_Cronometro.py`
+
+## Versão para Mac (.app)
+
+Também não foi possível gerar o .app nesta máquina Linux — o PyInstaller só
+compila para o sistema onde roda. O pacote já inclui tudo para gerar no Mac:
+
+1. Num Mac, instale o Python 3.12 (https://www.python.org/downloads/macos/).
+2. Copie para o Mac: `A_Media_Cronometro.py`, `requirements.txt` e
+   `build_mac.sh` (todos na mesma pasta).
+3. No Terminal, na pasta dos arquivos:
+   `chmod +x build_mac.sh`
+   `./build_mac.sh`
+   O script instala as dependências e compila sozinho. O aplicativo fica em
+   `dist/A_Media_Cronometro.app`.
+4. Para distribuir, comprima a pasta `.app` em .zip antes de enviar.
+
+Também dá para rodar direto do código-fonte no Mac, sem compilar:
+`pip3 install PySide6` e depois `python3 A_Media_Cronometro.py`.
+
+Observações do Mac:
+- As fontes "Segoe UI" não existem no macOS; o sistema substitui
+  automaticamente por uma fonte equivalente — nada quebra.
+- Na primeira vez que usar a câmera/placa de captura, o macOS pede permissão.
+  Se a câmera não abrir, gere o app com um arquivo Info.plist contendo a
+  chave `NSCameraUsageDescription` (descrição do uso da câmera) e recompile.
+- Os dados do app ficam em
+  `~/Library/Application Support/A_Media_Presenter`.
+
+## Versão para iPhone (iOS) — não é possível com este código
+
+Este programa usa PySide6/Qt, com captura de câmera/placa, saídas externas
+para telão e janelas de projeção — recursos que não existem no iPhone, e o
+PySide6 não tem versão para iOS. Não há como compilar este código para
+iPhone, nem com PyInstaller nem com outra ferramenta de empacotamento.
+
+Uma versão para iPhone teria que ser um aplicativo novo, feito do zero em
+outra tecnologia (por exemplo, Swift/SwiftUI nativo, ou Flutter), com um
+escopo menor — por exemplo, só o cronômetro e o relógio, sem captura de
+câmera nem saída para telão. Se quiser, dá para pensar nesse app separado
+depois, como um projeto à parte.
+
+## Suporte
+
+Dúvidas ou erros: envie o arquivo
+`A_Media_Presenter_Data/app_errors.log` (ou, no Mac,
+`~/Library/Application Support/A_Media_Presenter/app_errors.log`) junto com
+a descrição do que aconteceu.

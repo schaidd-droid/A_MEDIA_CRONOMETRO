@@ -773,7 +773,7 @@ CANVAS_W, CANVAS_H = 1920, 1080
 # v1.3.1: layout responsivo no Mac — janela de 50% de verdade, dígitos e
 # fileiras de controles se ajustam à largura do painel (sem cortar nem
 # sobrepor controles e monitores); migração única da geometria antiga.
-APP_VERSION = "1.3.2"
+APP_VERSION = "1.3.3"
 
 
 def _app_data_dir():
@@ -3482,16 +3482,25 @@ class CronometroApp(QMainWindow):
         self.btn_studio_pause = QPushButton("Ⅱ  PAUSAR")
         self.btn_studio_reset = QPushButton("↺  ZERAR")
         self.btn_studio_blackout = QPushButton("●  BLACKOUT")
+        # Botão universal de saídas: projeta tudo de uma vez
+        # (cronômetro+relógio, dia da semana e captura).
+        self.btn_studio_open_outputs = QPushButton("▶  ABRIR SAÍDAS")
+        self.btn_studio_open_outputs.setToolTip(
+            "Projeta todas as saídas de uma vez: cronômetro+relógio, "
+            "dia da semana e captura, cada uma no monitor roteado"
+        )
         self.btn_studio_close_outputs = QPushButton("■  FECHAR SAÍDAS")
         self.btn_studio_blackout.setCheckable(True)
         for b in (self.btn_studio_start, self.btn_studio_pause, self.btn_studio_reset,
-                  self.btn_studio_blackout, self.btn_studio_close_outputs):
+                  self.btn_studio_blackout, self.btn_studio_open_outputs,
+                  self.btn_studio_close_outputs):
             b.setMinimumHeight(36)
             b.setCursor(Qt.PointingHandCursor)
             header.addWidget(b)
         self.btn_studio_start.clicked.connect(self.start)
         self.btn_studio_pause.clicked.connect(self.pause)
         self.btn_studio_reset.clicked.connect(self.reset)
+        self.btn_studio_open_outputs.clicked.connect(self.open_all_outputs)
         self.btn_studio_close_outputs.clicked.connect(self.close_all_outputs)
         main.addWidget(self.studio_header)
 
@@ -5353,6 +5362,13 @@ class CronometroApp(QMainWindow):
         # captura 1080p
         try:
             self.btn_cam_start.clicked.connect(self.capture_start_camera)
+            # Ao escolher a câmera na lista, a captura começa sozinha e
+            # aparece no Monitor B (sem precisar clicar em "▶ Câmera").
+            # "activated" só dispara na escolha do usuário, não nas
+            # recargas automáticas da lista (hot-plug).
+            self.combo_cam.activated.connect(
+                lambda _i: self.capture_start_camera()
+            )
             self.btn_cam_stop.clicked.connect(self.capture_stop_camera)
             self.btn_cap_image.clicked.connect(self.capture_load_image)
             self.btn_cap_video_over.clicked.connect(self.capture_load_media2)
@@ -6900,7 +6916,15 @@ class CronometroApp(QMainWindow):
             pass
 
     def _refill_cameras(self):
+        # Preserva a câmera selecionada ao recarregar a lista (hot-plug):
+        # sem isso o combo voltava para a primeira câmera e o início da
+        # captura abria o dispositivo errado.
         try:
+            cur = self.combo_cam.currentData()
+        except Exception:
+            cur = None
+        try:
+            self.combo_cam.blockSignals(True)
             self.combo_cam.clear()
             if not QT_CAMERA_OK:
                 self.combo_cam.addItem("(Qt Multimedia indisponível)", None)
@@ -6912,10 +6936,19 @@ class CronometroApp(QMainWindow):
             for i, dev in enumerate(devices):
                 name = dev.description() or f"Câmera {i+1}"
                 self.combo_cam.addItem(name, i)
+            if cur is not None:
+                j = self.combo_cam.findData(cur)
+                if j >= 0:
+                    self.combo_cam.setCurrentIndex(j)
         except Exception as e:
             print("[cam list]", e)
             try:
                 self.combo_cam.addItem("(erro ao listar)", None)
+            except Exception:
+                pass
+        finally:
+            try:
+                self.combo_cam.blockSignals(False)
             except Exception:
                 pass
 
@@ -10531,6 +10564,26 @@ class CronometroApp(QMainWindow):
         except Exception:
             pass
 
+    def open_all_outputs(self):
+        """Botão universal de saídas: projeta tudo de uma vez —
+        cronômetro+relógio (Juntos), dia da semana e captura,
+        cada um no monitor roteado na sua seção."""
+        try:
+            self.project("both")
+        except Exception as e:
+            print("[open outputs both]", e)
+        try:
+            self.project_weekday()
+        except Exception as e:
+            print("[open outputs weekday]", e)
+        try:
+            self.project_capture()
+        except Exception as e:
+            print("[open outputs capture]", e)
+        self._set_pvw_status(
+            "SAÍDAS ABERTAS · cronômetro+relógio · dia da semana · captura"
+        )
+
     def close_all_outputs(self):
         for w in list(self.outputs.values()):
             try:
@@ -12031,7 +12084,7 @@ class CronometroApp(QMainWindow):
             skip_geo = False
             if sys.platform == "darwin":
                 try:
-                    if str(data.get("version") or "") < "1.3.2":
+                    if str(data.get("version") or "") < "1.3.3":
                         maximized = True
                         skip_geo = True
                 except Exception:
