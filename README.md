@@ -15,6 +15,20 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Melhorias da v1.3.5 (sobre a v1.3.4)
+
+1. **Identidade própria do aplicativo no Mac** — a build agora usa um
+   identificador de pacote fixo (`com.amedia.presenter`). Sem isso, o
+   macOS não registrava o pedido de permissão de câmera: o programa nem
+   aparecia na lista de Ajustes do Sistema > Privacidade e Segurança >
+   Câmera, e a captura abria sem imagem. A build também confere no log
+   o identificador, as descrições de permissão e a assinatura do `.app`.
+2. **Diagnóstico da câmera na tela** — se a imagem não chegar, o aviso
+   na barra de status agora mostra o estado da permissão e o erro real
+   da câmera, e tudo fica registrado no log de erros do programa.
+3. **Migração** — quem vem de versão anterior à 1.3.5 abre maximizado uma
+   vez; depois o programa respeita o tamanho que o usuário deixar.
+
 ## Melhorias da v1.3.4 (sobre a v1.3.3)
 
 1. **Pedido explícito de permissão de câmera (Mac)** — ao chamar a

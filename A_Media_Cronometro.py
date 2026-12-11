@@ -773,7 +773,7 @@ CANVAS_W, CANVAS_H = 1920, 1080
 # v1.3.1: layout responsivo no Mac — janela de 50% de verdade, dígitos e
 # fileiras de controles se ajustam à largura do painel (sem cortar nem
 # sobrepor controles e monitores); migração única da geometria antiga.
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.3.5"
 
 
 def _app_data_dir():
@@ -6959,11 +6959,14 @@ class CronometroApp(QMainWindow):
         exemplo, uma versão antiga sem a descrição de uso gravou a
         negação) e a caixa da captura abre sem imagem e sem aviso.
         """
+        self._cam_perm_status = "?"
         try:
             from PySide6.QtCore import QCoreApplication, QCameraPermission
             app = QCoreApplication.instance()
             permission = QCameraPermission()
             status = app.checkPermission(permission)
+            self._cam_perm_status = str(status)
+            log_error("cam-permission", text=f"checkPermission -> {status}")
             if status == Qt.PermissionStatus.Denied:
                 self._set_pvw_status(
                     "Câmera sem permissão — libere em Ajustes do Sistema > "
@@ -6980,6 +6983,11 @@ class CronometroApp(QMainWindow):
             if status == Qt.PermissionStatus.Undetermined:
                 def _after_permission(perm):
                     try:
+                        self._cam_perm_status = str(perm.status())
+                        log_error(
+                            "cam-permission",
+                            text=f"requestPermission -> {perm.status()}",
+                        )
                         if perm.status() == Qt.PermissionStatus.Granted:
                             self._capture_start_camera_now()
                         else:
@@ -6988,12 +6996,14 @@ class CronometroApp(QMainWindow):
                                 "Ajustes do Sistema > Privacidade e "
                                 "Segurança > Câmera"
                             )
-                    except Exception:
+                    except Exception as e:
+                        log_error("cam-permission-callback", e)
                         self._capture_start_camera_now()
                 app.requestPermission(permission, _after_permission)
                 return
         except Exception as e:
-            print("[cam permission]", e)
+            self._cam_perm_status = f"erro: {e}"
+            log_error("cam-permission", e)
         self._capture_start_camera_now()
 
     def _check_cam_frames(self, started_at):
@@ -7001,10 +7011,18 @@ class CronometroApp(QMainWindow):
         try:
             last = float(getattr(self, "_last_cam_image_t", 0.0) or 0.0)
             if last < started_at:
-                self._set_pvw_status(
+                perm = getattr(self, "_cam_perm_status", "?")
+                err = getattr(self, "_cam_last_error", "")
+                msg = (
                     "Câmera sem imagem — verifique a permissão em Ajustes "
                     "do Sistema > Privacidade e Segurança > Câmera"
+                    f" (permissão: {perm}"
                 )
+                if err:
+                    msg += f" · erro: {err}"
+                msg += ")"
+                self._set_pvw_status(msg)
+                log_error("cam-no-frames", text=msg)
         except Exception:
             pass
 
@@ -7053,12 +7071,25 @@ class CronometroApp(QMainWindow):
                     self._cam_sink.videoFrameChanged.connect(self._on_cam_frame)
                 except Exception:
                     pass
-            # log de erros da câmera
+            # log de erros da câmera (mostra o erro real na barra de status)
+            self._cam_last_error = ""
             try:
                 if hasattr(self._camera, "errorOccurred"):
-                    self._camera.errorOccurred.connect(
-                        lambda *_: self._set_pvw_status("Erro na câmera — tente outra entrada")
-                    )
+                    def _cam_error(*args):
+                        try:
+                            txt = ""
+                            for a in args:
+                                s = str(a)
+                                if s and "Error" not in s:
+                                    txt = s
+                            self._cam_last_error = txt or str(args)
+                            log_error("cam-error", text=str(args))
+                            self._set_pvw_status(
+                                f"Erro na câmera: {self._cam_last_error}"
+                            )
+                        except Exception:
+                            pass
+                    self._camera.errorOccurred.connect(_cam_error)
             except Exception:
                 pass
             self._cam_busy = False
@@ -12151,7 +12182,7 @@ class CronometroApp(QMainWindow):
             skip_geo = False
             if sys.platform == "darwin":
                 try:
-                    if str(data.get("version") or "") < "1.3.4":
+                    if str(data.get("version") or "") < "1.3.5":
                         maximized = True
                         skip_geo = True
                 except Exception:
