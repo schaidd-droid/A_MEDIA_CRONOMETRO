@@ -15,6 +15,21 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Melhorias da v1.3.4 (sobre a v1.3.3)
+
+1. **Pedido explícito de permissão de câmera (Mac)** — ao chamar a
+   câmera, o programa agora pede a autorização ao macOS do jeito certo
+   (API de permissão do Qt). Sem isso, o Mac podia negar em silêncio —
+   por exemplo, se uma versão antiga sem a descrição de uso gravou a
+   negação — e a caixa da captura abria sem imagem e sem aviso nenhum.
+   Se a permissão estiver bloqueada, o programa avisa e mostra o caminho
+   para liberar (Ajustes do Sistema > Privacidade e Segurança > Câmera).
+2. **Aviso de câmera sem imagem** — se nenhum frame chegar em 4 segundos
+   após chamar a câmera, a barra de status avisa para verificar a
+   permissão, em vez de deixar só a caixa vazia no Monitor B.
+3. **Migração** — quem vem de versão anterior à 1.3.4 abre maximizado uma
+   vez; depois o programa respeita o tamanho que o usuário deixar.
+
 ## Melhorias da v1.3.3 (sobre a v1.3.2)
 
 1. **Câmera automática** — ao escolher a câmera/placa na lista, a captura

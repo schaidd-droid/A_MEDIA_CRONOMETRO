@@ -773,7 +773,7 @@ CANVAS_W, CANVAS_H = 1920, 1080
 # v1.3.1: layout responsivo no Mac — janela de 50% de verdade, dígitos e
 # fileiras de controles se ajustam à largura do painel (sem cortar nem
 # sobrepor controles e monitores); migração única da geometria antiga.
-APP_VERSION = "1.3.3"
+APP_VERSION = "1.3.4"
 
 
 def _app_data_dir():
@@ -6953,6 +6953,62 @@ class CronometroApp(QMainWindow):
                 pass
 
     def capture_start_camera(self):
+        """Pede a permissão de câmera (macOS) antes de iniciar a captura.
+
+        Sem o pedido explícito, o macOS pode negar em silêncio (por
+        exemplo, uma versão antiga sem a descrição de uso gravou a
+        negação) e a caixa da captura abre sem imagem e sem aviso.
+        """
+        try:
+            from PySide6.QtCore import QCoreApplication, QCameraPermission
+            app = QCoreApplication.instance()
+            permission = QCameraPermission()
+            status = app.checkPermission(permission)
+            if status == Qt.PermissionStatus.Denied:
+                self._set_pvw_status(
+                    "Câmera sem permissão — libere em Ajustes do Sistema > "
+                    "Privacidade e Segurança > Câmera"
+                )
+                QMessageBox.information(
+                    self, "Câmera",
+                    "O acesso à câmera está bloqueado para este programa.\n\n"
+                    "No Mac: Ajustes do Sistema > Privacidade e Segurança > "
+                    "Câmera, e ligue o A_Media_Cronometro.\n"
+                    "Depois escolha a câmera na lista de novo.",
+                )
+                return
+            if status == Qt.PermissionStatus.Undetermined:
+                def _after_permission(perm):
+                    try:
+                        if perm.status() == Qt.PermissionStatus.Granted:
+                            self._capture_start_camera_now()
+                        else:
+                            self._set_pvw_status(
+                                "Permissão de câmera negada — libere em "
+                                "Ajustes do Sistema > Privacidade e "
+                                "Segurança > Câmera"
+                            )
+                    except Exception:
+                        self._capture_start_camera_now()
+                app.requestPermission(permission, _after_permission)
+                return
+        except Exception as e:
+            print("[cam permission]", e)
+        self._capture_start_camera_now()
+
+    def _check_cam_frames(self, started_at):
+        """Se nenhum frame chegou, avisa em vez de deixar a caixa vazia."""
+        try:
+            last = float(getattr(self, "_last_cam_image_t", 0.0) or 0.0)
+            if last < started_at:
+                self._set_pvw_status(
+                    "Câmera sem imagem — verifique a permissão em Ajustes "
+                    "do Sistema > Privacidade e Segurança > Câmera"
+                )
+        except Exception:
+            pass
+
+    def _capture_start_camera_now(self):
         if not QT_CAMERA_OK:
             QMessageBox.warning(self, "Câmera", "Qt Multimedia não disponível neste Python.")
             return
@@ -7007,6 +7063,7 @@ class CronometroApp(QMainWindow):
                 pass
             self._cam_busy = False
             self._last_cam_frame_t = 0.0
+            self._last_cam_image_t = 0.0
             self._paint_cap_busy = False
             self._cap_composite_t = 0.0
             self.capture.camera_on = True
@@ -7024,6 +7081,15 @@ class CronometroApp(QMainWindow):
                 pass
             try:
                 self._camera.start()
+            except Exception:
+                pass
+            # Se nenhum frame chegar em 4 s, avisa na barra de status
+            # (permissão negada em silêncio, placa sem sinal etc.).
+            try:
+                started_at = time.time()
+                QTimer.singleShot(
+                    4000, lambda: self._check_cam_frames(started_at)
+                )
             except Exception:
                 pass
             try:
@@ -7259,6 +7325,7 @@ class CronometroApp(QMainWindow):
                 self.capture.camera_frame = img
                 self.capture.camera_on = True
                 self.capture.show_camera = True
+                self._last_cam_image_t = time.time()
                 # invalida cache de composição e pede repaint
                 try:
                     self._cap_composite_t = 0.0
@@ -12084,7 +12151,7 @@ class CronometroApp(QMainWindow):
             skip_geo = False
             if sys.platform == "darwin":
                 try:
-                    if str(data.get("version") or "") < "1.3.3":
+                    if str(data.get("version") or "") < "1.3.4":
                         maximized = True
                         skip_geo = True
                 except Exception:
