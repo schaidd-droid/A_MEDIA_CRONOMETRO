@@ -27,6 +27,16 @@ jobs:
       - name: Compilar com PyInstaller
         run: python -m PyInstaller --noconfirm --onefile --windowed --name "A_Media_Cronometro" A_Media_Cronometro.py
 
+      # Sem estas descrições no Info.plist o macOS bloqueia a câmera e o
+      # microfone do aplicativo (a captura não aparece no Monitor B).
+      - name: Permissões de câmera e microfone no .app
+        run: |
+          PLIST="dist/A_Media_Cronometro.app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'A Media Presenter usa a câmera/placa de captura para mostrar a imagem no Monitor B.'" "$PLIST" \
+            || /usr/libexec/PlistBuddy -c "Set :NSCameraUsageDescription 'A Media Presenter usa a câmera/placa de captura para mostrar a imagem no Monitor B.'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'A Media Presenter usa a entrada de áudio da captura.'" "$PLIST" \
+            || /usr/libexec/PlistBuddy -c "Set :NSMicrophoneUsageDescription 'A Media Presenter usa a entrada de áudio da captura.'" "$PLIST"
+
       - name: Compactar o .app
         run: ditto -c -k --sequesterRsrc --keepParent dist/A_Media_Cronometro.app A_Media_Cronometro_mac.zip
 
