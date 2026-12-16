@@ -15,6 +15,30 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Melhorias da v1.3.8 (sobre a v1.3.7)
+
+1. **Painel continua visível no Mac ao abrir as saídas** — ao escolher a
+   placa de saída (telão em tela estendida), o conteúdo vai para o telão
+   e a tela do Mac continua mostrando o painel de controle, operável,
+   igual ao Windows. Antes a tela do Mac ficava preta.
+2. **Sem fullscreen nativo do macOS nas saídas** — a janela do telão
+   agora é sem moldura ocupando exatamente a tela externa, sem criar um
+   Space próprio (era isso que podia apagar a outra tela, a do painel).
+3. **Roteamento que nunca cobre o painel por padrão** — os seletores de
+   monitor nascem na primeira tela externa (marcada "· telão"; a do Mac
+   é "· painel"), "Todos (exceto painel)" manda só para as externas e
+   roteamento antigo apontando para a tela do Mac é corrigido sozinho.
+   Mirar a tela do painel só acontece se você escolher isso na mão — e
+   aí a barra de status avisa (Esc ou FECHAR SAÍDAS devolve o painel).
+4. **Diagnóstico na barra de status** — ao abrir as saídas ela mostra as
+   telas detectadas e o destino de cada saída, ex.: "SAÍDAS ABERTAS ·
+   tela 1 1440×900 (painel) · tela 2 1920×1080 (telão) ·
+   cronômetro/relógio → tela 2 · painel na tela do Mac". Se o telão
+   estiver espelhado (o programa vê 1 tela só), ela avisa para mudar
+   para tela estendida.
+5. **Migração** — quem vem de versão anterior à 1.3.8 abre maximizado uma
+   vez; depois o programa respeita o tamanho que o usuário deixar.
+
 ## Melhorias da v1.3.7 (sobre a v1.3.6)
 
 1. **Logo no topo (Mac)** — a imagem do logo (`a_media_presenter_logo.png`)

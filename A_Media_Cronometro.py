@@ -773,7 +773,10 @@ CANVAS_W, CANVAS_H = 1920, 1080
 # v1.3.1: layout responsivo no Mac — janela de 50% de verdade, dígitos e
 # fileiras de controles se ajustam à largura do painel (sem cortar nem
 # sobrepor controles e monitores); migração única da geometria antiga.
-APP_VERSION = "1.3.7"
+# v1.3.8: saída externa no Mac sem apagar o painel — nada de fullscreen
+# nativo do macOS (Space próprio apaga a outra tela) nem saída padrão na
+# tela do painel; roteamento validado e diagnóstico na barra de status.
+APP_VERSION = "1.3.8"
 
 
 def _app_data_dir():
@@ -1171,6 +1174,110 @@ class DigitoCronometro(QWidget):
         event.accept()
 
 
+
+# ---------------------------------------------------------------------------
+# Saídas externas (telão) sem apagar o painel de controle — v1.3.8
+#
+# Relato do Alan (16/12/2026): no Mac, ao escolher a placa de saída, o
+# telão recebia o conteúdo mas a tela do Mac ficava preta, sem o painel.
+# Duas causas somadas:
+#  1) showFullScreen() no macOS usa o fullscreen NATIVO (Space próprio);
+#     com "telas separadas" desligado, o macOS apaga a outra tela — a do
+#     painel. Correção: no Mac a saída é janela sem moldura ocupando a
+#     geometria da tela externa (show comum), sem Space novo.
+#  2) Os combos de monitor nasciam no índice 0 (a tela do Mac). No
+#     "ABRIR SAÍDAS", as saídas não roteadas (dia da semana/captura)
+#     abriam fullscreen preto POR CIMA do painel. Correção: padrão e
+#     roteamento salvo degenerado vão para a primeira tela externa;
+#     "todos" nunca inclui a tela do painel havendo externa.
+# ---------------------------------------------------------------------------
+
+def resolve_output_indices(requested, panel_idx, screen_count, explicit=False):
+    """Decide em quais telas uma saída abre. Lógica pura (testável).
+
+    requested: "all", um índice int, ou inválido/None.
+    Retorna (indices, redirected, covers_panel):
+      indices       telas onde a saída deve abrir (nunca vazia se há tela)
+      redirected    True se o pedido apontava para o painel e foi
+                    redirecionado para a tela externa
+      covers_panel  True se a saída vai cobrir a tela do painel (só com
+                    escolha explícita do operador ou tela única)
+    """
+    n = max(0, int(screen_count or 0))
+    if n == 0:
+        return ([], False, False)
+    panel = panel_idx if isinstance(panel_idx, int) and 0 <= panel_idx < n else 0
+    externals = [i for i in range(n) if i != panel]
+    if requested == "all":
+        # "Todos" = todas as externas; o painel fica livre para operar.
+        # Com tela única (ou telão espelhado, que o Qt vê como 1 tela),
+        # não há para onde fugir: abre nela e avisa.
+        if externals:
+            return (externals, False, False)
+        return ([panel], False, True)
+    try:
+        idx = int(requested)
+    except Exception:
+        idx = -1
+    if idx < 0 or idx >= n:
+        # Sem escolha válida (padrão/restaurado degenerado): externa se
+        # houver, senão a única tela.
+        if externals:
+            return ([externals[0]], True, False)
+        return ([panel], False, True)
+    if idx == panel and externals and not explicit:
+        # Padrão antigo (índice 0) não é escolha: não cobre o painel.
+        return ([externals[0]], True, False)
+    return ([idx], False, idx == panel)
+
+
+def panel_screen_index(screens=None):
+    """Índice da tela principal (onde o painel abre por padrão)."""
+    try:
+        screens = list(screens) if screens is not None else QGuiApplication.screens()
+        primary = QGuiApplication.primaryScreen()
+        for i, scr in enumerate(screens):
+            if primary is not None and scr is primary:
+                return i
+    except Exception:
+        pass
+    return 0
+
+
+def show_output_window(widget, screen_index, fullscreen=True):
+    """Mostra uma janela de saída na tela pedida sem apagar o painel.
+
+    macOS: NUNCA showFullScreen (fullscreen nativo cria Space e pode
+    apagar a tela do painel); janela sem moldura na geometria exata da
+    tela externa. Windows/Linux: comportamento aprovado, inalterado.
+    """
+    screens = QGuiApplication.screens()
+    if not screens:
+        return None
+    idx = max(0, min(int(screen_index), len(screens) - 1))
+    widget._screen_idx = idx
+    geo = screens[idx].geometry()
+    try:
+        if widget.isFullScreen():
+            widget.showNormal()
+    except Exception:
+        pass
+    try:
+        widget.setScreen(screens[idx])
+    except Exception:
+        pass
+    widget.setGeometry(geo)
+    if fullscreen and sys.platform != "darwin":
+        widget.showFullScreen()
+    else:
+        widget.show()
+        # Reafirma a geometria depois do show: no Mac, janela sem moldura
+        # recém-criada pode nascer deslocada pela barra de menu.
+        widget.setGeometry(geo)
+    widget.raise_()
+    return idx
+
+
 class OutputDisplay(QWidget):
     """Saída fullscreen em um monitor (role: crono | clock | both)."""
 
@@ -1192,27 +1299,7 @@ class OutputDisplay(QWidget):
         self.update()
 
     def show_on_screen(self, screen_index: int, fullscreen: bool = True):
-        screens = QGuiApplication.screens()
-        if not screens:
-            return
-        idx = max(0, min(int(screen_index), len(screens) - 1))
-        self._screen_idx = idx
-        geo = screens[idx].geometry()
-        try:
-            if self.isFullScreen():
-                self.showNormal()
-        except Exception:
-            pass
-        self.setGeometry(geo)
-        try:
-            self.setScreen(screens[idx])
-        except Exception:
-            pass
-        if fullscreen:
-            self.showFullScreen()
-        else:
-            self.show()
-        self.raise_()
+        show_output_window(self, screen_index, fullscreen)
 
 
     def keyPressEvent(self, event):
@@ -1463,27 +1550,7 @@ class WeekdayOutput(QWidget):
         self.update()
 
     def show_on_screen(self, screen_index: int, fullscreen: bool = True):
-        screens = QGuiApplication.screens()
-        if not screens:
-            return
-        idx = max(0, min(int(screen_index), len(screens) - 1))
-        self._screen_idx = idx
-        geo = screens[idx].geometry()
-        try:
-            if self.isFullScreen():
-                self.showNormal()
-        except Exception:
-            pass
-        self.setGeometry(geo)
-        try:
-            self.setScreen(screens[idx])
-        except Exception:
-            pass
-        if fullscreen:
-            self.showFullScreen()
-        else:
-            self.show()
-        self.raise_()
+        show_output_window(self, screen_index, fullscreen)
 
 
     def keyPressEvent(self, event):
@@ -2778,27 +2845,7 @@ class CaptureOutput(QWidget):
         self.update()
 
     def show_on_screen(self, screen_index, fullscreen=True):
-        screens = QGuiApplication.screens()
-        if not screens:
-            return
-        idx = max(0, min(int(screen_index), len(screens) - 1))
-        self._screen_idx = idx
-        geo = screens[idx].geometry()
-        try:
-            if self.isFullScreen():
-                self.showNormal()
-        except Exception:
-            pass
-        try:
-            self.setScreen(screens[idx])
-        except Exception:
-            pass
-        self.setGeometry(geo)
-        if fullscreen:
-            self.showFullScreen()
-        else:
-            self.show()
-        self.raise_()
+        show_output_window(self, screen_index, fullscreen)
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:
@@ -5182,21 +5229,30 @@ class CronometroApp(QMainWindow):
             if combo is None:
                 return
             cur = combo.currentData()
+            explicit = bool(combo.property("_user_picked"))
+            combo.blockSignals(True)
             combo.clear()
             screens = QGuiApplication.screens() or []
-            combo.addItem("Todos (exceto mesa)", "all")
+            panel = self._moderator_screen_index()
+            combo.addItem("Todos (exceto painel)", "all")
             for i, s in enumerate(screens):
                 try:
                     g = s.geometry()
-                    label = f"{i+1}: {s.name()} {g.width()}x{g.height()}"
+                    tag = " · painel" if i == panel else " · telão"
+                    label = f"{i+1}: {s.name()} {g.width()}x{g.height()}{tag}"
                 except Exception:
                     label = f"Monitor {i+1}"
                 combo.addItem(label, i)
-            if cur is not None:
-                for j in range(combo.count()):
-                    if combo.itemData(j) == cur:
-                        combo.setCurrentIndex(j)
-                        break
+            # Padrão/restaurado degenerado nunca aponta para o painel
+            # havendo tela externa (v1.3.8: era a tela preta no Mac).
+            idxs, _redir, _cov = resolve_output_indices(
+                cur, panel, len(screens), explicit=explicit)
+            want = cur if cur == "all" else (idxs[0] if idxs else cur)
+            for j in range(combo.count()):
+                if combo.itemData(j) == want:
+                    combo.setCurrentIndex(j)
+                    break
+            combo.blockSignals(False)
         except Exception as e:
             print("[cap mon]", e)
 
@@ -5211,8 +5267,10 @@ class CronometroApp(QMainWindow):
             getattr(self, "combo_weekday_mon", None),
         )
         combos = tuple(c for c in combos if c is not None)
+        panel = self._moderator_screen_index()
         for cb in combos:
             cur = cb.currentData()
+            explicit = bool(cb.property("_user_picked"))
             cb.blockSignals(True)
             cb.clear()
             for i, s in enumerate(screens):
@@ -5223,20 +5281,23 @@ class CronometroApp(QMainWindow):
                         name = s.name() or ""
                     except Exception:
                         name = ""
-                    primary = " ·PC" if (i == 0 or getattr(s, "isPrimary", lambda: False)()) else ""
-                    label = f"M{i+1} {g.width()}×{g.height()}{primary}"
+                    tag = " · painel" if i == panel else " · telão"
+                    label = f"M{i+1} {g.width()}×{g.height()}{tag}"
                     if name:
-                        label = f"M{i+1}: {name} {g.width()}×{g.height()}{primary}"
+                        label = f"M{i+1}: {name} {g.width()}×{g.height()}{tag}"
                 except Exception:
                     label = f"Monitor {i+1}"
                 cb.addItem(label, i)
-            cb.addItem("Todos os monitores", "all")
-            # restore selection if possible
-            if cur is not None:
-                for i in range(cb.count()):
-                    if cb.itemData(i) == cur:
-                        cb.setCurrentIndex(i)
-                        break
+            cb.addItem("Todos (exceto painel)", "all")
+            # Restaura a escolha; padrão antigo no painel (índice 0) sem
+            # escolha explícita migra para a primeira tela externa.
+            idxs, _redir, _cov = resolve_output_indices(
+                cur, panel, len(screens), explicit=explicit)
+            want = cur if cur == "all" else (idxs[0] if idxs else cur)
+            for i in range(cb.count()):
+                if cb.itemData(i) == want:
+                    cb.setCurrentIndex(i)
+                    break
             cb.blockSignals(False)
 
     def _wire(self):
@@ -5296,9 +5357,14 @@ class CronometroApp(QMainWindow):
             getattr(self, "combo_clock_mon", None),
             getattr(self, "combo_both_mon", None),
             getattr(self, "combo_weekday_mon", None),
+            getattr(self, "combo_cap_mon", None),
         ):
             if cb is not None:
                 cb.currentIndexChanged.connect(self._refresh_pvw_guides)
+                # activated só dispara por ação do operador: marca a
+                # escolha como explícita (pode mirar o painel, com aviso).
+                cb.activated.connect(
+                    lambda _i, c=cb: c.setProperty("_user_picked", True))
         self.chk_expired.toggled.connect(self._on_expired_option)
         self.btn_show_expired.clicked.connect(self.force_expired_screen)
         self.btn_aviso.clicked.connect(self.toggle_aviso)
@@ -6130,14 +6196,75 @@ class CronometroApp(QMainWindow):
                 pass
 
     def _monitor_indices(self, combo):
-        data = combo.currentData()
+        """Telas onde a saída abre — nunca cobrindo o painel por padrão.
+
+        Com telão em tela estendida, saída mirando a tela do painel sem
+        escolha explícita é redirecionada para a externa (v1.3.8).
+        """
         screens = QGuiApplication.screens()
-        if data == "all":
-            return list(range(len(screens)))
+        panel = self._moderator_screen_index()
+        explicit = bool(combo.property("_user_picked")) if combo is not None else False
+        data = combo.currentData() if combo is not None else None
+        idxs, redirected, covers = resolve_output_indices(
+            data, panel, len(screens), explicit=explicit)
+        self._last_route_note = ""
+        if redirected and idxs:
+            self._last_route_note = (
+                f"roteamento ajustado p/ tela {idxs[0] + 1} (telão) — "
+                "painel livre na tela do Mac")
+        elif covers and len(screens) > 1:
+            self._last_route_note = (
+                "ATENÇÃO: saída na tela do painel (escolha sua) — "
+                "Esc ou FECHAR SAÍDAS devolve o painel")
+        elif covers:
+            self._last_route_note = (
+                "só 1 tela detectada: se o telão estiver espelhado, "
+                "mude p/ tela estendida p/ manter o painel no Mac")
+        return idxs
+
+    def _outputs_diag_text(self, prefix="SAÍDAS"):
+        """Diagnóstico visível: telas detectadas e destino de cada saída."""
         try:
-            return [int(data)]
+            screens = QGuiApplication.screens()
+            panel = self._moderator_screen_index()
+            parts = []
+            for i, scr in enumerate(screens):
+                g = scr.geometry()
+                role = "painel" if i == panel else "telão"
+                parts.append(f"tela {i + 1} {g.width()}×{g.height()} ({role})")
+            dests = []
+            groups = (
+                ("cronômetro/relógio", getattr(self, "outputs", {})),
+                ("dia da semana", getattr(self, "weekday_outputs", {})),
+                ("captura", getattr(self, "capture_outputs", {})),
+            )
+            for name, dct in groups:
+                for w in list((dct or {}).values()):
+                    try:
+                        dests.append(f"{name} → tela {int(w._screen_idx) + 1}")
+                    except Exception:
+                        pass
+            text = f"{prefix} · " + " · ".join(parts)
+            if dests:
+                text += " · " + " · ".join(dests)
+            text += " · painel na tela do Mac"
+            note = getattr(self, "_last_route_note", "")
+            if note:
+                text += f" · {note}"
+            return text
         except Exception:
-            return [0]
+            return prefix
+
+    def _keep_panel_operable(self):
+        """Painel visível e operável na tela do Mac após abrir saídas."""
+        try:
+            if self.isMinimized():
+                self.showNormal()
+            self.show()
+            self.raise_()
+            self.activateWindow()
+        except Exception:
+            pass
 
 
     # ---- botões Telão: roxo translúcido fixo · verde quando acionado ----
@@ -6356,7 +6483,8 @@ class CronometroApp(QMainWindow):
             w.set_blackout(self._blackout)
             w.show_on_screen(i, fullscreen=True)
             self.outputs[key] = w
-        self._set_pvw_status(f"TELÃO ativo · {role} · monitor(es) {idxs}")
+        self._keep_panel_operable()
+        self._set_pvw_status(self._outputs_diag_text(f"TELÃO ativo · {role}"))
         self._mark_proj_btn_active(btn)
 
     def refresh_outputs(self):
@@ -10585,7 +10713,8 @@ class CronometroApp(QMainWindow):
             except Exception as e:
                 print("[project_capture]", i, e)
         if opened:
-            self._set_pvw_status(f"TELÃO · captura · monitor(es) {opened}")
+            self._keep_panel_operable()
+            self._set_pvw_status(self._outputs_diag_text("TELÃO · captura"))
             self._mark_proj_btn_active(getattr(self, "btn_proj_cap", None))
         else:
             self._set_pvw_status("Falha ao abrir telão da captura")
@@ -10684,9 +10813,8 @@ class CronometroApp(QMainWindow):
             self.project_capture()
         except Exception as e:
             print("[open outputs capture]", e)
-        self._set_pvw_status(
-            "SAÍDAS ABERTAS · cronômetro+relógio · dia da semana · captura"
-        )
+        self._keep_panel_operable()
+        self._set_pvw_status(self._outputs_diag_text("SAÍDAS ABERTAS"))
 
     def close_all_outputs(self):
         for w in list(self.outputs.values()):
@@ -11827,7 +11955,8 @@ class CronometroApp(QMainWindow):
             w.set_blackout(self.weekday_blackout)
             w.show_on_screen(i, fullscreen=True)
             self.weekday_outputs[f"wd_{i}"] = w
-        self._set_pvw_status(f"TELÃO · dia da semana · monitor(es) {idxs}")
+        self._keep_panel_operable()
+        self._set_pvw_status(self._outputs_diag_text("TELÃO · dia da semana"))
         self._mark_proj_btn_active(getattr(self, "btn_proj_weekday", None))
 
     def toggle_weekday_blackout(self, on):
@@ -12188,7 +12317,7 @@ class CronometroApp(QMainWindow):
             skip_geo = False
             if sys.platform == "darwin":
                 try:
-                    if str(data.get("version") or "") < "1.3.7":
+                    if str(data.get("version") or "") < "1.3.8":
                         maximized = True
                         skip_geo = True
                 except Exception:
