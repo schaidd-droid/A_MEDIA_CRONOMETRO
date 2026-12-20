@@ -779,12 +779,13 @@ CANVAS_W, CANVAS_H = 1920, 1080
 # v1.3.8: saída externa no Mac sem apagar o painel — nada de fullscreen
 # nativo do macOS (Space próprio apaga a outra tela) nem saída padrão na
 # tela do painel; roteamento validado e diagnóstico na barra de status.
-# v1.3.9: controle remoto do iPhone refeito (visual de app, QR code no
+# v1.4.1: remoto universal (qualquer celular/navegador, ES5/XHR, sem
+# tela preta) + logo maior. v1.3.9: controle remoto refeito (QR code no
 # topo, aviso ao telão pelo celular, tempo personalizado, esgotado com
 # excedente) — ainda não entregue, entra junto na v1.4.0.
 # v1.4.0: clique (sem arrastar) num monitor PVW A/B/C rola a coluna de
 # controles até a seção correspondente, alinhada no topo e destacada.
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 
 
 def _app_data_dir():
@@ -3026,11 +3027,11 @@ _REMOTE_ICON_B64 = (
     "QcugZdAyaBm0DPr/B+j/AgWjLXlvJOGoAAAAAElFTkSuQmCC"
 )
 
-_REMOTE_HTML = '''<!DOCTYPE html>
+_REMOTE_HTML = r'''<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -3040,153 +3041,219 @@ _REMOTE_HTML = '''<!DOCTYPE html>
 <link rel="icon" type="image/png" href="/icon.png">
 <title>A Media Cronômetro — Controle Remoto</title>
 <style>
-  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
-  html, body { margin: 0; padding: 0; background: #000; }
-  body { color: #fff; font-family: -apple-system, 'Segoe UI', Roboto, sans-serif; text-align: center;
-         padding: calc(14px + env(safe-area-inset-top)) 16px calc(26px + env(safe-area-inset-bottom));
-         max-width: 560px; margin: 0 auto; -webkit-user-select: none; user-select: none; }
-  .brand { font-size: 15px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; }
-  .brand .a { color: #ff8c00; } .brand .m { color: #4da3ff; } .brand .s { color: #888; font-weight: 600; }
-  #conn { display: inline-block; margin-top: 8px; font-size: 13px; font-weight: 700; padding: 4px 12px;
-          border-radius: 999px; background: #10251c; color: #2ee6a8; border: 1px solid #1d5c43; }
+  * { -webkit-box-sizing: border-box; -moz-box-sizing: border-box; box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; background: #000000; }
+  body { color: #ffffff; font-family: Arial, Helvetica, sans-serif; text-align: center;
+         padding: 14px 14px 28px; max-width: 560px; margin: 0 auto; }
+  .logo { display: block; margin: 0 auto; width: 260px; max-width: 78%; height: auto; }
+  .brand { font-size: 24px; font-weight: bold; letter-spacing: 2px; text-transform: uppercase; margin-top: 2px; }
+  .brand .a { color: #ff8c00; } .brand .m { color: #4da3ff; } .brand .s { color: #bbbbbb; }
+  .sub { color: #999999; font-size: 14px; margin-top: 4px; }
+  #conn { display: inline-block; margin-top: 10px; font-size: 14px; font-weight: bold; padding: 5px 14px;
+          border-radius: 999px; background: #2b2b10; color: #ffcc00; border: 1px solid #6e5c24; }
+  #conn.ok { background: #10251c; color: #2ee6a8; border-color: #1d5c43; }
   #conn.off { background: #2b1010; color: #ff7b72; border-color: #6e2424; }
-  #tempo { font-size: 104px; font-weight: 800; color: #00ffcc; line-height: 1.05; margin: 8px 0 0;
-           font-variant-numeric: tabular-nums; text-shadow: 0 0 26px rgba(0,255,204,.35); }
-  #tempo.warn { color: #ffcc00; text-shadow: 0 0 26px rgba(255,204,0,.35); }
-  #tempo.danger, #tempo.expired { color: #ff4444; text-shadow: 0 0 26px rgba(255,68,68,.45); }
-  #tempo.expired { animation: pulse 1s ease-in-out infinite; }
+  #tempo { font-size: 96px; font-weight: bold; color: #00ffcc; line-height: 1.05; margin: 8px 0 0; }
+  #tempo.warn { color: #ffcc00; }
+  #tempo.danger, #tempo.expired { color: #ff4444; }
+  #tempo.expired { -webkit-animation: pulse 1s ease-in-out infinite; animation: pulse 1s ease-in-out infinite; }
+  @-webkit-keyframes pulse { 50% { opacity: .45; } }
   @keyframes pulse { 50% { opacity: .45; } }
-  #relogio { font-size: 22px; font-weight: 700; color: #9db8d8; font-variant-numeric: tabular-nums; }
-  #status { font-size: 16px; color: #aaa; margin: 6px 0 16px; min-height: 22px; }
-  #status b { color: #fff; }
-  #status .blk { color: #ff7b72; font-weight: 800; }
-  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-  button { font-size: 19px; font-weight: 700; color: #fff; background: #16161d; border: 1px solid #2e2e3d;
-           border-radius: 16px; padding: 18px 6px; cursor: pointer; min-height: 62px; }
-  button:active { transform: scale(.97); background: #262633; }
-  button.big { grid-column: 1 / -1; background: #d83b01; border-color: #ff6a2b; font-size: 27px; padding: 22px 8px; min-height: 76px; }
+  #relogio { font-size: 22px; font-weight: bold; color: #9db8d8; }
+  #status { font-size: 16px; color: #cccccc; margin: 6px 0 14px; min-height: 22px; }
+  #ajuda { display: none; text-align: left; background: #1a1408; border: 1px solid #6e5c24;
+           border-radius: 14px; padding: 12px 16px; font-size: 15px; line-height: 1.55; color: #ffe9b0; margin: 0 0 14px; }
+  .row { width: 100%; margin: 0 0 10px; }
+  .row:after { content: ""; display: table; clear: both; }
+  .c2 { float: left; width: 49%; margin-right: 2%; }
+  .c2.last, .c4.last, .c3.last { margin-right: 0; }
+  .c4 { float: left; width: 23.5%; margin-right: 2%; }
+  .c3 { float: left; width: 32%; margin-right: 2%; }
+  button { display: block; width: 100%; font-size: 19px; font-weight: bold; color: #ffffff;
+           background: #16161d; border: 1px solid #2e2e3d; border-radius: 16px;
+           padding: 18px 4px; min-height: 62px; cursor: pointer; font-family: Arial, Helvetica, sans-serif; }
+  button:active { background: #262633; }
+  button.big { background: #d83b01; border-color: #ff6a2b; font-size: 27px; padding: 22px 8px; min-height: 76px; }
   button.big.paused { background: #0a7d4f; border-color: #17b978; }
   button.active { background: #0a5d8f; border-color: #2b9fd8; }
   button.dangerBtn.active { background: #8f0a0a; border-color: #d82b2b; }
-  button.sent { outline: 3px solid #00ffcc; outline-offset: -3px; }
-  .label { text-align: left; color: #888; font-size: 13px; font-weight: 800; letter-spacing: 1.5px;
-           text-transform: uppercase; margin: 20px 2px 8px; }
-  .custom { display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 10px; align-items: stretch; }
-  .custom label { display: block; font-size: 12px; color: #888; font-weight: 700; margin-bottom: 4px; }
-  input[type=number], input[type=text] { width: 100%; font-size: 22px; font-weight: 700; text-align: center;
-    color: #fff; background: #16161d; border: 1px solid #2e2e3d; border-radius: 14px; padding: 14px 6px;
-    -webkit-appearance: none; appearance: none; }
-  input[type=text] { text-align: left; font-size: 19px; padding: 16px 14px; }
-  .avisoRow { display: grid; grid-template-columns: 1fr; gap: 10px; }
-  #avisoAtual { font-size: 14px; color: #ffee88; min-height: 18px; }
-  .foot { margin-top: 24px; color: #666; font-size: 13px; line-height: 1.5; }
+  button.sent { outline: 3px solid #00ffcc; }
+  .label { text-align: left; color: #999999; font-size: 13px; font-weight: bold; letter-spacing: 1px;
+           text-transform: uppercase; margin: 18px 2px 8px; }
+  .custom label { display: block; font-size: 12px; color: #999999; font-weight: bold; margin-bottom: 4px; text-align: center; }
+  input[type=number], input[type=text] { width: 100%; font-size: 22px; font-weight: bold; text-align: center;
+    color: #ffffff; background: #16161d; border: 1px solid #2e2e3d; border-radius: 14px; padding: 14px 6px;
+    font-family: Arial, Helvetica, sans-serif; }
+  input[type=text] { text-align: left; font-size: 18px; padding: 16px 14px; margin-bottom: 10px; }
+  #avisoAtual { font-size: 14px; color: #ffee88; min-height: 18px; margin-top: 8px; }
+  .foot { margin-top: 24px; color: #888888; font-size: 13px; line-height: 1.5; }
 </style>
 </head>
 <body>
+<img class="logo" src="/icon.png" alt="A Media Presenter" width="260">
 <div class="brand"><span class="a">A</span> <span class="m">Media</span> <span class="s">Cronômetro</span></div>
-<div><span id="conn">● conectando…</span></div>
+<div class="sub">Controle remoto — qualquer celular, qualquer navegador</div>
+<div><span id="conn">&#9679; conectando&#8230;</span></div>
 <div id="tempo">00:00</div>
 <div id="relogio">--:--:--</div>
-<div id="status">conectando…</div>
-<div class="grid">
-  <button id="btnPlay" class="big paused" onclick="send(this,'toggle')">▶ Iniciar</button>
-  <button onclick="send(this,'reset')">⟲ Zerar</button>
-  <button id="btnBlack" class="dangerBtn" onclick="send(this,'blackout')">● Blackout</button>
+<div id="status">Conectando ao programa no computador&#8230;</div>
+<div id="ajuda"><b>Não conectou ainda.</b> Confira:<br>
+1. O celular está na <b>mesma rede Wi-Fi</b> do computador.<br>
+2. O programa <b>A Media Cronômetro está aberto</b> no computador.<br>
+3. Se o Windows perguntou sobre o firewall, toque em <b>Permitir acesso</b>.<br>
+A página tenta reconectar sozinha a cada poucos segundos.</div>
+<noscript><div style="background:#2b1010;border:1px solid #6e2424;border-radius:14px;padding:12px 16px;font-size:15px;">
+Ative o JavaScript do navegador para usar os botões do controle remoto.</div></noscript>
+<div class="row"><button id="btnPlay" class="big paused" onclick="send(this,'toggle')">&#9654; Iniciar</button></div>
+<div class="row">
+  <div class="c2"><button onclick="send(this,'reset')">&#8634; Zerar</button></div>
+  <div class="c2 last"><button id="btnBlack" class="dangerBtn" onclick="send(this,'blackout')">&#9679; Blackout</button></div>
 </div>
 <div class="label">Ajustar tempo</div>
-<div class="grid4">
-  <button onclick="send(this,'sub',{seconds:60})">−1 min</button>
-  <button onclick="send(this,'sub',{seconds:10})">−10 s</button>
-  <button onclick="send(this,'add',{seconds:10})">+10 s</button>
-  <button onclick="send(this,'add',{seconds:60})">+1 min</button>
+<div class="row">
+  <div class="c4"><button onclick="send(this,'sub',{seconds:60})">&#8722;1 min</button></div>
+  <div class="c4"><button onclick="send(this,'sub',{seconds:10})">&#8722;10 s</button></div>
+  <div class="c4"><button onclick="send(this,'add',{seconds:10})">+10 s</button></div>
+  <div class="c4 last"><button onclick="send(this,'add',{seconds:60})">+1 min</button></div>
 </div>
 <div class="label">Tempo pronto</div>
-<div class="presets">
-  <button onclick="send(this,'preset',{minutes:1})">1 min</button>
-  <button onclick="send(this,'preset',{minutes:3})">3 min</button>
-  <button onclick="send(this,'preset',{minutes:5})">5 min</button>
-  <button onclick="send(this,'preset',{minutes:10})">10 min</button>
-  <button onclick="send(this,'preset',{minutes:15})">15 min</button>
-  <button onclick="send(this,'preset',{minutes:30})">30 min</button>
+<div class="row">
+  <div class="c3"><button onclick="send(this,'preset',{minutes:1})">1 min</button></div>
+  <div class="c3"><button onclick="send(this,'preset',{minutes:3})">3 min</button></div>
+  <div class="c3 last"><button onclick="send(this,'preset',{minutes:5})">5 min</button></div>
+</div>
+<div class="row">
+  <div class="c3"><button onclick="send(this,'preset',{minutes:10})">10 min</button></div>
+  <div class="c3"><button onclick="send(this,'preset',{minutes:15})">15 min</button></div>
+  <div class="c3 last"><button onclick="send(this,'preset',{minutes:30})">30 min</button></div>
 </div>
 <div class="label">Tempo personalizado</div>
-<div class="custom">
-  <div><label for="inMin">minutos</label><input id="inMin" type="number" inputmode="numeric" min="0" max="599" value="5"></div>
-  <div><label for="inSec">segundos</label><input id="inSec" type="number" inputmode="numeric" min="0" max="59" value="0"></div>
-  <div><label>&nbsp;</label><button style="width:100%" onclick="setCustom(this)">Aplicar</button></div>
+<div class="row custom">
+  <div class="c3"><label for="inMin">minutos</label><input id="inMin" type="number" min="0" max="599" value="5"></div>
+  <div class="c3"><label for="inSec">segundos</label><input id="inSec" type="number" min="0" max="59" value="0"></div>
+  <div class="c3 last"><label>&nbsp;</label><button onclick="setCustom(this)">Aplicar</button></div>
 </div>
 <div class="label">Modo</div>
-<div class="grid">
-  <button id="btnDown" onclick="send(this,'mode',{value:'down'})">Regressiva</button>
-  <button id="btnUp" onclick="send(this,'mode',{value:'up'})">Progressiva</button>
+<div class="row">
+  <div class="c2"><button id="btnDown" onclick="send(this,'mode',{value:'down'})">Regressiva</button></div>
+  <div class="c2 last"><button id="btnUp" onclick="send(this,'mode',{value:'up'})">Progressiva</button></div>
 </div>
 <div class="label">Aviso no telão</div>
-<div class="avisoRow">
-  <input id="inAviso" type="text" placeholder="Escreva o aviso (ex.: Faltam 5 minutos)" maxlength="140">
-  <div class="grid">
-    <button onclick="sendAviso(this)">Enviar aviso</button>
-    <button onclick="send(this,'aviso_hide')">Esconder aviso</button>
-  </div>
-  <div id="avisoAtual"></div>
+<input id="inAviso" type="text" placeholder="Escreva o aviso (ex.: Faltam 5 minutos)" maxlength="140">
+<div class="row">
+  <div class="c2"><button onclick="sendAviso(this)">Enviar aviso</button></div>
+  <div class="c2 last"><button onclick="send(this,'aviso_hide')">Esconder aviso</button></div>
 </div>
-<div class="foot">Controle remoto do A Media Presenter na mesma rede Wi-Fi.<br>
-Dica: no Safari, toque em Compartilhar → <b>Adicionar à Tela de Início</b> para virar um app.</div>
+<div id="avisoAtual"></div>
+<div class="foot">Controle remoto do A Media Presenter na mesma rede Wi-Fi — funciona em
+iPhone, Android e qualquer navegador (Safari, Chrome, Samsung Internet, Firefox).<br>
+Dica: use <b>Adicionar à Tela de Início</b> no menu do navegador para virar um app.</div>
 <script>
-  var lastOk = 0, timer = null;
-  function flash(btn) { if (!btn) return; btn.classList.add('sent'); setTimeout(function(){ btn.classList.remove('sent'); }, 350); }
-  async function send(btn, cmd, extra) {
-    flash(btn);
+  // ES5 + XMLHttpRequest de propósito: funciona em navegadores móveis
+  // antigos e novos. Nada aqui pode apagar a página se algo falhar.
+  function el(id) { return document.getElementById(id); }
+  function hasClass(e, c) { return (' ' + e.className + ' ').indexOf(' ' + c + ' ') >= 0; }
+  function addClass(e, c) { if (!hasClass(e, c)) e.className = (e.className + ' ' + c).replace(/^\s+/, ''); }
+  function removeClass(e, c) {
+    e.className = (' ' + e.className + ' ').replace(' ' + c + ' ', ' ').replace(/^\s+|\s+$/g, '');
+  }
+  function setClass(e, c, on) { if (on) addClass(e, c); else removeClass(e, c); }
+  function flash(btn) {
+    if (!btn) return;
+    addClass(btn, 'sent');
+    setTimeout(function () { removeClass(btn, 'sent'); }, 350);
+  }
+  function xhr(method, url, body, done) {
+    var x;
+    try { x = new XMLHttpRequest(); } catch (e) { done(false, null); return; }
+    var finished = false;
+    var timer = setTimeout(function () {
+      if (!finished) { finished = true; try { x.abort(); } catch (e2) {} done(false, null); }
+    }, 4000);
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4 || finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (x.status >= 200 && x.status < 300) done(true, x.responseText);
+      else done(false, null);
+    };
     try {
-      var r = await fetch('/api/cmd', {method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(Object.assign({cmd: cmd}, extra || {}))});
-      if (!r.ok) throw new Error(r.status);
-      refresh();
-    } catch (e) { setConn(false); }
+      x.open(method, url, true);
+      if (body !== null) x.setRequestHeader('Content-Type', 'application/json');
+      x.send(body);
+    } catch (e3) {
+      if (!finished) { finished = true; clearTimeout(timer); done(false, null); }
+    }
+  }
+  function send(btn, cmd, extra) {
+    flash(btn);
+    var payload = {cmd: cmd};
+    if (extra) { for (var k in extra) { if (extra.hasOwnProperty(k)) payload[k] = extra[k]; } }
+    xhr('POST', '/api/cmd', JSON.stringify(payload), function (ok) {
+      if (ok) refresh(); else setConn(false);
+    });
   }
   function setCustom(btn) {
-    var m = Math.max(0, Math.min(599, parseInt(document.getElementById('inMin').value || '0', 10) || 0));
-    var s = Math.max(0, Math.min(59, parseInt(document.getElementById('inSec').value || '0', 10) || 0));
+    var m = parseInt(el('inMin').value, 10); if (isNaN(m)) m = 0;
+    var s = parseInt(el('inSec').value, 10); if (isNaN(s)) s = 0;
+    m = Math.max(0, Math.min(599, m));
+    s = Math.max(0, Math.min(59, s));
     send(btn, 'set', {minutes: m, seconds: s});
   }
+  function trimText(t) { return t.replace(/^\s+|\s+$/g, ''); }
   function sendAviso(btn) {
-    var t = document.getElementById('inAviso').value.trim();
-    if (!t) { document.getElementById('inAviso').focus(); return; }
+    var t = trimText(el('inAviso').value);
+    if (!t) { el('inAviso').focus(); return; }
     send(btn, 'aviso', {text: t});
   }
+  var fails = 0;
   function setConn(ok) {
-    var c = document.getElementById('conn');
-    c.textContent = ok ? '● conectado' : '● sem conexão — tentando de novo…';
-    c.classList.toggle('off', !ok);
-    if (!ok) document.getElementById('status').textContent = 'Verifique se o iPhone está na mesma rede Wi-Fi do computador.';
+    var c = el('conn');
+    if (ok) {
+      fails = 0;
+      c.innerHTML = '&#9679; conectado';
+      c.className = 'ok';
+      el('ajuda').style.display = 'none';
+    } else {
+      fails++;
+      c.innerHTML = '&#9679; sem conexão — tentando de novo&#8230;';
+      c.className = 'off';
+      el('status').innerHTML = 'Sem conexão com o programa. Tentando reconectar&#8230;';
+      if (fails >= 2) el('ajuda').style.display = 'block';
+    }
   }
-  async function refresh() {
-    try {
-      var r = await fetch('/api/state', {cache: 'no-store'});
-      if (!r.ok) throw new Error(r.status);
-      var s = await r.json();
-      lastOk = Date.now(); setConn(true);
-      var tempo = document.getElementById('tempo');
-      tempo.textContent = s.text || '00:00';
+  function refresh() {
+    xhr('GET', '/api/state?t=' + (new Date()).getTime(), null, function (ok, text) {
+      if (!ok) { setConn(false); return; }
+      var s;
+      try { s = JSON.parse(text); } catch (e) { setConn(false); return; }
+      setConn(true);
+      var tempo = el('tempo');
+      tempo.innerHTML = s.text || '00:00';
       tempo.className = s.expired ? 'expired' : (s.level === 'danger' ? 'danger' : (s.level === 'warn' ? 'warn' : ''));
-      document.getElementById('relogio').textContent = s.clock || '';
-      var st = document.getElementById('status');
-      st.innerHTML = '<b>' + (s.expired ? 'TEMPO ESGOTADO' : (s.running ? 'Rodando' : 'Pausado')) + '</b> · ' +
-        (s.count_down ? 'Regressiva' : 'Progressiva') + (s.blackout ? ' · <span class="blk">BLACKOUT</span>' : '');
-      var bp = document.getElementById('btnPlay');
-      bp.textContent = s.running ? '⏸ Pausar' : '▶ Iniciar';
-      bp.classList.toggle('paused', !s.running);
-      document.getElementById('btnBlack').classList.toggle('active', !!s.blackout);
-      document.getElementById('btnDown').classList.toggle('active', !!s.count_down);
-      document.getElementById('btnUp').classList.toggle('active', !s.count_down);
-      document.getElementById('avisoAtual').textContent =
-        s.aviso_active && s.aviso_text ? 'Aviso no telão: “' + s.aviso_text + '”' : '';
-    } catch (e) { setConn(false); }
+      el('relogio').innerHTML = s.clock || '';
+      var st = '<b>' + (s.expired ? 'TEMPO ESGOTADO' : (s.running ? 'Rodando' : 'Pausado')) + '</b> &#183; ' +
+        (s.count_down ? 'Regressiva' : 'Progressiva');
+      if (s.blackout) st += ' &#183; <b style="color:#ff7b72">BLACKOUT</b>';
+      el('status').innerHTML = st;
+      var bp = el('btnPlay');
+      bp.innerHTML = s.running ? '&#10073;&#10073; Pausar' : '&#9654; Iniciar';
+      setClass(bp, 'paused', !s.running);
+      setClass(el('btnBlack'), 'active', !!s.blackout);
+      setClass(el('btnDown'), 'active', !!s.count_down);
+      setClass(el('btnUp'), 'active', !s.count_down);
+      el('avisoAtual').innerHTML =
+        (s.aviso_active && s.aviso_text) ? 'Aviso no telão: ' + s.aviso_text : '';
+    });
   }
-  function loop() { refresh(); timer = setTimeout(loop, document.hidden ? 2000 : 400); }
-  document.addEventListener('visibilitychange', function(){ if (!document.hidden) refresh(); });
-  window.addEventListener('online', refresh);
+  function loop() {
+    refresh();
+    setTimeout(loop, document.hidden ? 2000 : 450);
+  }
+  if (document.addEventListener) {
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); }, false);
+  }
   loop();
 </script>
 </body>
@@ -3724,7 +3791,7 @@ class CronometroApp(QMainWindow):
             self._remote_url = f"http://{ip}:{port}"
             try:
                 self.statusBar().showMessage(
-                    f"Controle remoto (iPhone): {self._remote_url}"
+                    f"Controle remoto (celular): {self._remote_url}"
                 )
             except Exception:
                 pass
@@ -3878,11 +3945,11 @@ class CronometroApp(QMainWindow):
         """Janela com QR code + endereço para abrir o remoto no iPhone."""
         url = getattr(self, "_remote_url", "") or ""
         dlg = QDialog(self)
-        dlg.setWindowTitle("Controle remoto no iPhone")
+        dlg.setWindowTitle("Controle remoto no celular")
         lay = QVBoxLayout(dlg)
         lay.setContentsMargins(22, 18, 22, 18)
         lay.setSpacing(12)
-        title = QLabel("📱  Controle remoto no iPhone")
+        title = QLabel("📱  Controle remoto no celular")
         title.setAlignment(Qt.AlignCenter)
         title.setStyleSheet("font-size:19px; font-weight:800; color:#FF8C00;")
         lay.addWidget(title)
@@ -3912,10 +3979,14 @@ class CronometroApp(QMainWindow):
                 qr_label.setPixmap(QPixmap.fromImage(img))
                 lay.addWidget(qr_label)
             steps = QLabel(
-                "1. iPhone e computador na <b>mesma rede Wi-Fi</b>.<br>"
-                "2. Aponte a <b>câmera do iPhone</b> para o QR code<br>"
-                "&nbsp;&nbsp;&nbsp;e toque no link que aparecer.<br>"
-                "3. No Safari: <b>Compartilhar → Adicionar à Tela<br>"
+                "Funciona em <b>qualquer celular</b> (iPhone ou Android)<br>"
+                "e em <b>qualquer navegador</b> (Safari, Chrome,<br>"
+                "Samsung Internet, Firefox…).<br><br>"
+                "1. Celular e computador na <b>mesma rede Wi-Fi</b>.<br>"
+                "2. Aponte a <b>câmera do celular</b> para o QR code<br>"
+                "&nbsp;&nbsp;&nbsp;e toque no link que aparecer (ou digite<br>"
+                "&nbsp;&nbsp;&nbsp;o endereço abaixo no navegador).<br>"
+                "3. No menu do navegador: <b>Adicionar à Tela<br>"
                 "&nbsp;&nbsp;&nbsp;de Início</b> para virar um app."
             )
             steps.setStyleSheet("font-size:15px;")
@@ -4024,10 +4095,10 @@ class CronometroApp(QMainWindow):
         )
         self.btn_studio_close_outputs = QPushButton("■  FECHAR SAÍDAS")
         # v1.3.9: abre o QR code/endereço do controle remoto do iPhone.
-        self.btn_studio_remote = QPushButton("📱  iPHONE")
+        self.btn_studio_remote = QPushButton("📱  CELULAR")
         self.btn_studio_remote.setToolTip(
-            "Controle remoto pelo iPhone: mostra o QR code e o endereço "
-            "para abrir no Safari (mesma rede Wi-Fi)"
+            "Controle remoto pelo celular (qualquer aparelho e navegador): "
+            "mostra o QR code e o endereço para abrir na mesma rede Wi-Fi"
         )
         self.btn_studio_blackout.setCheckable(True)
         for b in (self.btn_studio_start, self.btn_studio_pause, self.btn_studio_reset,
@@ -4060,9 +4131,9 @@ class CronometroApp(QMainWindow):
         logo_row.setAlignment(Qt.AlignCenter)
         self.lbl_logo = QLabel()
         self.lbl_logo.setAlignment(Qt.AlignCenter)
-        self.lbl_logo.setMinimumHeight(56)
-        self.lbl_logo.setMaximumHeight(72)
-        self.lbl_logo.setMinimumWidth(160)
+        self.lbl_logo.setMinimumHeight(104)
+        self.lbl_logo.setMaximumHeight(134)
+        self.lbl_logo.setMinimumWidth(260)
         self.lbl_logo.setStyleSheet(
             "background: #0A0A12; border: 1px solid #3A3060; border-radius: 8px; padding: 4px;"
         )
@@ -4073,7 +4144,7 @@ class CronometroApp(QMainWindow):
                 pm = QPixmap(str(logo_path))
                 if not pm.isNull():
                     self.lbl_logo.setPixmap(
-                        pm.scaled(220, 60, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                        pm.scaled(420, 118, Qt.KeepAspectRatio, Qt.SmoothTransformation)
                     )
                     loaded = True
                     try:
@@ -4085,7 +4156,7 @@ class CronometroApp(QMainWindow):
         if not loaded:
             self.lbl_logo.setText("A Media Presenter")
             self.lbl_logo.setStyleSheet(
-                "color:#FF8C00; font-weight:900; font-size:16px;"
+                "color:#FF8C00; font-weight:900; font-size:30px;"
                 "background:#12081f; border:1px solid #7b2cbf; border-radius:8px; padding:8px;"
             )
         logo_row.addWidget(self.lbl_logo, 1)

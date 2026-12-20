@@ -36,7 +36,7 @@ def check(name, cond, extra=""):
 # --- página: visual de app, sem recursos externos ---
 html = C._REMOTE_HTML
 for trecho in ("apple-mobile-web-app-capable", "apple-touch-icon",
-               "A Media Cronômetro", "theme-color", "user-scalable=no",
+               "A Media Cronômetro", "theme-color",
                "Adicionar à Tela de Início", "Enviar aviso", "Tempo pronto",
                "Tempo personalizado", "Blackout", "Regressiva"):
     check(f"página contém '{trecho}'", trecho in html)
@@ -44,6 +44,18 @@ externos = [t for t in ("http://", "https://", "//cdn", "googleapis")
             if t in html]
 check("página sem recursos externos (funciona sem internet)",
       not externos, str(externos))
+# v1.4.1: sem tela preta e universal — conteúdo visível sem JS,
+# logo grande, aviso de conexão e JS ES5/XHR (sem sintaxe moderna)
+for trecho in ('<img class="logo" src="/icon.png"', 'width="260"',
+               "qualquer celular, qualquer navegador", "conectando",
+               "mesma rede Wi-Fi", "XMLHttpRequest", "Adicionar à Tela de Início"):
+    check(f"página universal contém '{trecho}'", trecho in html)
+proibidos = [t for t in ("async ", "await ", "fetch(", "=>", "?.", "??",
+                          "Object.assign", "classList", "display: grid",
+                          "env(safe-area", "let ", "const ", "`")
+             if t in html]
+check("JS/CSS sem sintaxe incompatível com navegadores antigos",
+      not proibidos, str(proibidos))
 
 # --- QR code embutido decodifica para o endereço certo ---
 for url in ("http://192.168.0.10:8765", "http://192.168.100.100:8765"):
@@ -70,10 +82,27 @@ win.resize(1440, 900)
 win.show()
 app.processEvents()
 check("janela visível em 1440x900", win.isVisible() and win.width() == 1440)
-check("botão 📱 iPHONE no topo",
+check("botão 📱 CELULAR no topo",
       getattr(win, "btn_studio_remote", None) is not None
-      and win.btn_studio_remote.isVisible())
-check("versão 1.4.0", C.APP_VERSION == "1.4.0", C.APP_VERSION)
+      and win.btn_studio_remote.isVisible()
+      and "CELULAR" in win.btn_studio_remote.text(),
+      win.btn_studio_remote.text())
+_pm = win.lbl_logo.pixmap()
+check("logo do desktop maior (pixmap alto > 90px, antes 60px)",
+      _pm is not None and not _pm.isNull() and _pm.height() > 90
+      and win.lbl_logo.height() >= 100,
+      f"pixmap {_pm.width()}x{_pm.height()} label {win.lbl_logo.width()}x{win.lbl_logo.height()}")
+_hbar = win._controls_scroll.horizontalScrollBar()
+check("sem rolagem horizontal dos controles em 1440x900",
+      _hbar.maximum() == 0, f"max={_hbar.maximum()}")
+win.resize(1000, 700)
+app.processEvents()
+check("sem rolagem horizontal dos controles em 1000x700",
+      win._controls_scroll.horizontalScrollBar().maximum() == 0,
+      f"max={win._controls_scroll.horizontalScrollBar().maximum()}")
+win.resize(1440, 900)
+app.processEvents()
+check("versão 1.4.1", C.APP_VERSION == "1.4.1", C.APP_VERSION)
 check("servidor do remoto subiu", bool(getattr(win, "_remote_url", "")),
       getattr(win, "_remote_url", ""))
 base = f"http://127.0.0.1:{win._remote_port}"
@@ -160,7 +189,7 @@ try:
     check("comando inválido retorna erro", False)
 except urllib.error.HTTPError as e:
     check("comando inválido retorna erro", e.code == 400, str(e.code))
-check("servidor continua de pé", state()["version"] == "1.4.0")
+check("servidor continua de pé", state()["version"] == "1.4.1")
 
 print()
 if fails:

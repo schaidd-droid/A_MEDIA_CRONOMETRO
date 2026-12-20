@@ -15,6 +15,29 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Melhorias da v1.4.1 (sobre a v1.4.0)
+
+Correção pedida pelo Alan após testar a v1.4.0 ("o navegador não abre,
+a tela está preta"):
+
+1. **Controle remoto universal, sem tela preta** — a página agora
+   funciona em **qualquer celular** (iPhone ou Android) e **qualquer
+   navegador** (Safari, Chrome, Samsung Internet, Firefox), inclusive
+   navegadores antigos: JavaScript simples (ES5 + XMLHttpRequest, sem
+   `async/fetch`/sintaxe moderna) e layout sem depender de CSS grid ou
+   safe-area. O conteúdo (logo, nome, "conectando…") já aparece no HTML
+   inicial, mesmo se o JavaScript falhar; se não conectar, a página
+   mostra o que conferir (mesma rede Wi-Fi, programa aberto, firewall)
+   e tenta reconectar sozinha. Todas as funções do remoto continuam:
+   cronômetro gigante sincronizado, cores, TEMPO ESGOTADO + excedente,
+   iniciar/pausar, zerar, blackout, ajustes, tempos prontos,
+   personalizado, regressiva/progressiva e aviso ao telão, sem
+   internet.
+2. **Logo maior** — no topo da coluna de controles do programa
+   (de ~220×60 para ~420×118) e grande no topo da página do celular.
+3. **Textos genéricos** — o botão do topo virou **📱 CELULAR** e a
+   janela do QR code explica o uso em qualquer celular/navegador.
+
 ## Melhorias da v1.4.0 (sobre a v1.3.8)
 
 Junta duas novidades pedidas pelo Alan, ainda não entregues — a entrega
