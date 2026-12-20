@@ -1,0 +1,33 @@
+# Gera o executável Windows (.exe) na nuvem.
+# Como usar:
+#   1. No GitHub, vá em Actions > "Build Windows app" > Run workflow
+#      (ou faça push de uma alteração no .py que o build inicia sozinho)
+#   2. Baixe o artefato "A_Media_Cronometro_windows" (o .exe dentro)
+name: Build Windows app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependências
+        run: pip install -r requirements.txt PyInstaller
+
+      - name: Compilar com PyInstaller
+        run: python -m PyInstaller --noconfirm --onefile --windowed --name "A_Media_Cronometro" --icon logo.ico --add-data "a_media_presenter_logo.png;." A_Media_Cronometro.py
+
+      - name: Publicar o executável como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: A_Media_Cronometro_windows
+          path: dist/A_Media_Cronometro.exe
