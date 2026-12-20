@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Testes da v1.4.1 — clique no PVW rola os controles até a seção.
+"""Testes da v1.4.2 — clique no PVW rola os controles até a seção.
 
 Clique simples (sem arrastar) no Monitor A/B/C ou no cabeçalho do
 monitor rola a coluna de controles da esquerda até a seção
@@ -42,14 +42,14 @@ def pump(ms=600):
         QTest.qWait(10)
 
 
-check("versão é 1.4.1", C.APP_VERSION == "1.4.1", C.APP_VERSION)
+check("versão é 1.4.2", C.APP_VERSION == "1.4.2", C.APP_VERSION)
 
 win = C.CronometroApp()
 win.resize(1440, 900)
 win.show()
 pump(400)
 
-check("título da janela mostra v1.4.1", "v1.4.1" in win.windowTitle(),
+check("título da janela mostra v1.4.2", "v1.4.2" in win.windowTitle(),
       win.windowTitle())
 
 scroll = win._controls_scroll

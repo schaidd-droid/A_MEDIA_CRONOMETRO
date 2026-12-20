@@ -56,6 +56,17 @@ proibidos = [t for t in ("async ", "await ", "fetch(", "=>", "?.", "??",
              if t in html]
 check("JS/CSS sem sintaxe incompatível com navegadores antigos",
       not proibidos, str(proibidos))
+# v1.4.2: seção Aparência no celular (cores/fontes/idioma)
+for trecho in ("Aparência", "Cor de fundo", "Cor do número",
+               "Cor da escrita do aviso", "Tamanho das fontes",
+               "Linguagem da escrita", 'type="color"', "Português",
+               "English", "Español", "Français", "Deutsch", "Italiano",
+               "data-target=\"bg_top\"", "data-target=\"bg_bottom\"",
+               "2 cores (metade/metade)", "Cor de cima", "Cor de baixo",
+               "data-target=\"number\"",
+               "data-target=\"aviso\"", "fontNumberVal", "fontAvisoVal",
+               "langAtual"):
+    check(f"página aparência contém '{trecho}'", trecho in html)
 
 # --- QR code embutido decodifica para o endereço certo ---
 for url in ("http://192.168.0.10:8765", "http://192.168.100.100:8765"):
@@ -102,7 +113,7 @@ check("sem rolagem horizontal dos controles em 1000x700",
       f"max={win._controls_scroll.horizontalScrollBar().maximum()}")
 win.resize(1440, 900)
 app.processEvents()
-check("versão 1.4.1", C.APP_VERSION == "1.4.1", C.APP_VERSION)
+check("versão 1.4.2", C.APP_VERSION == "1.4.2", C.APP_VERSION)
 check("servidor do remoto subiu", bool(getattr(win, "_remote_url", "")),
       getattr(win, "_remote_url", ""))
 base = f"http://127.0.0.1:{win._remote_port}"
@@ -180,6 +191,101 @@ s = cmd({"cmd": "add", "seconds": 60})
 check("+1 min após esgotar limpa o esgotado", s["expired"] is False, str(s))
 s = cmd({"cmd": "reset"})
 check("zerar volta ao preset", s["running"] is False, str(s))
+# --- v1.4.2: aparência pelo celular (mecanismos reais) ---
+s = state()
+check("estado traz aparência atual",
+      all(k in s for k in ("bg_color", "number_color", "aviso_color",
+                           "font_number", "font_aviso", "aviso_lang",
+                           "aviso_lang_name")), str(s))
+s = cmd({"cmd": "color", "target": "bg", "value": "#112233"})
+check("cor de fundo pelo celular",
+      s["bg_color"] == "#112233" and win.bg_color_a == "#112233"
+      and win.bg_color_a_bottom == "#112233" and win.bg_dual_a is False,
+      str(s["bg_color"]))
+# fundo 2 cores (metade/metade) e volta p/ 1 cor
+s = cmd({"cmd": "color", "target": "bg_bottom", "value": "#224466"})
+check("cor de baixo liga fundo 2 cores",
+      s["bg_dual"] is True and s["bg_color"] == "#112233"
+      and s["bg_color_bottom"] == "#224466"
+      and win.bg_dual_a is True and win.chk_bg_dual_a.isChecked(),
+      str(s))
+s = cmd({"cmd": "color", "target": "bg_top", "value": "#AA0000"})
+check("cor de cima no modo 2 cores não mexe na de baixo",
+      s["bg_dual"] is True and s["bg_color"] == "#AA0000"
+      and s["bg_color_bottom"] == "#224466", str(s))
+s = cmd({"cmd": "bg_mode", "value": "single"})
+check("volta p/ fundo 1 cor",
+      s["bg_dual"] is False and s["bg_color"] == "#AA0000"
+      and s["bg_color_bottom"] == "#AA0000"
+      and win.bg_dual_a is False and not win.chk_bg_dual_a.isChecked(),
+      str(s))
+s = cmd({"cmd": "bg_mode", "value": "dual"})
+check("botão 2 cores religa o dual",
+      s["bg_dual"] is True and win.bg_dual_a is True, str(s))
+s = cmd({"cmd": "color", "target": "bg_bottom", "value": "azul"})
+check("cor de baixo inválida recusada",
+      s["bg_color_bottom"] == "#AA0000" and s["bg_dual"] is True, str(s))
+s = cmd({"cmd": "bg_mode", "value": "banana"})
+check("modo de fundo inválido recusado", s["bg_dual"] is True)
+s = cmd({"cmd": "bg_mode", "value": "single"})
+check("fundo 1 cor p/ seguir o teste", s["bg_dual"] is False)
+s = cmd({"cmd": "color", "target": "number", "value": "#ff8800"})
+check("cor do número pelo celular",
+      s["number_color"] == "#FF8800" and win.color_crono == "#FF8800"
+      and win._user_color_crono == "#FF8800", str(s["number_color"]))
+s = cmd({"cmd": "color", "target": "aviso", "value": "#00AAFF"})
+check("cor do aviso pelo celular",
+      s["aviso_color"] == "#00AAFF" and win.aviso_color == "#00AAFF",
+      str(s["aviso_color"]))
+antes = (win.bg_color_a, win.color_crono, win.aviso_color)
+s = cmd({"cmd": "color", "target": "bg", "value": "vermelho"})
+s = cmd({"cmd": "color", "target": "number", "value": "#12345"})
+s = cmd({"cmd": "color", "target": "aviso", "value": "#GGGGGG"})
+s = cmd({"cmd": "color", "target": "telhado", "value": "#000000"})
+check("cores inválidas recusadas sem quebrar",
+      (win.bg_color_a, win.color_crono, win.aviso_color) == antes,
+      str(antes))
+f0 = win.font_crono
+s = cmd({"cmd": "font", "target": "number", "delta": 20})
+check("fonte do número +20", s["font_number"] == f0 + 20
+      and win.spin_font_crono.value() == f0 + 20, str(s["font_number"]))
+s = cmd({"cmd": "font", "target": "number", "delta": -20})
+check("fonte do número -20 volta", s["font_number"] == f0)
+a0 = win.aviso_font
+s = cmd({"cmd": "font", "target": "aviso", "delta": 10})
+check("fonte do aviso +10", s["font_aviso"] == a0 + 10
+      and win.spin_aviso_font.value() == a0 + 10, str(s["font_aviso"]))
+s = cmd({"cmd": "font", "target": "aviso", "delta": -10})
+check("fonte do aviso -10 volta", s["font_aviso"] == a0)
+s = cmd({"cmd": "font", "target": "number", "value": 99999})
+check("fonte do número respeita limite do controle",
+      s["font_number"] == win.spin_font_crono.maximum(), str(s["font_number"]))
+s = cmd({"cmd": "font", "target": "number", "value": f0})
+s = cmd({"cmd": "font", "target": "aviso", "value": 1})
+check("fonte do aviso respeita mínimo do controle",
+      s["font_aviso"] == win.spin_aviso_font.minimum(), str(s["font_aviso"]))
+s = cmd({"cmd": "font", "target": "aviso", "value": a0})
+s = cmd({"cmd": "font", "target": "nada", "delta": 50})
+check("fonte alvo inválido ignorado",
+      win.font_crono == f0 and win.aviso_font == a0)
+# idioma da escrita: aviso em português traduz pelo mecanismo existente
+s = cmd({"cmd": "aviso", "text": "Obrigado"})
+check("aviso pt antes da troca", s["aviso_text"] == "Obrigado", str(s))
+s = cmd({"cmd": "aviso_lang", "value": "en"})
+check("idioma do aviso vira English e traduz",
+      s["aviso_lang"] == "en" and s["aviso_lang_name"] == "English"
+      and win.aviso_lang == "en"
+      and win.combo_aviso_lang.currentData() == "en"
+      and s["aviso_text"].lower() == "thank you", str(s))
+s = cmd({"cmd": "aviso_lang", "value": "xx"})
+check("idioma inválido recusado", s["aviso_lang"] == "en"
+      and win.aviso_lang == "en")
+s = cmd({"cmd": "aviso_lang", "value": "pt"})
+check("idioma volta p/ Português",
+      s["aviso_lang"] == "pt" and s["aviso_lang_name"] == "Português"
+      and win.combo_aviso_lang.currentData() == "pt", str(s))
+s = cmd({"cmd": "aviso_hide"})
+
 # comando inválido não derruba o servidor
 try:
     req = urllib.request.Request(base + "/api/cmd", data=b"lixo",
@@ -189,7 +295,7 @@ try:
     check("comando inválido retorna erro", False)
 except urllib.error.HTTPError as e:
     check("comando inválido retorna erro", e.code == 400, str(e.code))
-check("servidor continua de pé", state()["version"] == "1.4.1")
+check("servidor continua de pé", state()["version"] == "1.4.2")
 
 print()
 if fails:

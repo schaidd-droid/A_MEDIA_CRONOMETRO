@@ -15,6 +15,35 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Melhorias da v1.4.2 (sobre a v1.4.1)
+
+Pedido do Alan após aprovar o controle no celular ("muito bom ficou
+no celular"): mais recursos na página do celular, na nova seção
+**Aparência** (abaixo do aviso, sem esconder os controles do timer):
+
+1. **Cor de fundo** do Monitor A/telão — **1 cor ou 2 cores
+   (metade/metade)**, igual ao desktop: botões 1 cor / 2 cores,
+   paleta + seletor para a cor de cima e para a cor de baixo
+   (escolher a de baixo liga as 2 faixas horizontais), pelo mesmo
+   mecanismo do programa (`bg_color_a`/`bg_color_a_bottom`/
+   `bg_dual_a`), com o modo sincronizado na página.
+2. **Cor do número** (dígitos do cronômetro) — paleta + seletor,
+   na cor real do programa (amarelo/vermelho de alerta continuam).
+3. **Cor da escrita do aviso** — paleta + seletor, na cor real.
+4. **Tamanho das fontes** — botões −/+ separados para **número**
+   (±20 px) e **aviso** (±10 px), com o tamanho atual visível,
+   respeitando os limites dos controles do programa.
+5. **Linguagem da escrita** — botões Português/English/Español/
+   Français/Deutsch/Italiano/中文 mostrando o idioma atual; troca
+   pelo mecanismo real de tradução do aviso (offline na hora,
+   online em segundo plano quando preciso).
+
+Tudo reflete de verdade no programa/telão e o estado atual
+(cores/fontes/idioma) vem do programa, sincronizado na página.
+Entradas são validadas no servidor (cor só `#RRGGBB`, fonte dentro
+dos limites, idioma só da lista). A página continua universal
+(qualquer celular/navegador, ES5/XHR, sem tela preta, logo grande).
+
 ## Melhorias da v1.4.1 (sobre a v1.4.0)
 
 Correção pedida pelo Alan após testar a v1.4.0 ("o navegador não abre,

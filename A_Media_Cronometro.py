@@ -785,7 +785,10 @@ CANVAS_W, CANVAS_H = 1920, 1080
 # excedente) — ainda não entregue, entra junto na v1.4.0.
 # v1.4.0: clique (sem arrastar) num monitor PVW A/B/C rola a coluna de
 # controles até a seção correspondente, alinhada no topo e destacada.
-APP_VERSION = "1.4.1"
+# v1.4.2: remoto do celular ganha aparência — cor de fundo/número/aviso,
+# tamanho das fontes (número e aviso) e idioma da escrita do aviso,
+# ligados aos controles reais do programa.
+APP_VERSION = "1.4.2"
 
 
 def _app_data_dir():
@@ -3088,6 +3091,21 @@ _REMOTE_HTML = r'''<!DOCTYPE html>
   input[type=text] { text-align: left; font-size: 18px; padding: 16px 14px; margin-bottom: 10px; }
   #avisoAtual { font-size: 14px; color: #ffee88; min-height: 18px; margin-top: 8px; }
   .foot { margin-top: 24px; color: #888888; font-size: 13px; line-height: 1.5; }
+  .swrow { width: 100%; margin: 0 0 8px; }
+  .swrow:after { content: ""; display: table; clear: both; }
+  button.sw { float: left; width: 11.1%; margin-right: 1.5%; min-height: 50px;
+              padding: 0; border-radius: 12px; border: 2px solid #444455; }
+  button.sw.last { margin-right: 0; }
+  button.sw.sel { outline: 3px solid #ffffff; border-color: #ffffff; }
+  .pickrow { width: 100%; margin: 0 0 6px; }
+  .pickrow:after { content: ""; display: table; clear: both; }
+  .picklab { float: left; width: 62%; text-align: left; font-size: 16px; color: #cccccc;
+             padding-top: 14px; }
+  .pickbox { float: left; width: 38%; }
+  input[type=color] { width: 100%; height: 50px; background: #16161d;
+                      border: 1px solid #2e2e3d; border-radius: 12px; padding: 4px; }
+  .fontval { font-size: 22px; font-weight: bold; color: #ffffff; padding-top: 16px; }
+  button.lang { font-size: 16px; padding: 14px 2px; min-height: 56px; }
 </style>
 </head>
 <body>
@@ -3146,6 +3164,88 @@ Ative o JavaScript do navegador para usar os botões do controle remoto.</div></
   <div class="c2 last"><button onclick="send(this,'aviso_hide')">Esconder aviso</button></div>
 </div>
 <div id="avisoAtual"></div>
+<div class="label">Aparência</div>
+<div class="label">Cor de fundo</div>
+<div class="row">
+  <div class="c2"><button id="btnBgSingle" onclick="setBgMode(this,'single')">1 cor</button></div>
+  <div class="c2 last"><button id="btnBgDual" onclick="setBgMode(this,'dual')">2 cores (metade/metade)</button></div>
+</div>
+<div class="label">Cor de cima</div>
+<div class="swrow">
+  <button class="sw" title="Preto" aria-label="Preto" data-target="bg_top" data-color="#000000" style="background:#000000" onclick="sendColor(this,'bg_top','#000000')">&nbsp;</button>
+  <button class="sw" title="Branco" aria-label="Branco" data-target="bg_top" data-color="#FFFFFF" style="background:#FFFFFF" onclick="sendColor(this,'bg_top','#FFFFFF')">&nbsp;</button>
+  <button class="sw" title="Vermelho" aria-label="Vermelho" data-target="bg_top" data-color="#FF2222" style="background:#FF2222" onclick="sendColor(this,'bg_top','#FF2222')">&nbsp;</button>
+  <button class="sw" title="Laranja" aria-label="Laranja" data-target="bg_top" data-color="#FF8C00" style="background:#FF8C00" onclick="sendColor(this,'bg_top','#FF8C00')">&nbsp;</button>
+  <button class="sw" title="Amarelo" aria-label="Amarelo" data-target="bg_top" data-color="#FFEE00" style="background:#FFEE00" onclick="sendColor(this,'bg_top','#FFEE00')">&nbsp;</button>
+  <button class="sw" title="Verde" aria-label="Verde" data-target="bg_top" data-color="#00CC66" style="background:#00CC66" onclick="sendColor(this,'bg_top','#00CC66')">&nbsp;</button>
+  <button class="sw" title="Azul" aria-label="Azul" data-target="bg_top" data-color="#2266FF" style="background:#2266FF" onclick="sendColor(this,'bg_top','#2266FF')">&nbsp;</button>
+  <button class="sw last" title="Roxo" aria-label="Roxo" data-target="bg_top" data-color="#8833FF" style="background:#8833FF" onclick="sendColor(this,'bg_top','#8833FF')">&nbsp;</button>
+</div>
+<div class="pickrow"><div class="picklab">Outra cor de cima:</div>
+<div class="pickbox"><input id="pickBg" type="color" value="#000000" onchange="pickColor(this,'bg_top')"></div></div>
+<div class="label">Cor de baixo (liga as 2 cores)</div>
+<div class="swrow">
+  <button class="sw" title="Preto" aria-label="Preto" data-target="bg_bottom" data-color="#000000" style="background:#000000" onclick="sendColor(this,'bg_bottom','#000000')">&nbsp;</button>
+  <button class="sw" title="Branco" aria-label="Branco" data-target="bg_bottom" data-color="#FFFFFF" style="background:#FFFFFF" onclick="sendColor(this,'bg_bottom','#FFFFFF')">&nbsp;</button>
+  <button class="sw" title="Vermelho" aria-label="Vermelho" data-target="bg_bottom" data-color="#FF2222" style="background:#FF2222" onclick="sendColor(this,'bg_bottom','#FF2222')">&nbsp;</button>
+  <button class="sw" title="Laranja" aria-label="Laranja" data-target="bg_bottom" data-color="#FF8C00" style="background:#FF8C00" onclick="sendColor(this,'bg_bottom','#FF8C00')">&nbsp;</button>
+  <button class="sw" title="Amarelo" aria-label="Amarelo" data-target="bg_bottom" data-color="#FFEE00" style="background:#FFEE00" onclick="sendColor(this,'bg_bottom','#FFEE00')">&nbsp;</button>
+  <button class="sw" title="Verde" aria-label="Verde" data-target="bg_bottom" data-color="#00CC66" style="background:#00CC66" onclick="sendColor(this,'bg_bottom','#00CC66')">&nbsp;</button>
+  <button class="sw" title="Azul" aria-label="Azul" data-target="bg_bottom" data-color="#2266FF" style="background:#2266FF" onclick="sendColor(this,'bg_bottom','#2266FF')">&nbsp;</button>
+  <button class="sw last" title="Roxo" aria-label="Roxo" data-target="bg_bottom" data-color="#8833FF" style="background:#8833FF" onclick="sendColor(this,'bg_bottom','#8833FF')">&nbsp;</button>
+</div>
+<div class="pickrow"><div class="picklab">Outra cor de baixo:</div>
+<div class="pickbox"><input id="pickBgBottom" type="color" value="#111111" onchange="pickColor(this,'bg_bottom')"></div></div>
+<div class="label">Cor do número</div>
+<div class="swrow">
+  <button class="sw" title="Preto" aria-label="Preto" data-target="number" data-color="#000000" style="background:#000000" onclick="sendColor(this,'number','#000000')">&nbsp;</button>
+  <button class="sw" title="Branco" aria-label="Branco" data-target="number" data-color="#FFFFFF" style="background:#FFFFFF" onclick="sendColor(this,'number','#FFFFFF')">&nbsp;</button>
+  <button class="sw" title="Vermelho" aria-label="Vermelho" data-target="number" data-color="#FF2222" style="background:#FF2222" onclick="sendColor(this,'number','#FF2222')">&nbsp;</button>
+  <button class="sw" title="Laranja" aria-label="Laranja" data-target="number" data-color="#FF8C00" style="background:#FF8C00" onclick="sendColor(this,'number','#FF8C00')">&nbsp;</button>
+  <button class="sw" title="Amarelo" aria-label="Amarelo" data-target="number" data-color="#FFEE00" style="background:#FFEE00" onclick="sendColor(this,'number','#FFEE00')">&nbsp;</button>
+  <button class="sw" title="Verde" aria-label="Verde" data-target="number" data-color="#00CC66" style="background:#00CC66" onclick="sendColor(this,'number','#00CC66')">&nbsp;</button>
+  <button class="sw" title="Azul" aria-label="Azul" data-target="number" data-color="#2266FF" style="background:#2266FF" onclick="sendColor(this,'number','#2266FF')">&nbsp;</button>
+  <button class="sw last" title="Roxo" aria-label="Roxo" data-target="number" data-color="#8833FF" style="background:#8833FF" onclick="sendColor(this,'number','#8833FF')">&nbsp;</button>
+</div>
+<div class="pickrow"><div class="picklab">Outra cor do número:</div>
+<div class="pickbox"><input id="pickNumber" type="color" value="#00ffcc" onchange="pickColor(this,'number')"></div></div>
+<div class="label">Cor da escrita do aviso</div>
+<div class="swrow">
+  <button class="sw" title="Preto" aria-label="Preto" data-target="aviso" data-color="#000000" style="background:#000000" onclick="sendColor(this,'aviso','#000000')">&nbsp;</button>
+  <button class="sw" title="Branco" aria-label="Branco" data-target="aviso" data-color="#FFFFFF" style="background:#FFFFFF" onclick="sendColor(this,'aviso','#FFFFFF')">&nbsp;</button>
+  <button class="sw" title="Vermelho" aria-label="Vermelho" data-target="aviso" data-color="#FF2222" style="background:#FF2222" onclick="sendColor(this,'aviso','#FF2222')">&nbsp;</button>
+  <button class="sw" title="Laranja" aria-label="Laranja" data-target="aviso" data-color="#FF8C00" style="background:#FF8C00" onclick="sendColor(this,'aviso','#FF8C00')">&nbsp;</button>
+  <button class="sw" title="Amarelo" aria-label="Amarelo" data-target="aviso" data-color="#FFEE00" style="background:#FFEE00" onclick="sendColor(this,'aviso','#FFEE00')">&nbsp;</button>
+  <button class="sw" title="Verde" aria-label="Verde" data-target="aviso" data-color="#00CC66" style="background:#00CC66" onclick="sendColor(this,'aviso','#00CC66')">&nbsp;</button>
+  <button class="sw" title="Azul" aria-label="Azul" data-target="aviso" data-color="#2266FF" style="background:#2266FF" onclick="sendColor(this,'aviso','#2266FF')">&nbsp;</button>
+  <button class="sw last" title="Roxo" aria-label="Roxo" data-target="aviso" data-color="#8833FF" style="background:#8833FF" onclick="sendColor(this,'aviso','#8833FF')">&nbsp;</button>
+</div>
+<div class="pickrow"><div class="picklab">Outra cor do aviso:</div>
+<div class="pickbox"><input id="pickAviso" type="color" value="#ffee88" onchange="pickColor(this,'aviso')"></div></div>
+<div class="label">Tamanho das fontes</div>
+<div class="row">
+  <div class="c3"><button onclick="fontStep(this,'number',-20)">&#8722;</button></div>
+  <div class="c3"><div class="fontval">Número <span id="fontNumberVal">--</span></div></div>
+  <div class="c3 last"><button onclick="fontStep(this,'number',20)">+</button></div>
+</div>
+<div class="row">
+  <div class="c3"><button onclick="fontStep(this,'aviso',-10)">&#8722;</button></div>
+  <div class="c3"><div class="fontval">Aviso <span id="fontAvisoVal">--</span></div></div>
+  <div class="c3 last"><button onclick="fontStep(this,'aviso',10)">+</button></div>
+</div>
+<div class="label">Linguagem da escrita (aviso)</div>
+<div id="langAtual" style="font-size:16px;color:#cccccc;margin-bottom:8px;">Idioma atual: --</div>
+<div class="row">
+  <div class="c4"><button class="lang" data-lang="pt" onclick="setLang(this,'pt')">Português</button></div>
+  <div class="c4"><button class="lang" data-lang="en" onclick="setLang(this,'en')">English</button></div>
+  <div class="c4"><button class="lang" data-lang="es" onclick="setLang(this,'es')">Español</button></div>
+  <div class="c4 last"><button class="lang" data-lang="fr" onclick="setLang(this,'fr')">Français</button></div>
+</div>
+<div class="row">
+  <div class="c3"><button class="lang" data-lang="de" onclick="setLang(this,'de')">Deutsch</button></div>
+  <div class="c3"><button class="lang" data-lang="it" onclick="setLang(this,'it')">Italiano</button></div>
+  <div class="c3 last"><button class="lang" data-lang="zh" onclick="setLang(this,'zh')">中文</button></div>
+</div>
 <div class="foot">Controle remoto do A Media Presenter na mesma rede Wi-Fi — funciona em
 iPhone, Android e qualquer navegador (Safari, Chrome, Samsung Internet, Firefox).<br>
 Dica: use <b>Adicionar à Tela de Início</b> no menu do navegador para virar um app.</div>
@@ -3207,6 +3307,48 @@ Dica: use <b>Adicionar à Tela de Início</b> no menu do navegador para virar um
     if (!t) { el('inAviso').focus(); return; }
     send(btn, 'aviso', {text: t});
   }
+  function sendColor(btn, target, value) {
+    send(btn, 'color', {target: target, value: value});
+  }
+  function pickColor(input, target) {
+    send(null, 'color', {target: target, value: input.value});
+  }
+  function fontStep(btn, target, delta) {
+    send(btn, 'font', {target: target, delta: delta});
+  }
+  function setBgMode(btn, mode) {
+    send(btn, 'bg_mode', {value: mode});
+  }
+  function setLang(btn, code) {
+    send(btn, 'aviso_lang', {value: code});
+  }
+  function syncAppearance(s) {
+    var cur = {bg_top: s.bg_color, bg_bottom: s.bg_color_bottom, number: s.number_color, aviso: s.aviso_color};
+    var btns = document.getElementsByTagName('button');
+    var i, b, t;
+    for (i = 0; i < btns.length; i++) {
+      b = btns[i];
+      t = b.getAttribute('data-target');
+      if (t && cur[t]) {
+        setClass(b, 'sel', (b.getAttribute('data-color') || '').toLowerCase() ===
+                 String(cur[t]).toLowerCase());
+      }
+      if (b.getAttribute('data-lang')) {
+        setClass(b, 'active', b.getAttribute('data-lang') === s.aviso_lang);
+      }
+    }
+    if (s.bg_color) el('pickBg').value = s.bg_color;
+    if (s.bg_color_bottom) el('pickBgBottom').value = s.bg_color_bottom;
+    setClass(el('btnBgDual'), 'active', !!s.bg_dual);
+    setClass(el('btnBgSingle'), 'active', !s.bg_dual);
+    if (s.number_color) el('pickNumber').value = s.number_color;
+    if (s.aviso_color) el('pickAviso').value = s.aviso_color;
+    if (s.font_number) el('fontNumberVal').innerHTML = s.font_number + ' px';
+    if (s.font_aviso) el('fontAvisoVal').innerHTML = s.font_aviso + ' px';
+    if (s.aviso_lang_name) {
+      el('langAtual').innerHTML = 'Idioma atual: <b>' + s.aviso_lang_name + '</b>';
+    }
+  }
   var fails = 0;
   function setConn(ok) {
     var c = el('conn');
@@ -3245,6 +3387,7 @@ Dica: use <b>Adicionar à Tela de Início</b> no menu do navegador para virar um
       setClass(el('btnUp'), 'active', !s.count_down);
       el('avisoAtual').innerHTML =
         (s.aviso_active && s.aviso_text) ? 'Aviso no telão: ' + s.aviso_text : '';
+      syncAppearance(s);
     });
   }
   function loop() {
@@ -3906,6 +4049,162 @@ class CronometroApp(QMainWindow):
                 self._aviso_send_telao()
         elif action == "aviso_hide":
             self._aviso_hide()
+        elif action == "color":
+            self._remote_apply_color(cmd)
+        elif action == "bg_mode":
+            self._remote_apply_bg_mode(cmd)
+        elif action == "font":
+            self._remote_apply_font(cmd)
+        elif action == "aviso_lang":
+            self._remote_apply_aviso_lang(cmd)
+
+    @staticmethod
+    def _remote_hex(value):
+        """Valida cor #RRGGBB vinda do celular; None se inválida."""
+        v = str(value or "").strip()
+        if len(v) != 7 or not v.startswith("#"):
+            return None
+        try:
+            int(v[1:], 16)
+        except ValueError:
+            return None
+        return "#" + v[1:].upper()
+
+    def _remote_apply_color(self, cmd):
+        """Cor de fundo/número/aviso pelo celular, nos controles reais."""
+        hx = self._remote_hex(cmd.get("value"))
+        target = str(cmd.get("target") or "").strip().lower()
+        if hx is None or target not in ("bg", "bg_top", "bg_bottom", "number", "aviso"):
+            return
+        try:
+            lum = (0.299 * int(hx[1:3], 16) + 0.587 * int(hx[3:5], 16)
+                   + 0.114 * int(hx[5:7], 16))
+        except ValueError:
+            lum = 0
+        fg = "#000" if lum > 140 else "#fff"
+        if target in ("bg", "bg_top", "bg_bottom"):
+            # Fundo do Monitor A/telão: 1 cor ou 2 faixas horizontais
+            # (metade/metade), mesmo mecanismo do desktop
+            # (bg_color_a/bg_color_a_bottom/bg_dual_a).
+            if target == "bg_bottom":
+                self.bg_color_a_bottom = hx
+                # igual ao desktop: escolher a cor de baixo liga o dual
+                self.bg_dual_a = True
+            elif target == "bg_top" and getattr(self, "bg_dual_a", False):
+                self.bg_color_a = hx
+            else:
+                # 1 cor: topo e baixo iguais, dual desligado
+                self.bg_color_a = hx
+                self.bg_color_a_bottom = hx
+                self.bg_dual_a = False
+            self._remote_sync_bg_widgets()
+            modo = "2 cores" if getattr(self, "bg_dual_a", False) else "1 cor"
+            self._set_pvw_status(
+                f"Fundo A · {modo} · cima {self.bg_color_a} · "
+                f"baixo {self.bg_color_a_bottom} (celular)")
+        elif target == "number":
+            self.color_crono = hx
+            self._user_color_crono = hx
+            try:
+                self.btn_color_crono.setStyleSheet(
+                    f"background:{hx}; color:#000; font-weight:700;")
+            except Exception:
+                pass
+            self._set_pvw_status(f"Cor do número · {hx} (celular)")
+        else:
+            self.aviso_color = hx
+            try:
+                self.btn_aviso_color.setStyleSheet(
+                    f"background:{hx}; color:#111; font-weight:800;")
+            except Exception:
+                pass
+            self._set_pvw_status(f"Cor do aviso · {hx} (celular)")
+        self.refresh_outputs()
+        try:
+            self.preview.update()
+        except Exception:
+            pass
+
+    def _remote_sync_bg_widgets(self):
+        """Reflete fundo 1/2 cores nos botões/checkbox reais do desktop."""
+        try:
+            self.chk_bg_dual_a.blockSignals(True)
+            self.chk_bg_dual_a.setChecked(bool(getattr(self, "bg_dual_a", False)))
+            self.chk_bg_dual_a.blockSignals(False)
+        except Exception:
+            pass
+        for btn, hx in ((getattr(self, "btn_bg_color_a", None),
+                         getattr(self, "bg_color_a", "#000000")),
+                        (getattr(self, "btn_bg_color_a2", None),
+                         getattr(self, "bg_color_a_bottom", "#111111"))):
+            try:
+                if btn is not None:
+                    lum = (0.299 * int(hx[1:3], 16) + 0.587 * int(hx[3:5], 16)
+                           + 0.114 * int(hx[5:7], 16))
+                    fg = "#000" if lum > 140 else "#fff"
+                    btn.setStyleSheet(
+                        f"background:{hx}; color:{fg}; font-weight:800; padding:4px 10px;")
+            except Exception:
+                pass
+
+    def _remote_apply_bg_mode(self, cmd):
+        """Fundo 1 cor ou 2 cores (metade/metade) pelo celular."""
+        mode = str(cmd.get("value") or "").strip().lower()
+        if mode not in ("single", "dual", "1", "2"):
+            return
+        if mode in ("dual", "2"):
+            self.bg_dual_a = True
+        else:
+            self.bg_dual_a = False
+            self.bg_color_a_bottom = self.bg_color_a
+        self._remote_sync_bg_widgets()
+        self._set_pvw_status(
+            "Fundo A · 2 cores (metade/metade) (celular)"
+            if self.bg_dual_a else "Fundo A · 1 cor (celular)")
+        self.refresh_outputs()
+        try:
+            self.preview.update()
+        except Exception:
+            pass
+
+    def _remote_apply_font(self, cmd):
+        """Fonte do número/aviso pelo celular, via spins reais (limites)."""
+        target = str(cmd.get("target") or "").strip().lower()
+        spin = None
+        if target == "number":
+            spin = getattr(self, "spin_font_crono", None)
+        elif target == "aviso":
+            spin = getattr(self, "spin_aviso_font", None)
+        if spin is None:
+            return
+        try:
+            if cmd.get("value") is not None:
+                value = int(cmd.get("value"))
+            else:
+                value = int(spin.value()) + int(cmd.get("delta") or 0)
+        except (TypeError, ValueError):
+            return
+        value = max(int(spin.minimum()), min(int(spin.maximum()), value))
+        # setValue dispara _fonts/_aviso_live_font: clamp de posição,
+        # refresh das saídas e PVW, igual mexer no programa.
+        spin.setValue(value)
+
+    def _remote_apply_aviso_lang(self, cmd):
+        """Idioma da escrita do aviso pelo celular (mecanismo real)."""
+        code = str(cmd.get("value") or "").strip().lower()
+        if code not in LANG_PACKS:
+            return
+        combo = getattr(self, "combo_aviso_lang", None)
+        idx = combo.findData(code) if combo is not None else -1
+        if idx >= 0:
+            if combo.currentIndex() == idx:
+                self._apply_aviso_lang(code)
+            else:
+                # dispara _on_aviso_lang_changed: traduz pelo mecanismo
+                # existente (offline na hora, online em segundo plano)
+                combo.setCurrentIndex(idx)
+        else:
+            self._apply_aviso_lang(code)
 
     def _remote_state(self):
         expired = bool(getattr(self, "expired_active", False))
@@ -3939,6 +4238,19 @@ class CronometroApp(QMainWindow):
             "level": level,
             "aviso_active": bool(getattr(self, "aviso_active", False)),
             "aviso_text": str(getattr(self, "aviso_text", "") or ""),
+            "bg_color": str(getattr(self, "bg_color_a", "#000000") or "#000000"),
+            "bg_color_bottom": str(
+                getattr(self, "bg_color_a_bottom", "#111111") or "#111111"),
+            "bg_dual": bool(getattr(self, "bg_dual_a", False)),
+            "number_color": str(
+                getattr(self, "_user_color_crono", None)
+                or getattr(self, "color_crono", "#00FFCC") or "#00FFCC"),
+            "aviso_color": str(getattr(self, "aviso_color", "#FFEE88") or "#FFEE88"),
+            "font_number": int(getattr(self, "font_crono", 0) or 0),
+            "font_aviso": int(getattr(self, "aviso_font", 0) or 0),
+            "aviso_lang": str(getattr(self, "aviso_lang", "pt") or "pt"),
+            "aviso_lang_name": lang_pack(
+                str(getattr(self, "aviso_lang", "pt") or "pt")).get("name", ""),
         }
 
     def _remote_show_dialog(self):
