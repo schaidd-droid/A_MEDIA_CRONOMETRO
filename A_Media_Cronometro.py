@@ -713,7 +713,10 @@ def find_app_logo():
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QRect, QRectF, QSize, QUrl, QPoint
+from PySide6.QtCore import (
+    Qt, QTimer, QRect, QRectF, QSize, QUrl, QPoint, QEvent,
+    QPropertyAnimation, QEasingCurve,
+)
 from PySide6.QtGui import (
     QFont, QColor, QPainter, QGuiApplication, QKeySequence, QShortcut,
     QFontMetrics, QPen, QPixmap, QIcon, QImage, QBrush, QPainterPath, QMovie, QPolygon,
@@ -776,7 +779,12 @@ CANVAS_W, CANVAS_H = 1920, 1080
 # v1.3.8: saída externa no Mac sem apagar o painel — nada de fullscreen
 # nativo do macOS (Space próprio apaga a outra tela) nem saída padrão na
 # tela do painel; roteamento validado e diagnóstico na barra de status.
-APP_VERSION = "1.3.8"
+# v1.3.9: controle remoto do iPhone refeito (visual de app, QR code no
+# topo, aviso ao telão pelo celular, tempo personalizado, esgotado com
+# excedente) — ainda não entregue, entra junto na v1.4.0.
+# v1.4.0: clique (sem arrastar) num monitor PVW A/B/C rola a coluna de
+# controles até a seção correspondente, alinhada no topo e destacada.
+APP_VERSION = "1.4.0"
 
 
 def _app_data_dir():
@@ -2912,123 +2920,482 @@ class CaptureOutput(QWidget):
 
 
 # ---------------------------------------------------------------------------
-# Controle remoto pelo iPhone (v1.3.0) — servidor HTTP na rede local
+# Controle remoto pelo iPhone (v1.3.0; página refeita na v1.3.9) — HTTP local
 # ---------------------------------------------------------------------------
 # O app serve uma página de controle (celular) na mesma rede Wi-Fi e uma
-# API JSON. O iPhone abre http://<IP-do-computador>:8765 e controla o
-# cronômetro do desktop: iniciar/pausar, zerar, +/−1 min, tempos prontos,
-# blackout e modo regressiva/progressiva. Sem dependências externas
-# (só a biblioteca padrão do Python). Os comandos chegam numa fila e são
-# aplicados pela thread principal do Qt, para não tocar na interface
-# fora da thread certa.
+# API JSON. O iPhone abre http://<IP-do-computador>:8765 (ou aponta a
+# câmera para o QR code do botão "📱 iPhone" no topo do programa) e
+# controla o cronômetro do desktop: iniciar/pausar, zerar, +/−1 min,
+# +/−10 s, tempos prontos, tempo personalizado, aviso ao telão, blackout
+# e modo regressiva/progressiva. A página tem visual de app (ícone para
+# "Adicionar à Tela de Início", tela cheia, botões grandes) e funciona
+# sem internet: tudo embutido, nenhuma fonte/CDN externa. Sem
+# dependências externas (só a biblioteca padrão do Python; o QR code é
+# gerado por um codificador mínimo embutido abaixo). Os comandos chegam
+# numa fila e são aplicados pela thread principal do Qt, para não tocar
+# na interface fora da thread certa.
+
+# Ícone 180x180 (logo A Media sobre preto) para a Tela de Início do iPhone.
+_REMOTE_ICON_B64 = (
+    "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"
+)
+
 _REMOTE_HTML = '''<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>A Media — Controle Remoto</title>
+<meta name="apple-mobile-web-app-title" content="A Media Cronômetro">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" type="image/png" href="/icon.png">
+<title>A Media Cronômetro — Controle Remoto</title>
 <style>
-  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  body { margin: 0; background: #000; color: #fff; font-family: -apple-system, 'Segoe UI', sans-serif; text-align: center; padding: 18px 16px 32px; }
-  h1 { font-size: 17px; font-weight: 700; color: #888; margin: 4px 0 2px; letter-spacing: 1px; text-transform: uppercase; }
-  #tempo { font-size: 92px; font-weight: 800; color: #00FFCC; line-height: 1.1; margin: 10px 0 2px; font-variant-numeric: tabular-nums; }
-  #status { font-size: 15px; color: #aaa; margin-bottom: 18px; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  html, body { margin: 0; padding: 0; background: #000; }
+  body { color: #fff; font-family: -apple-system, 'Segoe UI', Roboto, sans-serif; text-align: center;
+         padding: calc(14px + env(safe-area-inset-top)) 16px calc(26px + env(safe-area-inset-bottom));
+         max-width: 560px; margin: 0 auto; -webkit-user-select: none; user-select: none; }
+  .brand { font-size: 15px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; }
+  .brand .a { color: #ff8c00; } .brand .m { color: #4da3ff; } .brand .s { color: #888; font-weight: 600; }
+  #conn { display: inline-block; margin-top: 8px; font-size: 13px; font-weight: 700; padding: 4px 12px;
+          border-radius: 999px; background: #10251c; color: #2ee6a8; border: 1px solid #1d5c43; }
+  #conn.off { background: #2b1010; color: #ff7b72; border-color: #6e2424; }
+  #tempo { font-size: 104px; font-weight: 800; color: #00ffcc; line-height: 1.05; margin: 8px 0 0;
+           font-variant-numeric: tabular-nums; text-shadow: 0 0 26px rgba(0,255,204,.35); }
+  #tempo.warn { color: #ffcc00; text-shadow: 0 0 26px rgba(255,204,0,.35); }
+  #tempo.danger, #tempo.expired { color: #ff4444; text-shadow: 0 0 26px rgba(255,68,68,.45); }
+  #tempo.expired { animation: pulse 1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .45; } }
+  #relogio { font-size: 22px; font-weight: 700; color: #9db8d8; font-variant-numeric: tabular-nums; }
+  #status { font-size: 16px; color: #aaa; margin: 6px 0 16px; min-height: 22px; }
   #status b { color: #fff; }
-  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 520px; margin: 0 auto; }
-  button { font-size: 20px; font-weight: 700; color: #fff; background: #1c1c1e; border: 1px solid #333; border-radius: 14px; padding: 18px 8px; cursor: pointer; }
-  button:active { background: #333; }
-  button.big { grid-column: 1 / -1; background: #d83b01; border-color: #d83b01; font-size: 24px; padding: 20px 8px; }
-  button.big.paused { background: #0a7d4f; border-color: #0a7d4f; }
-  button.active { background: #0a5d8f; border-color: #0a5d8f; }
-  .label { grid-column: 1 / -1; text-align: left; color: #888; font-size: 13px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; margin-top: 10px; }
-  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; max-width: 520px; margin: 0 auto; }
-  .presets button { font-size: 18px; }
-  .foot { margin-top: 22px; color: #666; font-size: 13px; }
+  #status .blk { color: #ff7b72; font-weight: 800; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  button { font-size: 19px; font-weight: 700; color: #fff; background: #16161d; border: 1px solid #2e2e3d;
+           border-radius: 16px; padding: 18px 6px; cursor: pointer; min-height: 62px; }
+  button:active { transform: scale(.97); background: #262633; }
+  button.big { grid-column: 1 / -1; background: #d83b01; border-color: #ff6a2b; font-size: 27px; padding: 22px 8px; min-height: 76px; }
+  button.big.paused { background: #0a7d4f; border-color: #17b978; }
+  button.active { background: #0a5d8f; border-color: #2b9fd8; }
+  button.dangerBtn.active { background: #8f0a0a; border-color: #d82b2b; }
+  button.sent { outline: 3px solid #00ffcc; outline-offset: -3px; }
+  .label { text-align: left; color: #888; font-size: 13px; font-weight: 800; letter-spacing: 1.5px;
+           text-transform: uppercase; margin: 20px 2px 8px; }
+  .custom { display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 10px; align-items: stretch; }
+  .custom label { display: block; font-size: 12px; color: #888; font-weight: 700; margin-bottom: 4px; }
+  input[type=number], input[type=text] { width: 100%; font-size: 22px; font-weight: 700; text-align: center;
+    color: #fff; background: #16161d; border: 1px solid #2e2e3d; border-radius: 14px; padding: 14px 6px;
+    -webkit-appearance: none; appearance: none; }
+  input[type=text] { text-align: left; font-size: 19px; padding: 16px 14px; }
+  .avisoRow { display: grid; grid-template-columns: 1fr; gap: 10px; }
+  #avisoAtual { font-size: 14px; color: #ffee88; min-height: 18px; }
+  .foot { margin-top: 24px; color: #666; font-size: 13px; line-height: 1.5; }
 </style>
 </head>
 <body>
-<h1>A Media &middot; Controle Remoto</h1>
+<div class="brand"><span class="a">A</span> <span class="m">Media</span> <span class="s">Cronômetro</span></div>
+<div><span id="conn">● conectando…</span></div>
 <div id="tempo">00:00</div>
-<div id="status">conectando&hellip;</div>
+<div id="relogio">--:--:--</div>
+<div id="status">conectando…</div>
 <div class="grid">
-  <button id="btnPlay" class="big" onclick="send('toggle')">&#9654; Iniciar</button>
-  <button onclick="send('reset')">&#10227; Zerar</button>
-  <button onclick="send('blackout')" id="btnBlack">Blackout</button>
-  <button onclick="send('add', {seconds: 60})">+1 min</button>
-  <button onclick="send('sub', {seconds: 60})">&minus;1 min</button>
+  <button id="btnPlay" class="big paused" onclick="send(this,'toggle')">▶ Iniciar</button>
+  <button onclick="send(this,'reset')">⟲ Zerar</button>
+  <button id="btnBlack" class="dangerBtn" onclick="send(this,'blackout')">● Blackout</button>
 </div>
-<div class="grid"><div class="label">Tempo pronto</div></div>
+<div class="label">Ajustar tempo</div>
+<div class="grid4">
+  <button onclick="send(this,'sub',{seconds:60})">−1 min</button>
+  <button onclick="send(this,'sub',{seconds:10})">−10 s</button>
+  <button onclick="send(this,'add',{seconds:10})">+10 s</button>
+  <button onclick="send(this,'add',{seconds:60})">+1 min</button>
+</div>
+<div class="label">Tempo pronto</div>
 <div class="presets">
-  <button onclick="send('preset', {minutes: 5})">5 min</button>
-  <button onclick="send('preset', {minutes: 10})">10 min</button>
-  <button onclick="send('preset', {minutes: 15})">15 min</button>
-  <button onclick="send('preset', {minutes: 30})">30 min</button>
-  <button onclick="send('preset', {minutes: 45})">45 min</button>
-  <button onclick="send('preset', {minutes: 60})">60 min</button>
+  <button onclick="send(this,'preset',{minutes:1})">1 min</button>
+  <button onclick="send(this,'preset',{minutes:3})">3 min</button>
+  <button onclick="send(this,'preset',{minutes:5})">5 min</button>
+  <button onclick="send(this,'preset',{minutes:10})">10 min</button>
+  <button onclick="send(this,'preset',{minutes:15})">15 min</button>
+  <button onclick="send(this,'preset',{minutes:30})">30 min</button>
 </div>
-<div class="grid"><div class="label">Modo</div>
-  <button id="btnDown" onclick="send('mode', {value: 'down'})">Regressiva</button>
-  <button id="btnUp" onclick="send('mode', {value: 'up'})">Progressiva</button>
+<div class="label">Tempo personalizado</div>
+<div class="custom">
+  <div><label for="inMin">minutos</label><input id="inMin" type="number" inputmode="numeric" min="0" max="599" value="5"></div>
+  <div><label for="inSec">segundos</label><input id="inSec" type="number" inputmode="numeric" min="0" max="59" value="0"></div>
+  <div><label>&nbsp;</label><button style="width:100%" onclick="setCustom(this)">Aplicar</button></div>
 </div>
-<div class="foot">Conectado ao A Media Presenter na mesma rede Wi-Fi.</div>
+<div class="label">Modo</div>
+<div class="grid">
+  <button id="btnDown" onclick="send(this,'mode',{value:'down'})">Regressiva</button>
+  <button id="btnUp" onclick="send(this,'mode',{value:'up'})">Progressiva</button>
+</div>
+<div class="label">Aviso no telão</div>
+<div class="avisoRow">
+  <input id="inAviso" type="text" placeholder="Escreva o aviso (ex.: Faltam 5 minutos)" maxlength="140">
+  <div class="grid">
+    <button onclick="sendAviso(this)">Enviar aviso</button>
+    <button onclick="send(this,'aviso_hide')">Esconder aviso</button>
+  </div>
+  <div id="avisoAtual"></div>
+</div>
+<div class="foot">Controle remoto do A Media Presenter na mesma rede Wi-Fi.<br>
+Dica: no Safari, toque em Compartilhar → <b>Adicionar à Tela de Início</b> para virar um app.</div>
 <script>
-  async function send(cmd, extra) {
+  var lastOk = 0, timer = null;
+  function flash(btn) { if (!btn) return; btn.classList.add('sent'); setTimeout(function(){ btn.classList.remove('sent'); }, 350); }
+  async function send(btn, cmd, extra) {
+    flash(btn);
     try {
-      await fetch('/api/cmd', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(Object.assign({cmd: cmd}, extra || {}))});
+      var r = await fetch('/api/cmd', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(Object.assign({cmd: cmd}, extra || {}))});
+      if (!r.ok) throw new Error(r.status);
       refresh();
-    } catch (e) {}
+    } catch (e) { setConn(false); }
+  }
+  function setCustom(btn) {
+    var m = Math.max(0, Math.min(599, parseInt(document.getElementById('inMin').value || '0', 10) || 0));
+    var s = Math.max(0, Math.min(59, parseInt(document.getElementById('inSec').value || '0', 10) || 0));
+    send(btn, 'set', {minutes: m, seconds: s});
+  }
+  function sendAviso(btn) {
+    var t = document.getElementById('inAviso').value.trim();
+    if (!t) { document.getElementById('inAviso').focus(); return; }
+    send(btn, 'aviso', {text: t});
+  }
+  function setConn(ok) {
+    var c = document.getElementById('conn');
+    c.textContent = ok ? '● conectado' : '● sem conexão — tentando de novo…';
+    c.classList.toggle('off', !ok);
+    if (!ok) document.getElementById('status').textContent = 'Verifique se o iPhone está na mesma rede Wi-Fi do computador.';
   }
   async function refresh() {
     try {
-      const r = await fetch('/api/state');
-      const s = await r.json();
-      document.getElementById('tempo').textContent = s.text || '00:00';
-      const st = document.getElementById('status');
-      st.innerHTML = '<b>' + (s.running ? 'Rodando' : 'Pausado') + '</b> &middot; ' + (s.count_down ? 'Regressiva' : 'Progressiva') + (s.blackout ? ' &middot; <b>BLACKOUT</b>' : '');
-      const bp = document.getElementById('btnPlay');
-      bp.textContent = s.running ? '\u23F8 Pausar' : '\u25B6 Iniciar';
+      var r = await fetch('/api/state', {cache: 'no-store'});
+      if (!r.ok) throw new Error(r.status);
+      var s = await r.json();
+      lastOk = Date.now(); setConn(true);
+      var tempo = document.getElementById('tempo');
+      tempo.textContent = s.text || '00:00';
+      tempo.className = s.expired ? 'expired' : (s.level === 'danger' ? 'danger' : (s.level === 'warn' ? 'warn' : ''));
+      document.getElementById('relogio').textContent = s.clock || '';
+      var st = document.getElementById('status');
+      st.innerHTML = '<b>' + (s.expired ? 'TEMPO ESGOTADO' : (s.running ? 'Rodando' : 'Pausado')) + '</b> · ' +
+        (s.count_down ? 'Regressiva' : 'Progressiva') + (s.blackout ? ' · <span class="blk">BLACKOUT</span>' : '');
+      var bp = document.getElementById('btnPlay');
+      bp.textContent = s.running ? '⏸ Pausar' : '▶ Iniciar';
       bp.classList.toggle('paused', !s.running);
       document.getElementById('btnBlack').classList.toggle('active', !!s.blackout);
       document.getElementById('btnDown').classList.toggle('active', !!s.count_down);
       document.getElementById('btnUp').classList.toggle('active', !s.count_down);
-    } catch (e) {
-      document.getElementById('status').textContent = 'sem conexão — verifique se está na mesma rede Wi-Fi';
-    }
+      document.getElementById('avisoAtual').textContent =
+        s.aviso_active && s.aviso_text ? 'Aviso no telão: “' + s.aviso_text + '”' : '';
+    } catch (e) { setConn(false); }
   }
-  setInterval(refresh, 500);
-  refresh();
+  function loop() { refresh(); timer = setTimeout(loop, document.hidden ? 2000 : 400); }
+  document.addEventListener('visibilitychange', function(){ if (!document.hidden) refresh(); });
+  window.addEventListener('online', refresh);
+  loop();
 </script>
 </body>
 </html>
 '''
 
+# --- QR code mínimo embutido (byte mode, correção M, versões 1–6) ---------
+# Suficiente para o endereço do remoto (http://192.168.x.x:8765). Evita
+# depender de biblioteca externa no build. Retorna matriz de módulos
+# (True = preto) ou None se o texto não couber.
+_QR_M_TABLE = {  # versão: (codewords totais, EC por bloco, nº de blocos)
+    1: (26, 10, 1), 2: (44, 16, 1), 3: (70, 26, 1),
+    4: (100, 18, 2), 5: (134, 24, 2), 6: (172, 16, 4),
+}
+_QR_ALIGN = {1: [], 2: [6, 18], 3: [6, 22], 4: [6, 26], 5: [6, 30], 6: [6, 34]}
+_QR_GF_EXP = [0] * 512
+_QR_GF_LOG = [0] * 256
+_x = 1
+for _i in range(255):
+    _QR_GF_EXP[_i] = _x
+    _QR_GF_LOG[_x] = _i
+    _x <<= 1
+    if _x & 0x100:
+        _x ^= 0x11D
+for _i in range(255, 512):
+    _QR_GF_EXP[_i] = _QR_GF_EXP[_i - 255]
+
+
+def _qr_rs_divisor(degree):
+    result = [0] * (degree - 1) + [1]
+    root = 1
+    for _ in range(degree):
+        for j in range(len(result)):
+            result[j] = _QR_GF_EXP[(_QR_GF_LOG[result[j]] + _QR_GF_LOG[root]) % 255] if result[j] else 0
+            if j + 1 < len(result):
+                result[j] ^= result[j + 1]
+        root = _QR_GF_EXP[(_QR_GF_LOG[root] + 1) % 255]
+    return result
+
+
+def _qr_rs_remainder(data, divisor):
+    result = [0] * len(divisor)
+    for b in data:
+        factor = b ^ result.pop(0)
+        result.append(0)
+        for i, coef in enumerate(divisor):
+            if coef and factor:
+                result[i] ^= _QR_GF_EXP[(_QR_GF_LOG[coef] + _QR_GF_LOG[factor]) % 255]
+    return result
+
+
+def _qr_matrix(text):
+    data = text.encode("utf-8")
+    version = None
+    for v in range(1, 7):
+        total, ec, blocks = _QR_M_TABLE[v]
+        if 4 + 8 + 8 * len(data) <= (total - ec * blocks) * 8:
+            version = v
+            break
+    if version is None:
+        return None
+    total, ec_len, nblocks = _QR_M_TABLE[version]
+    data_cw = total - ec_len * nblocks
+    bits = []
+    def put(val, n):
+        for i in range(n - 1, -1, -1):
+            bits.append((val >> i) & 1)
+    put(0b0100, 4)          # byte mode
+    put(len(data), 8)
+    for b in data:
+        put(b, 8)
+    capacity = data_cw * 8
+    put(0, min(4, capacity - len(bits)))
+    while len(bits) % 8:
+        bits.append(0)
+    pad = (0xEC, 0x11)
+    i = 0
+    while len(bits) < capacity:
+        put(pad[i % 2], 8)
+        i += 1
+    codewords = []
+    for i in range(0, capacity, 8):
+        byte = 0
+        for bit in bits[i:i + 8]:
+            byte = (byte << 1) | bit
+        codewords.append(byte)
+    # blocos iguais (válido para M nas versões 1–6) + intercalação
+    per_block = data_cw // nblocks
+    blocks = [codewords[i * per_block:(i + 1) * per_block] for i in range(nblocks)]
+    divisor = _qr_rs_divisor(ec_len)
+    ecs = [_qr_rs_remainder(b, divisor) for b in blocks]
+    final = []
+    for i in range(per_block):
+        for b in blocks:
+            final.append(b[i])
+    for i in range(ec_len):
+        for e in ecs:
+            final.append(e[i])
+    size = version * 4 + 17
+    mod = [[None] * size for _ in range(size)]
+    def set_mod(x, y, val):
+        if 0 <= x < size and 0 <= y < size:
+            mod[y][x] = val
+    # padrões de posição + separadores
+    for cx, cy in ((3, 3), (size - 4, 3), (3, size - 4)):
+        for dy in range(-4, 5):
+            for dx in range(-4, 5):
+                dist = max(abs(dx), abs(dy))
+                set_mod(cx + dx, cy + dy, dist != 2 and dist != 4)
+    # alinhamento
+    centers = _QR_ALIGN[version]
+    for cy in centers:
+        for cx in centers:
+            if mod[cy][cx] is not None:
+                continue
+            for dy in range(-2, 3):
+                for dx in range(-2, 3):
+                    set_mod(cx + dx, cy + dy, max(abs(dx), abs(dy)) != 1)
+    # temporização
+    for i in range(size):
+        if mod[6][i] is None:
+            mod[6][i] = i % 2 == 0
+        if mod[i][6] is None:
+            mod[i][6] = i % 2 == 0
+    # reserva da informação de formato + módulo escuro
+    for i in range(9):
+        if mod[8][i] is None:
+            mod[8][i] = False
+        if mod[i][8] is None:
+            mod[i][8] = False
+    for i in range(8):
+        if mod[8][size - 1 - i] is None:
+            mod[8][size - 1 - i] = False
+        if mod[size - 1 - i][8] is None:
+            mod[size - 1 - i][8] = False
+    mod[size - 8][8] = True
+    # dados em zigue-zague, máscara 0 ((linha+coluna) par)
+    data_bits = []
+    for byte in final:
+        for i in range(7, -1, -1):
+            data_bits.append((byte >> i) & 1)
+    data_bits += [0] * (0 if version == 1 else 7)  # remainder bits
+    idx = 0
+    col = size - 1
+    upward = True
+    while col > 0:
+        if col == 6:
+            col -= 1
+        rows = range(size - 1, -1, -1) if upward else range(size)
+        for row in rows:
+            for c in (col, col - 1):
+                if mod[row][c] is None:
+                    bit = data_bits[idx] if idx < len(data_bits) else 0
+                    idx += 1
+                    if (row + c) % 2 == 0:
+                        bit ^= 1
+                    mod[row][c] = bool(bit)
+        col -= 2
+        upward = not upward
+    # informação de formato: nível M (00) + máscara 0, BCH + máscara fixa
+    fmt_data = (0b00 << 3) | 0
+    rem = fmt_data
+    for _ in range(10):
+        rem = (rem << 1) ^ ((rem >> 9) * 0x537)
+    fmt = ((fmt_data << 10) | (rem & 0x3FF)) ^ 0x5412
+    def fmt_bit(i):
+        return ((fmt >> i) & 1) == 1
+    for i in range(6):
+        mod[i][8] = fmt_bit(i)
+    mod[7][8] = fmt_bit(6)
+    mod[8][8] = fmt_bit(7)
+    mod[8][7] = fmt_bit(8)
+    for i in range(9, 15):
+        mod[8][14 - i] = fmt_bit(i)
+    for i in range(8):
+        mod[8][size - 1 - i] = fmt_bit(i)
+    for i in range(8, 15):
+        mod[size - 15 + i][8] = fmt_bit(i)
+    mod[size - 8][8] = True
+    return [[bool(v) for v in row] for row in mod]
+
 
 class _RemoteHandler(BaseHTTPRequestHandler):
-    """Servidor do controle remoto (v1.3.0): página + API JSON na rede local."""
+    """Servidor do controle remoto: página + ícone + API JSON na rede local."""
 
     def log_message(self, *args):
         pass
 
-    def _send_json(self, data, code=200):
-        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    def _send(self, body, content_type, code=200):
         self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_json(self, data, code=200):
+        self._send(json.dumps(data, ensure_ascii=False).encode("utf-8"),
+                   "application/json; charset=utf-8", code)
+
     def do_GET(self):
         app = getattr(self.server, "app", None)
-        if self.path in ("/", "/index.html"):
-            body = _REMOTE_HTML.encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-        elif self.path == "/api/state":
+        path = self.path.split("?", 1)[0]
+        if path in ("/", "/index.html"):
+            self._send(_REMOTE_HTML.encode("utf-8"), "text/html; charset=utf-8")
+        elif path in ("/icon.png", "/apple-touch-icon.png", "/favicon.ico"):
+            import base64 as _b64
+            self._send(_b64.b64decode(_REMOTE_ICON_B64), "image/png")
+        elif path == "/api/state":
             if app is None:
                 self._send_json({"error": "app indisponível"}, 503)
             else:
@@ -3038,11 +3405,13 @@ class _RemoteHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         app = getattr(self.server, "app", None)
-        if self.path != "/api/cmd" or app is None:
+        if self.path.split("?", 1)[0] != "/api/cmd" or app is None:
             self._send_json({"error": "não encontrado"}, 404)
             return
         try:
             length = int(self.headers.get("Content-Length") or 0)
+            if length > 65536:
+                raise ValueError("grande demais")
             raw = self.rfile.read(length) if length > 0 else b"{}"
             cmd = json.loads(raw.decode("utf-8"))
         except Exception:
@@ -3290,7 +3659,7 @@ class CronometroApp(QMainWindow):
         except Exception:
             pass
 
-        # v1.3.0: controle remoto pelo iPhone (servidor na rede local).
+        # Controle remoto pelo iPhone (servidor na rede local; página v1.3.9).
         try:
             self._remote_start()
         except Exception:
@@ -3409,6 +3778,10 @@ class CronometroApp(QMainWindow):
         action = str(cmd.get("cmd") or "").strip().lower()
         if action == "toggle":
             self.toggle_play()
+        elif action == "play":
+            self.start()
+        elif action == "pause":
+            self.pause()
         elif action == "reset":
             self.reset()
         elif action == "blackout":
@@ -3420,6 +3793,7 @@ class CronometroApp(QMainWindow):
                 self.spin_sec.setValue(0)
             except Exception:
                 pass
+            self.clear_expired_screen()
             self.apply_preset_time()
         elif action in ("add", "sub"):
             delta = int(cmd.get("seconds", 60) or 60)
@@ -3428,6 +3802,8 @@ class CronometroApp(QMainWindow):
             self.total_seconds = max(
                 0, float(getattr(self, "total_seconds", 0) or 0) + delta
             )
+            if delta > 0 and getattr(self, "expired_active", False):
+                self.clear_expired_screen()
             self.atualizar_texto_cronometro()
             self.refresh_outputs()
         elif action == "mode":
@@ -3451,21 +3827,131 @@ class CronometroApp(QMainWindow):
                 self.spin_sec.setValue(seconds)
             except Exception:
                 pass
+            self.clear_expired_screen()
             self.apply_preset_time()
+        elif action == "aviso":
+            text = str(cmd.get("text") or "").strip()[:140]
+            if text:
+                try:
+                    self.edit_aviso.setPlainText(text)
+                except Exception:
+                    self.aviso_text = text
+                self._aviso_send_telao()
+        elif action == "aviso_hide":
+            self._aviso_hide()
 
     def _remote_state(self):
-        try:
-            text = self.crono_text()
-        except Exception:
-            text = "00:00"
+        expired = bool(getattr(self, "expired_active", False))
+        if expired:
+            ot = int(float(getattr(self, "overtime_seconds", 0.0) or 0.0))
+            h, rem = divmod(ot, 3600)
+            m, s = divmod(rem, 60)
+            text = f"+{h:d}h {m:02d}:{s:02d}" if h else f"+{m:02d}:{s:02d}"
+        else:
+            try:
+                text = self.crono_text()
+            except Exception:
+                text = "00:00"
+        total = float(getattr(self, "total_seconds", 0) or 0)
+        level = "ok"
+        if getattr(self, "count_down", False) and not expired:
+            if total <= 60:
+                level = "danger"
+            elif total <= 300:
+                level = "warn"
         return {
             "version": APP_VERSION,
             "running": bool(getattr(self, "running", False)),
             "count_down": bool(getattr(self, "count_down", False)),
-            "total_seconds": int(getattr(self, "total_seconds", 0) or 0),
+            "total_seconds": int(total),
             "text": text,
+            "clock": datetime.now().strftime("%H:%M:%S"),
             "blackout": bool(getattr(self, "_blackout", False)),
+            "expired": expired,
+            "overtime_seconds": int(float(getattr(self, "overtime_seconds", 0.0) or 0.0)),
+            "level": level,
+            "aviso_active": bool(getattr(self, "aviso_active", False)),
+            "aviso_text": str(getattr(self, "aviso_text", "") or ""),
         }
+
+    def _remote_show_dialog(self):
+        """Janela com QR code + endereço para abrir o remoto no iPhone."""
+        url = getattr(self, "_remote_url", "") or ""
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Controle remoto no iPhone")
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(22, 18, 22, 18)
+        lay.setSpacing(12)
+        title = QLabel("📱  Controle remoto no iPhone")
+        title.setAlignment(Qt.AlignCenter)
+        title.setStyleSheet("font-size:19px; font-weight:800; color:#FF8C00;")
+        lay.addWidget(title)
+        if url:
+            matrix = None
+            try:
+                matrix = _qr_matrix(url)
+            except Exception:
+                matrix = None
+            if matrix:
+                n = len(matrix)
+                scale, quiet = 9, 4
+                img = QImage((n + 2 * quiet) * scale, (n + 2 * quiet) * scale,
+                             QImage.Format_RGB32)
+                img.fill(QColor("#FFFFFF"))
+                painter = QPainter(img)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor("#000000"))
+                for y, row in enumerate(matrix):
+                    for x, dark in enumerate(row):
+                        if dark:
+                            painter.drawRect((x + quiet) * scale, (y + quiet) * scale,
+                                             scale, scale)
+                painter.end()
+                qr_label = QLabel()
+                qr_label.setAlignment(Qt.AlignCenter)
+                qr_label.setPixmap(QPixmap.fromImage(img))
+                lay.addWidget(qr_label)
+            steps = QLabel(
+                "1. iPhone e computador na <b>mesma rede Wi-Fi</b>.<br>"
+                "2. Aponte a <b>câmera do iPhone</b> para o QR code<br>"
+                "&nbsp;&nbsp;&nbsp;e toque no link que aparecer.<br>"
+                "3. No Safari: <b>Compartilhar → Adicionar à Tela<br>"
+                "&nbsp;&nbsp;&nbsp;de Início</b> para virar um app."
+            )
+            steps.setStyleSheet("font-size:15px;")
+            lay.addWidget(steps)
+            url_label = QLabel(url)
+            url_label.setAlignment(Qt.AlignCenter)
+            url_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            url_label.setStyleSheet(
+                "font-size:19px; font-weight:800; color:#00FFCC; "
+                "background:#101018; border:1px solid #2E2E3D; "
+                "border-radius:10px; padding:10px;"
+            )
+            lay.addWidget(url_label)
+            btn_copy = QPushButton("Copiar endereço")
+            btn_copy.setMinimumHeight(40)
+
+            def _copy():
+                try:
+                    QGuiApplication.clipboard().setText(url)
+                    btn_copy.setText("✓ Endereço copiado")
+                except Exception:
+                    pass
+
+            btn_copy.clicked.connect(_copy)
+            lay.addWidget(btn_copy)
+        else:
+            lay.addWidget(QLabel(
+                "O servidor do controle remoto não conseguiu subir "
+                "(portas 8765–8769 ocupadas?). Feche o programa que "
+                "usa essas portas e abra o A Media de novo."
+            ))
+        btn_close = QPushButton("Fechar")
+        btn_close.setMinimumHeight(40)
+        btn_close.clicked.connect(dlg.accept)
+        lay.addWidget(btn_close)
+        dlg.exec()
 
     def crono_text(self):
         sec = max(0, int(self.total_seconds))
@@ -3537,10 +4023,16 @@ class CronometroApp(QMainWindow):
             "dia da semana e captura, cada uma no monitor roteado"
         )
         self.btn_studio_close_outputs = QPushButton("■  FECHAR SAÍDAS")
+        # v1.3.9: abre o QR code/endereço do controle remoto do iPhone.
+        self.btn_studio_remote = QPushButton("📱  iPHONE")
+        self.btn_studio_remote.setToolTip(
+            "Controle remoto pelo iPhone: mostra o QR code e o endereço "
+            "para abrir no Safari (mesma rede Wi-Fi)"
+        )
         self.btn_studio_blackout.setCheckable(True)
         for b in (self.btn_studio_start, self.btn_studio_pause, self.btn_studio_reset,
                   self.btn_studio_blackout, self.btn_studio_open_outputs,
-                  self.btn_studio_close_outputs):
+                  self.btn_studio_close_outputs, self.btn_studio_remote):
             b.setMinimumHeight(36)
             b.setCursor(Qt.PointingHandCursor)
             header.addWidget(b)
@@ -3549,6 +4041,7 @@ class CronometroApp(QMainWindow):
         self.btn_studio_reset.clicked.connect(self.reset)
         self.btn_studio_open_outputs.clicked.connect(self.open_all_outputs)
         self.btn_studio_close_outputs.clicked.connect(self.close_all_outputs)
+        self.btn_studio_remote.clicked.connect(self._remote_show_dialog)
         main.addWidget(self.studio_header)
 
         # Splitter horizontal: controles (scroll) | preview — responsivo em qualquer resolução
@@ -3981,6 +4474,9 @@ class CronometroApp(QMainWindow):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         scroll.setWidget(left_host)
+        # v1.4.0: referências p/ clique no PVW rolar os controles.
+        self._controls_scroll = scroll
+        self._controls_host = left_host
         scroll.setMinimumWidth(280)
         scroll.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
         # polimento final dos controles (evita corte de % / px)
@@ -4006,13 +4502,19 @@ class CronometroApp(QMainWindow):
         self.preview_compose.setMinimumSize(120, 80)
         self.preview_compose.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
-        def _make_pvw_pane(title, widget, tone="purple"):
+        def _make_pvw_pane(title, widget, tone="purple", key=None):
             pane = QWidget()
             lay = QVBoxLayout(pane)
             lay.setContentsMargins(2, 2, 2, 2)
             lay.setSpacing(3)
-            lay.addWidget(self._h(title, highlight=True, tone=tone))
+            header = self._h(title, highlight=True, tone=tone)
+            lay.addWidget(header)
             lay.addWidget(widget, 1)
+            if key:
+                # v1.4.0: clique no monitor/cabeçalho navega p/ os controles.
+                if not hasattr(self, "_pvw_panes"):
+                    self._pvw_panes = {}
+                self._pvw_panes[key] = (pane, header, widget)
             return pane
 
         # Layout de monitoramento tipo mesa de produção: dois monitores lado a lado
@@ -4021,10 +4523,10 @@ class CronometroApp(QMainWindow):
         self._pvw_top_split.setChildrenCollapsible(False)
         self._pvw_top_split.setHandleWidth(8)
         self._pvw_top_split.addWidget(
-            _make_pvw_pane("MONITOR A · CRONÔMETRO / RELÓGIO / AVISO", self.preview, "purple")
+            _make_pvw_pane("MONITOR A · CRONÔMETRO / RELÓGIO / AVISO", self.preview, "purple", key="a")
         )
         self._pvw_top_split.addWidget(
-            _make_pvw_pane("MONITOR B · CÂMERA / IMAGEM / FUNDO", self.preview_capture, "orange")
+            _make_pvw_pane("MONITOR B · CÂMERA / IMAGEM / FUNDO", self.preview_capture, "orange", key="b")
         )
         self._pvw_top_split.setStretchFactor(0, 1)
         self._pvw_top_split.setStretchFactor(1, 1)
@@ -4036,7 +4538,7 @@ class CronometroApp(QMainWindow):
         self._pvw_split.setHandleWidth(9)
         self._pvw_split.addWidget(self._pvw_top_split)
         self._pvw_split.addWidget(
-            _make_pvw_pane("MONITOR C · DIA / DATA / HORA", self.preview_compose, "green")
+            _make_pvw_pane("MONITOR C · DIA / DATA / HORA", self.preview_compose, "green", key="c")
         )
         self._pvw_split.setStretchFactor(0, 3)
         self._pvw_split.setStretchFactor(1, 2)
@@ -4057,7 +4559,9 @@ class CronometroApp(QMainWindow):
         pvw_lay.addWidget(self.lbl_pvw_status)
 
         # ===== CAPTURAS (alinhado ao PVW de captura) =====
-        left.addWidget(self._h("CAPTURAS · câmera / mídia / texto", highlight=True, tone="orange"))
+        self._section_b_header = self._h(
+            "CAPTURAS · câmera / mídia / texto", highlight=True, tone="orange")
+        left.addWidget(self._section_b_header)
         right = left  # controles da captura na coluna esquerda
 
         # estilo mínimo para botões não cortarem texto
@@ -4780,7 +5284,9 @@ class CronometroApp(QMainWindow):
         right.addLayout(crow3)
 
         # --- Dia da semana (após captura, alinhado ao 3º PVW) ---
-        left.addWidget(self._h("DIA DA SEMANA (independente)", highlight=True, tone="green"))
+        self._section_c_header = self._h(
+            "DIA DA SEMANA (independente)", highlight=True, tone="green")
+        left.addWidget(self._section_c_header)
         wd_row = QHBoxLayout()
         self.combo_weekday_mon = QComboBox()
         wd_row.addWidget(self.combo_weekday_mon, 1)
@@ -5000,7 +5506,13 @@ class CronometroApp(QMainWindow):
         wd_txt_lay.addLayout(wt_row2)
         left.addWidget(wd_txt_box)
 
-        # sem stretch extra: evita empurrar rodapé para fora e forçar scroll
+        # v1.4.0: respiro dinâmico no fim dos controles — altura calculada
+        # p/ a última seção (Monitor C) conseguir alinhar no topo ao clicar
+        # no PVW C; sem ele a scrollbar acabava antes e a seção ficava embaixo.
+        self._controls_bottom_spacer = QWidget()
+        self._controls_bottom_spacer.setFixedHeight(0)
+        self._controls_bottom_spacer.setStyleSheet("background:transparent;")
+        left.addWidget(self._controls_bottom_spacer)
         left.addStretch(0)
 
         # Splitter principal: ESQUERDA controles | DIREITA só PVWs (redimensionável com o mouse)
@@ -5021,6 +5533,12 @@ class CronometroApp(QMainWindow):
         except Exception:
             pass
         main.addWidget(self._splitter, 1)
+        # v1.4.0: clique (sem arrastar) no PVW A/B/C ou no cabeçalho do
+        # monitor rola os controles até a seção correspondente.
+        try:
+            self._setup_pvw_click_navigation()
+        except Exception as e:
+            print("[pvw nav]", e)
         # O controle de blackout original é criado durante a montagem da coluna esquerda.
         self.btn_studio_blackout.toggled.connect(self.btn_blackout.setChecked)
         self.btn_blackout.toggled.connect(self.btn_studio_blackout.setChecked)
@@ -5222,6 +5740,185 @@ class CronometroApp(QMainWindow):
         return lb
 
 
+
+    # ===== v1.4.0: clique no PVW rola os controles até a seção =====
+    # Escolha p/ não conflitar com arrastar: a rolagem dispara só no
+    # clique SEM arrasto (pressionar e soltar com movimento <= 6 px).
+    # Arrastar texto/elemento/câmera continua igual e NÃO rola os
+    # controles no meio da operação. O filtro nunca consome o evento,
+    # então play/pause do PVW captura, dígitos clicáveis e scroll de
+    # tamanho seguem funcionando como antes.
+    _PVW_NAV_LABELS = {
+        "a": "Monitor A · cronômetro / relógio / aviso",
+        "b": "Monitor B · captura / câmera",
+        "c": "Monitor C · dia / data / hora",
+    }
+
+    def _setup_pvw_click_navigation(self):
+        self._pvw_nav_targets = {}   # id(widget) -> "a"|"b"|"c"
+        self._pvw_nav_press = None   # (id(widget), QPoint, arrastou?)
+        self._pvw_nav_anim = None
+        self._pvw_nav_highlight_token = 0
+        panes = getattr(self, "_pvw_panes", {}) or {}
+        for key, (_pane, header, widget) in panes.items():
+            for w in (widget, header):
+                self._pvw_nav_targets[id(w)] = key
+                w.installEventFilter(self)
+            header.setCursor(Qt.PointingHandCursor)
+            header.setToolTip(
+                "Clique: os controles da esquerda rolam até a seção "
+                f"deste monitor ({self._PVW_NAV_LABELS.get(key, key)})"
+            )
+            tip = widget.toolTip() or ""
+            extra = "Clique sem arrastar = ir aos controles deste monitor"
+            if extra not in tip:
+                widget.setToolTip((tip + "\n" + extra).strip())
+        # respiro do fim dos controles acompanha o tamanho da janela
+        try:
+            self._controls_scroll.viewport().installEventFilter(self)
+        except Exception:
+            pass
+        QTimer.singleShot(0, self._update_controls_bottom_spacer)
+
+    def _pvw_section_anchor(self, key):
+        """Widget que marca o início da seção de controles do monitor."""
+        if key == "b":
+            return getattr(self, "_section_b_header", None)
+        if key == "c":
+            return getattr(self, "_section_c_header", None)
+        return getattr(self, "lbl_logo", None)  # A = topo dos controles
+
+    def _update_controls_bottom_spacer(self):
+        """Altura do respiro final p/ a seção C alinhar no topo."""
+        try:
+            scroll = self._controls_scroll
+            host = self._controls_host
+            spacer = self._controls_bottom_spacer
+            anchor = self._pvw_section_anchor("c")
+            if anchor is None:
+                return
+            viewport_h = scroll.viewport().height()
+            if viewport_h <= 0 or host.height() <= 0:
+                return
+            anchor_y = anchor.mapTo(host, QPoint(0, 0)).y()
+            # conteúdo real depois do início da seção C (sem o respiro)
+            tail_h = host.height() - spacer.height() - anchor_y
+            want = max(0, min(viewport_h, viewport_h - tail_h))
+            if abs(want - spacer.height()) > 2:
+                spacer.setFixedHeight(int(want))
+        except Exception:
+            pass
+
+    def _scroll_controls_to_section(self, key, animate=True):
+        """Rola os controles até a seção do monitor, alinhada no topo."""
+        try:
+            scroll = self._controls_scroll
+            host = self._controls_host
+            anchor = self._pvw_section_anchor(key)
+            if anchor is None:
+                return False
+            self._update_controls_bottom_spacer()
+            # garante geometria atualizada antes de medir a âncora
+            if host.layout() is not None:
+                host.layout().activate()
+            bar = scroll.verticalScrollBar()
+            anchor_y = anchor.mapTo(host, QPoint(0, 0)).y()
+            # margem do layout da coluna (4 px) — seção encostada no topo
+            target = max(bar.minimum(), min(bar.maximum(), anchor_y - 4))
+            if self._pvw_nav_anim is not None:
+                self._pvw_nav_anim.stop()
+                self._pvw_nav_anim = None
+            if animate and abs(bar.value() - target) > 4:
+                anim = QPropertyAnimation(bar, b"value", self)
+                anim.setDuration(350)
+                anim.setStartValue(bar.value())
+                anim.setEndValue(int(target))
+                anim.setEasingCurve(QEasingCurve.OutCubic)
+                self._pvw_nav_anim = anim
+                anim.start()
+            else:
+                bar.setValue(int(target))
+            self._highlight_pvw_section(key)
+            try:
+                self.statusBar().showMessage(
+                    f"Controles: {self._PVW_NAV_LABELS.get(key, key)}", 1800)
+            except Exception:
+                pass
+            return True
+        except Exception as e:
+            print("[pvw nav scroll]", e)
+            return False
+
+    def _highlight_pvw_section(self, key):
+        """Destaque temporário (~1,5 s) na seção e no cabeçalho do monitor."""
+        # restaura já o destaque anterior (cliques seguidos não acumulam)
+        for w, orig in getattr(self, "_pvw_nav_highlight_saved", []):
+            try:
+                w.setStyleSheet(orig)
+            except Exception:
+                pass
+        self._pvw_nav_highlight_token += 1
+        token = self._pvw_nav_highlight_token
+        targets = []
+        anchor = self._pvw_section_anchor(key)
+        if anchor is not None:
+            targets.append(anchor)
+        panes = getattr(self, "_pvw_panes", {}) or {}
+        if key in panes:
+            targets.append(panes[key][1])  # cabeçalho do monitor
+        saved = []
+        for w in targets:
+            orig = w.styleSheet()
+            saved.append((w, orig))
+            # borda dourada grossa por cima do estilo atual (tema intacto)
+            w.setStyleSheet(
+                orig + "\nborder:3px solid #FFD23F; border-radius:8px;")
+        self._pvw_nav_highlight_saved = saved
+        self._pvw_nav_highlighted = [w for w, _o in saved]
+
+        def _restore():
+            if token != self._pvw_nav_highlight_token:
+                return  # outro clique assumiu o destaque
+            for w, orig in saved:
+                try:
+                    w.setStyleSheet(orig)
+                except Exception:
+                    pass
+            self._pvw_nav_highlight_saved = []
+            self._pvw_nav_highlighted = []
+
+        QTimer.singleShot(1500, _restore)
+
+    def eventFilter(self, obj, event):
+        try:
+            et = event.type()
+            # janela redimensionou: recalcula o respiro dos controles
+            scroll = getattr(self, "_controls_scroll", None)
+            if (scroll is not None and obj is scroll.viewport()
+                    and et == QEvent.Resize):
+                QTimer.singleShot(0, self._update_controls_bottom_spacer)
+                return False
+            targets = getattr(self, "_pvw_nav_targets", None)
+            if not targets or id(obj) not in targets:
+                return False
+            if et == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+                self._pvw_nav_press = (id(obj), event.position().toPoint(), False)
+            elif et == QEvent.MouseMove and self._pvw_nav_press is not None:
+                wid, pos, _dragged = self._pvw_nav_press
+                if wid == id(obj):
+                    p = event.position().toPoint()
+                    if abs(p.x() - pos.x()) + abs(p.y() - pos.y()) > 6:
+                        self._pvw_nav_press = (wid, pos, True)
+            elif et == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
+                press = self._pvw_nav_press
+                self._pvw_nav_press = None
+                if press is not None and press[0] == id(obj) and not press[2]:
+                    p = event.position().toPoint()
+                    if abs(p.x() - press[1].x()) + abs(p.y() - press[1].y()) <= 6:
+                        self._scroll_controls_to_section(targets[id(obj)])
+        except Exception:
+            pass
+        return False  # nunca consome: arrastar/play/scroll seguem iguais
 
     def _refill_cap_monitors(self):
         try:

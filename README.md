@@ -15,6 +15,56 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Melhorias da v1.4.0 (sobre a v1.3.8)
+
+Junta duas novidades pedidas pelo Alan, ainda não entregues — a entrega
+é a versão **Windows**:
+
+1. **Clique no monitor leva aos controles dele** — clicando (sem
+   arrastar) numa das telas da direita — **Monitor A**
+   (cronômetro/relógio/aviso), **Monitor B** (captura/câmera) ou
+   **Monitor C** (dia/data/hora) — ou no cabeçalho do monitor, a coluna
+   de controles da esquerda **rola sozinha, com animação, até a seção
+   correspondente**, alinhando-a no topo e destacando-a com borda
+   dourada por ~1,5 s (o cabeçalho do monitor também destaca). Assim dá
+   para mexer com rapidez sem procurar e rolar na mão. Arrastar
+   textos/elementos/câmera dentro dos PVWs continua igual e **não**
+   rola os controles; play/pause do PVW captura, dígitos clicáveis e
+   scroll para tamanho também não mudaram.
+2. **Controle remoto do iPhone refeito** (detalhes na seção da v1.3.9
+   abaixo — o código nasceu como v1.3.9 e entra entregue nesta v1.4.0).
+
+## Melhorias da v1.3.9 (sobre a v1.3.8) — entregue junto na v1.4.0
+
+**Controle remoto do iPhone refeito** (pedido do Alan; esta entrega é a
+versão **Windows**). O programa continua servindo a página na rede local
+(porta 8765, reserva 8766–8769), mas agora ela tem cara de aplicativo:
+
+1. **Botão 📱 iPHONE no topo do programa** — abre uma janela com o
+   **QR code** e o endereço do controle: basta apontar a câmera do
+   iPhone (mesma rede Wi-Fi) e tocar no link. O endereço também pode
+   ser copiado com um clique. O QR é gerado pelo próprio programa, sem
+   biblioteca nova no build.
+2. **Visual de app no Safari** — ícone do logo e nome "A Media
+   Cronômetro" ao usar **Compartilhar → Adicionar à Tela de Início**;
+   abre em tela cheia, sem zoom acidental, botões grandes para o dedo,
+   no padrão visual A Media (preto, laranja/azul).
+3. **Cronômetro gigante sincronizado** (atualiza ~2–3×/s), com o
+   relógio embaixo, estado claro (rodando/pausado), cor amarela abaixo
+   de 5 min, vermelha abaixo de 1 min e **TEMPO ESGOTADO piscando com o
+   tempo excedente (+MM:SS)** quando zera.
+4. **Controles completos pelo celular** — iniciar/pausar, zerar,
+   blackout, −1 min/−10 s/+10 s/+1 min, tempos prontos
+   (1/3/5/10/15/30 min), tempo personalizado (minutos e segundos),
+   modo regressiva/progressiva e **aviso ao telão** (escrever, enviar e
+   esconder pelo iPhone).
+5. **Robustez** — indicador de conexão, reconexão automática se o
+   Wi-Fi oscilar, confirmação visual ao tocar e funcionamento **sem
+   internet** (tudo embutido na página, nenhuma fonte/CDN externa).
+
+A prova final é no uso real: programa aberto no Windows, iPhone no
+mesmo Wi-Fi, QR lido pela câmera e comandos conferidos no telão.
+
 ## Melhorias da v1.3.8 (sobre a v1.3.7)
 
 1. **Painel continua visível no Mac ao abrir as saídas** — ao escolher a
