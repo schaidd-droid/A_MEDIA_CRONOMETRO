@@ -788,7 +788,9 @@ CANVAS_W, CANVAS_H = 1920, 1080
 # v1.4.2: remoto do celular ganha aparência — cor de fundo/número/aviso,
 # tamanho das fontes (número e aviso) e idioma da escrita do aviso,
 # ligados aos controles reais do programa.
-APP_VERSION = "1.4.2"
+# v1.4.3: FECHAR SAÍDAS fecha TODAS as saídas — faltava a captura
+# (capture_outputs), que ficava aberta no telão após o clique.
+APP_VERSION = "1.4.3"
 
 
 def _app_data_dir():
@@ -11897,24 +11899,78 @@ class CronometroApp(QMainWindow):
         self._set_pvw_status(self._outputs_diag_text("SAÍDAS ABERTAS"))
 
     def close_all_outputs(self):
-        for w in list(self.outputs.values()):
+        """■ FECHAR SAÍDAS: fecha TODAS as janelas de saída abertas —
+        cronômetro/relógio, dia da semana E captura (v1.4.3: a captura
+        faltava aqui e ficava aberta no telão, dando a impressão de que
+        o botão não funcionava). Também fecha qualquer janela de saída
+        órfã (fora dos dicionários). Nunca fecha o painel de controle;
+        ABRIR SAÍDAS pode reabrir tudo depois."""
+        seen = set()
+
+        def _close_win(w):
+            if w is None or id(w) in seen:
+                return
+            seen.add(id(w))
+            try:
+                timer = getattr(w, "_timer", None)
+                if timer is not None:
+                    timer.stop()
+            except Exception:
+                pass
+            try:
+                w.hide()
+            except Exception:
+                pass
             try:
                 w.close()
             except Exception:
                 pass
-        self.outputs.clear()
+
+        for dct in (getattr(self, "outputs", {}),
+                    getattr(self, "weekday_outputs", {}),
+                    getattr(self, "capture_outputs", {})):
+            for w in list((dct or {}).values()):
+                _close_win(w)
+            try:
+                dct.clear()
+            except Exception:
+                pass
+        # órfãs: janela de saída visível que perdeu a referência
         try:
-            self.close_weekday()
+            for w in QApplication.topLevelWidgets():
+                if isinstance(w, (OutputDisplay, WeekdayOutput, CaptureOutput)):
+                    _close_win(w)
+        except Exception:
+            pass
+        # estados de blackout voltam ao normal (fechar ≠ blackout)
+        self._blackout = False
+        for attr in ("btn_blackout", "btn_weekday_blackout", "btn_cap_blackout"):
+            btn = getattr(self, attr, None)
+            if btn is None:
+                continue
+            try:
+                btn.blockSignals(True)
+                btn.setChecked(False)
+                btn.setText("Blackout")
+                btn.blockSignals(False)
+            except Exception:
+                pass
+        try:
+            self.weekday_blackout = False
+        except Exception:
+            pass
+        try:
+            self._clear_all_proj_btns()
         except Exception:
             pass
         self._set_pvw_status("PVW · nada projetado no telão")
-        self.btn_blackout.blockSignals(True)
-        self.btn_blackout.setChecked(False)
-        self.btn_blackout.setText("Blackout")
-        self.btn_blackout.blockSignals(False)
-        self._blackout = False
+        # painel continua aberto e operável
         try:
-            self._clear_all_proj_btns()
+            if self.isMinimized():
+                self.showNormal()
+            self.show()
+            self.raise_()
+            self.activateWindow()
         except Exception:
             pass
 

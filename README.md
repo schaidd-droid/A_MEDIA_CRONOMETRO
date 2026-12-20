@@ -15,6 +15,17 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Correção da v1.4.3 (sobre a v1.4.2)
+
+O Alan percebeu que o botão **■ FECHAR SAÍDAS** não fechava tudo:
+ele fechava o cronômetro/relógio e o dia da semana, mas a **captura
+ficava aberta no telão**. Agora o botão fecha **todas** as janelas de
+saída (cronômetro, dia da semana e captura, inclusive abertas
+individualmente), limpa o estado dos botões/blackout, mostra
+"nada projetado no telão" na barra de status e mantém o painel de
+controle aberto — e **▶ ABRIR SAÍDAS** reabre tudo normalmente depois.
+Mesmo código para **Windows e Mac**.
+
 ## Melhorias da v1.4.2 (sobre a v1.4.1)
 
 Pedido do Alan após aprovar o controle no celular ("muito bom ficou
