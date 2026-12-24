@@ -15,6 +15,24 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Novidade da v1.6.3 (sobre a v1.6.2)
+
+Pedido do Alan: **"debaixo de cada botão de telão coloque um botão
+independente de desligar aquela tela especifica, esse botão pode
+ser amarelo claro e quando acionado ficar vermelho"**.
+
+- Debaixo de **cada** botão **→ Telão** (só cronômetro, só relógio,
+  juntos, captura/Monitor B e dia/data/hora/Monitor C) há um botão
+  **⏻ Desligar esta tela** em **amarelo claro**.
+- Acionado, ele **desliga só aquela tela** e fica **vermelho**
+  (**⏻ DESLIGADA — religar**): não mexe nas outras telas, não fecha
+  o painel e não para cronômetro, vídeos nem mosaico.
+- Acionar de novo **religa aquela tela** no mesmo monitor/roteamento
+  (o botão volta ao amarelo). Clicar no **→ Telão** também religa.
+- **ABRIR SAÍDAS** religa todas; **FECHAR SAÍDAS** fecha todas e
+  volta todos os botões ao amarelo. O blackout de cada saída é
+  respeitado ao religar (religar não desfaz blackout).
+
 ## Novidade da v1.6.2 (sobre a v1.6.1)
 
 Alan testou e relatou: **"ao carregar um video pelo botão + videos,

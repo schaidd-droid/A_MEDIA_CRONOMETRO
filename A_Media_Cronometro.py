@@ -844,7 +844,14 @@ CAP_FRAME_MIN_DT = 0.033         # ~30 fps por vídeo (pula, não enfileira)
 # de vídeo pesado), primeiro frame aguardado de verdade (sem pausa
 # aos 40 ms antes do frame chegar) com "carregando…" imediato na
 # fila, e composição sem suavização a ~30x/s com vídeo tocando.
-APP_VERSION = "1.6.2"
+# v1.6.3: botão independente de DESLIGAR cada tela, debaixo de cada
+# botão "→ Telão" (só cronômetro, só relógio, juntos, captura e dia
+# da semana) — pedido do Alan: amarelo claro normal, VERMELHO quando
+# acionado. Desliga só aquela saída (não para cronômetro/vídeos/
+# mosaico, não fecha o painel, não mexe nas outras telas) e acionar
+# de novo religa no mesmo roteamento. ABRIR SAÍDAS religa todas;
+# FECHAR SAÍDAS fecha todas e volta os botões ao amarelo.
+APP_VERSION = "1.6.3"
 
 
 def _app_data_dir():
@@ -4220,6 +4227,11 @@ class CronometroApp(QMainWindow):
         self.bg_image_c = None  # QImage
         self.outputs = {}
         self.weekday_outputs = {}
+        # v1.6.3: telas desligadas individualmente pelo botão amarelo/
+        # vermelho debaixo de cada "→ Telão" (chave -> desligada?)
+        self._screen_off = {"crono": False, "clock": False, "both": False,
+                            "cap": False, "weekday": False}
+        self._screen_off_btns = {}
         self.weekday_blackout = False
         self.weekday_color = "#FFCC66"
         self.weekday_font_size = 120
@@ -5232,16 +5244,20 @@ class CronometroApp(QMainWindow):
         row_c.addWidget(QLabel("Só cronômetro →"))
         row_c.addWidget(self.combo_crono_mon, 1)
         self.btn_proj_crono = QPushButton("→ Telão")
-        self.btn_proj_crono.setMaximumWidth(70)
-        row_c.addWidget(self.btn_proj_crono)
+        self.btn_off_crono = self._make_screen_off_btn(
+            "crono", "tela só do cronômetro")
+        row_c.addLayout(self._telao_btn_column(
+            self.btn_proj_crono, self.btn_off_crono))
         route_box.addLayout(row_c)
 
         row_k = QHBoxLayout()
         row_k.addWidget(QLabel("Só relógio →"))
         row_k.addWidget(self.combo_clock_mon, 1)
         self.btn_proj_clock = QPushButton("→ Telão")
-        self.btn_proj_clock.setMaximumWidth(70)
-        row_k.addWidget(self.btn_proj_clock)
+        self.btn_off_clock = self._make_screen_off_btn(
+            "clock", "tela só do relógio")
+        row_k.addLayout(self._telao_btn_column(
+            self.btn_proj_clock, self.btn_off_clock))
         route_box.addLayout(row_k)
 
         row_b = QHBoxLayout()
@@ -5255,8 +5271,10 @@ class CronometroApp(QMainWindow):
         self.combo_output_fill.addItem("Esticar", "stretch")
         row_b.addWidget(self.combo_output_fill)
         self.btn_proj_both = QPushButton("→ Telão")
-        self.btn_proj_both.setMaximumWidth(70)
-        row_b.addWidget(self.btn_proj_both)
+        self.btn_off_both = self._make_screen_off_btn(
+            "both", "tela do cronômetro + relógio juntos")
+        row_b.addLayout(self._telao_btn_column(
+            self.btn_proj_both, self.btn_off_both))
         route_box.addLayout(row_b)
 
         act = QHBoxLayout()
@@ -6227,11 +6245,18 @@ class CronometroApp(QMainWindow):
         self.combo_cap_mon.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         pr1.addWidget(self.combo_cap_mon, 2)
         right.addLayout(pr1)
+        # v1.6.3: debaixo do "→ Telão" da captura, o botão de desligar
+        # só a tela da captura (amarelo claro -> vermelho acionado)
+        self.btn_off_cap = self._make_screen_off_btn(
+            "cap", "tela da captura (Monitor B)")
         pr2 = QHBoxLayout()
         for b in (self.btn_proj_cap, self.btn_cap_blackout, self.btn_close_cap):
             b.setMinimumWidth(0)
             b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            pr2.addWidget(b, 1)
+        pr2.addLayout(self._telao_btn_column(
+            self.btn_proj_cap, self.btn_off_cap, expand=True), 1)
+        pr2.addWidget(self.btn_cap_blackout, 1, Qt.AlignTop)
+        pr2.addWidget(self.btn_close_cap, 1, Qt.AlignTop)
         right.addLayout(pr2)
 
         # Play/pause discreto do cronômetro SÓ da captura
@@ -6403,7 +6428,10 @@ class CronometroApp(QMainWindow):
         self.combo_weekday_mon = QComboBox()
         wd_row.addWidget(self.combo_weekday_mon, 1)
         self.btn_proj_weekday = QPushButton("→ Telão")
-        wd_row.addWidget(self.btn_proj_weekday)
+        self.btn_off_weekday = self._make_screen_off_btn(
+            "weekday", "tela do dia/data/hora (Monitor C)")
+        wd_row.addLayout(self._telao_btn_column(
+            self.btn_proj_weekday, self.btn_off_weekday))
         left.addLayout(wd_row)
         wd_cfg = QGridLayout()
         self.spin_weekday_size = QSpinBox()
@@ -8096,6 +8124,158 @@ class CronometroApp(QMainWindow):
         "btn_proj_weekday", "btn_proj_cap", "btn_aviso_telao",
     )
 
+
+    # ===== v1.6.3: desligar cada tela (botão amarelo -> vermelho) =====
+    _SCREEN_OFF_LABELS = {
+        "crono": "tela só do cronômetro",
+        "clock": "tela só do relógio",
+        "both": "tela do cronômetro + relógio juntos",
+        "cap": "tela da captura (Monitor B)",
+        "weekday": "tela do dia/data/hora (Monitor C)",
+    }
+    _SCREEN_OFF_YELLOW = (
+        "QPushButton{background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+        " stop:0 #FFF8CC, stop:1 #FFE680); color:#5A4300;"
+        " border:1px solid #D9B83C; border-bottom:2px solid #B8962A;"
+        " border-radius:6px; padding:4px 6px; font-weight:800;"
+        " font-size:11px; min-height:24px;}"
+        "QPushButton:hover{background:#FFF3B0; color:#3D2E00;}"
+    )
+    _SCREEN_OFF_RED = (
+        "QPushButton{background: qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+        " stop:0 #E53935, stop:1 #B71C1C); color:#FFFFFF;"
+        " border:1px solid #FF8A80; border-bottom:2px solid #6D0000;"
+        " border-radius:6px; padding:4px 6px; font-weight:800;"
+        " font-size:11px; min-height:24px;}"
+        "QPushButton:hover{background:#C62828; color:#FFFFFF;}"
+    )
+
+    def _make_screen_off_btn(self, key, label):
+        """Botão independente de desligar AQUELA tela, debaixo do
+        respectivo "→ Telão": amarelo claro normal, vermelho quando
+        acionado (tela desligada)."""
+        btn = QPushButton("⏻ Desligar esta tela")
+        btn.setCheckable(True)
+        btn.setMinimumHeight(28)
+        btn.setToolTip(
+            f"Desliga só a {label}, sem mexer nas outras telas.\n"
+            "Acionar de novo religa no mesmo monitor/roteamento.")
+        btn.setStyleSheet(self._SCREEN_OFF_YELLOW)
+        if not hasattr(self, "_screen_off"):
+            self._screen_off = {}
+        if not hasattr(self, "_screen_off_btns"):
+            self._screen_off_btns = {}
+        self._screen_off.setdefault(key, False)
+        self._screen_off_btns[key] = btn
+        btn.clicked.connect(
+            lambda _checked=False, k=key: self.toggle_screen_off(k))
+        return btn
+
+    def _telao_btn_column(self, proj_btn, off_btn, expand=False):
+        """Coluna "→ Telão" com o botão de desligar logo debaixo."""
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(3)
+        if expand:
+            proj_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            off_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        else:
+            proj_btn.setMinimumWidth(136)
+            off_btn.setMinimumWidth(136)
+        col.addWidget(proj_btn)
+        col.addWidget(off_btn)
+        return col
+
+    def _set_screen_off_state(self, key, off):
+        """Atualiza estado + cor/texto do botão, sem disparar clique.
+        Amarelo = tela habilitada; vermelho = desligada por este botão."""
+        off = bool(off)
+        if not hasattr(self, "_screen_off"):
+            self._screen_off = {}
+        self._screen_off[key] = off
+        btn = (getattr(self, "_screen_off_btns", {}) or {}).get(key)
+        if btn is None:
+            return
+        label = self._SCREEN_OFF_LABELS.get(key, "esta tela")
+        try:
+            btn.blockSignals(True)
+            btn.setChecked(off)
+            btn.blockSignals(False)
+            if off:
+                btn.setText("⏻ DESLIGADA — religar")
+                btn.setStyleSheet(self._SCREEN_OFF_RED)
+                btn.setToolTip(
+                    f"A {label} está DESLIGADA.\n"
+                    "Clique para religar no mesmo monitor/roteamento.")
+            else:
+                btn.setText("⏻ Desligar esta tela")
+                btn.setStyleSheet(self._SCREEN_OFF_YELLOW)
+                btn.setToolTip(
+                    f"Desliga só a {label}, sem mexer nas outras telas.\n"
+                    "Acionar de novo religa no mesmo monitor/roteamento.")
+        except Exception:
+            pass
+
+    def _reset_all_screen_off(self):
+        for key in list(getattr(self, "_screen_off", {}) or {}):
+            self._set_screen_off_state(key, False)
+
+    def _close_one_screen(self, key):
+        """Fecha SÓ as janelas daquela saída (sem resetar blackout,
+        sem parar cronômetro/vídeos/mosaico, sem fechar o painel)."""
+        if key in ("crono", "clock", "both"):
+            for k in [k for k in list(self.outputs.keys())
+                      if k.startswith(key + "_")]:
+                try:
+                    self.outputs[k].close()
+                except Exception:
+                    pass
+                self.outputs.pop(k, None)
+            self._clear_proj_btn(getattr(self, f"btn_proj_{key}", None))
+        elif key == "cap":
+            for w in list(self.capture_outputs.values()):
+                try:
+                    w.close()
+                except Exception:
+                    pass
+            self.capture_outputs.clear()
+            self._clear_proj_btn(getattr(self, "btn_proj_cap", None))
+        elif key == "weekday":
+            for w in list(self.weekday_outputs.values()):
+                try:
+                    w.close()
+                except Exception:
+                    pass
+            self.weekday_outputs.clear()
+            self._clear_proj_btn(getattr(self, "btn_proj_weekday", None))
+
+    def toggle_screen_off(self, key):
+        """Acionado: desliga só aquela tela (botão vermelho). Acionar
+        de novo: religa aquela tela no mesmo roteamento (amarelo)."""
+        label = self._SCREEN_OFF_LABELS.get(key, "esta tela")
+        if (getattr(self, "_screen_off", {}) or {}).get(key):
+            # religar: project_* limpa o estado e projeta no roteamento atual
+            if key in ("crono", "clock", "both"):
+                self.project(key)
+            elif key == "cap":
+                self.project_capture()
+            elif key == "weekday":
+                self.project_weekday()
+            self._set_screen_off_state(key, False)
+            self._keep_panel_operable()
+            return
+        self._set_screen_off_state(key, True)
+        self._close_one_screen(key)
+        self._set_pvw_status(f"Tela DESLIGADA · {label} (as outras seguem)")
+        try:
+            if self.isMinimized():
+                self.showNormal()
+            self.show()
+            self.raise_()
+            self.activateWindow()
+        except Exception:
+            pass
+
     def _style_proj_btn_idle(self, btn):
         if btn is None:
             return
@@ -8268,6 +8448,8 @@ class CronometroApp(QMainWindow):
             _prop_cap()
 
     def project(self, role):
+        # projetar pelo "→ Telão" religa aquela tela (botão volta amarelo)
+        self._set_screen_off_state(role, False)
         if role == "crono":
             idxs = self._monitor_indices(self.combo_crono_mon)
             btn = getattr(self, "btn_proj_crono", None)
@@ -13500,6 +13682,7 @@ class CronometroApp(QMainWindow):
 
 
     def project_capture(self):
+        self._set_screen_off_state("cap", False)
         try:
             # usa o modo do combo (padrão: Preencher tela — sem faixas)
             if hasattr(self, "combo_cap_fill"):
@@ -13523,7 +13706,12 @@ class CronometroApp(QMainWindow):
         for i in idxs:
             try:
                 w = CaptureOutput(self)
-                w.set_blackout(False)
+                # respeita o blackout da captura se ele estiver acionado
+                # (religar a tela não desfaz o blackout sem o operador pedir)
+                try:
+                    w.set_blackout(bool(self.btn_cap_blackout.isChecked()))
+                except Exception:
+                    w.set_blackout(False)
                 # garante paint ativo
                 try:
                     w._timer.start()
@@ -13560,6 +13748,7 @@ class CronometroApp(QMainWindow):
             except Exception:
                 pass
         self.capture_outputs.clear()
+        self._set_screen_off_state("cap", False)
         try:
             self.btn_cap_blackout.blockSignals(True)
             self.btn_cap_blackout.setChecked(False)
@@ -13604,6 +13793,8 @@ class CronometroApp(QMainWindow):
                         self._clear_proj_btn(getattr(self, name, None))
                 if not getattr(self, "weekday_outputs", None):
                     self._clear_proj_btn(getattr(self, "btn_proj_weekday", None))
+                if not getattr(self, "capture_outputs", None):
+                    self._clear_proj_btn(getattr(self, "btn_proj_cap", None))
             except Exception:
                 pass
             try:
@@ -13623,7 +13814,9 @@ class CronometroApp(QMainWindow):
     def open_all_outputs(self):
         """Botão universal de saídas: projeta tudo de uma vez —
         cronômetro+relógio (Juntos), dia da semana e captura,
-        cada um no monitor roteado na sua seção."""
+        cada um no monitor roteado na sua seção. Religa também as
+        telas desligadas individualmente (botões voltam ao amarelo)."""
+        self._reset_all_screen_off()
         try:
             self.project("both")
         except Exception as e:
@@ -13704,6 +13897,8 @@ class CronometroApp(QMainWindow):
             self._clear_all_proj_btns()
         except Exception:
             pass
+        # fechar tudo ≠ desligar individual: botões voltam ao amarelo
+        self._reset_all_screen_off()
         self._set_pvw_status("PVW · nada projetado no telão")
         # painel continua aberto e operável
         try:
@@ -14825,6 +15020,7 @@ class CronometroApp(QMainWindow):
         self._weekday_style()
 
     def project_weekday(self):
+        self._set_screen_off_state("weekday", False)
         idxs = self._monitor_indices(self.combo_weekday_mon)
         self.close_weekday()
         for i in idxs:
@@ -14855,6 +15051,7 @@ class CronometroApp(QMainWindow):
             except Exception:
                 pass
         self.weekday_outputs.clear()
+        self._set_screen_off_state("weekday", False)
         try:
             self.btn_weekday_blackout.blockSignals(True)
             self.btn_weekday_blackout.setChecked(False)

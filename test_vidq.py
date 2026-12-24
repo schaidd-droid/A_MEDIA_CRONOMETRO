@@ -65,7 +65,7 @@ def median(xs):
     return xs[len(xs) // 2] if xs else 0.0
 
 
-check("versão é 1.6.2", C.APP_VERSION == "1.6.2", C.APP_VERSION)
+check("versão é 1.6.3", C.APP_VERSION == "1.6.3", C.APP_VERSION)
 
 # vídeos reais gerados (720p, 1080p, pesado 1440p)
 tmp = "/tmp/amedia-vidq-test"

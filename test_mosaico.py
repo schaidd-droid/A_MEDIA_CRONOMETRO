@@ -55,7 +55,7 @@ def median(xs):
     return xs[len(xs) // 2] if xs else 0.0
 
 
-check("versão é 1.6.2", C.APP_VERSION == "1.6.2", C.APP_VERSION)
+check("versão é 1.6.3", C.APP_VERSION == "1.6.3", C.APP_VERSION)
 check("mosaico: 2 vídeos + 3º espaço (1278x720, faixa 426)",
       C.MOSAIC_LANES == 2 and C.MOSAIC_SPACES == 3
       and C.MOSAIC_CANVAS_W == 1278 and C.MOSAIC_LANE_W == 426)
