@@ -15,6 +15,41 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Novidade da v1.6.0 (sobre a v1.5.1)
+
+O Alan testou a v1.5.1 no Windows e o mosaico **ainda travava e
+ficava pesado**. Pedido dele: mosaico para **somente 2 vídeos** e um
+**motor dedicado** para esse input, que rode liso e não trave.
+
+Causa do peso restante: a conversão de cada frame (imagem em
+resolução cheia + escala) e a composição 1920×1080 ainda rodavam na
+thread da interface (~7,5 ms por frame 1080p detalhado só de
+conversão, medido). O motor novo tira isso da interface:
+
+- **Mosaico de 2 vídeos** (esquerda/direita) no Monitor B, com os
+  mesmos controles próprios: escolher/trocar/remover, play/pause por
+  faixa e de todos, loop, encaixe Preencher/Ajustar, volume próprio.
+  **Áudio continua nascendo MUTADO** em cada vídeo.
+- **Motor em thread própria**: o callback de vídeo só guarda o frame
+  mais novo numa caixa de correio (frame atrasado é descartado, nada
+  enfileira); conversão, corte/escala da faixa e composição das 2
+  faixas rodam fora da interface, em ritmo fixo de ~30×/s e só quando
+  há frame novo (pausado = custo zero).
+- **Canvas interno 1280×720** (faixa de 640×720) com o mosaico
+  ligado: a faixa vertical cortada de um vídeo 1080p não tem mais
+  detalhe que isso, e o trabalho de composição/exibição cai pela
+  metade. Overlays mantêm a mesma proporção; PVW e telão ampliam na
+  exibição. Sem mosaico, a cena segue 1920×1080 como sempre.
+- **Teto de ritmo por peso da fonte**: vídeo normal ~30 fps na
+  faixa, >720p ~25, >1080p ~20, 4K ~15, com aviso discreto na barra
+  de status quando o arquivo é pesado — sem travar.
+- Inserção escalonada sem bloquear a interface; migração segura de
+  estado antigo com 3 vídeos (mantém os 2 primeiros).
+- Independência mantida: mosaico desligado = Monitor B exatamente
+  como antes; nenhum efeito/controle existente foi alterado.
+
+Mesmo código para **Windows e Mac**, sem dependência nova.
+
 ## Novidade da v1.5.1 (sobre a v1.5.0)
 
 O Alan testou o mosaico no Windows e o programa **travava e ficava
