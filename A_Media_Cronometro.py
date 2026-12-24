@@ -779,6 +779,10 @@ MOSAIC_LANE_W = MOSAIC_CANVAS_W // MOSAIC_SPACES   # 426
 MOSAIC_FRAME_MIN_DT = 0.033      # ~30 fps por faixa (pula, não enfileira)
 MOSAIC_ENGINE_DT_MS = 33         # composição do motor: ~30x/s no máx.
 MOSAIC_REPAINT_DT_MS = 33        # 1 redesenho coalescido por ciclo
+# v1.6.2: motor de frames da captura (fundo + vídeo sobre/fila)
+CAP_FRAME_MAX_W = 1600           # teto da imagem entregue à cena
+CAP_FRAME_HEAVY_MAX_W = 1280     # fonte >1080p: teto menor
+CAP_FRAME_MIN_DT = 0.033         # ~30 fps por vídeo (pula, não enfileira)
 
 # Versão do app (exibida no título da janela) — v1.1.0: log de erros em
 # arquivo e configurações da janela salvas em JSON (settings.json).
@@ -826,7 +830,21 @@ MOSAIC_REPAINT_DT_MS = 33        # 1 redesenho coalescido por ciclo
 # cacheado entregue ao motor (render 1x por mudança, zero por frame);
 # canvas interno 1278x720 (3 faixas de 426px). Sem travar: os 2
 # vídeos seguem no motor dedicado e o áudio nasce mutado.
-APP_VERSION = "1.6.1"
+# v1.6.2: botão "+ Vídeos" (fila/vídeo sobre) sem travar — Alan
+# relatou vídeo travando e demorando para carregar. Causas: a
+# duração de TODOS os vídeos da fila era sondada na thread da
+# interface (ffprobe síncrono / QEventLoop de até 1,2 s por arquivo,
+# competindo com o player que estava abrindo o mesmo arquivo) e a
+# conversão de cada frame (toImage em resolução cheia + escala
+# suave até 1920px a ~45 fps) rodava na GUI, somada à composição
+# 1920x1080 com suavização a até ~60x/s. Agora: duração sondada de
+# forma assíncrona e escalonada (1 por vez, sem bloquear), frames
+# da captura convertidos no motor _CapFrameEngine (thread própria,
+# mailbox sem fila, teto de fps/resolução por peso da fonte, aviso
+# de vídeo pesado), primeiro frame aguardado de verdade (sem pausa
+# aos 40 ms antes do frame chegar) com "carregando…" imediato na
+# fila, e composição sem suavização a ~30x/s com vídeo tocando.
+APP_VERSION = "1.6.2"
 
 
 def _app_data_dir():
@@ -2615,6 +2633,128 @@ class _MosaicEngine(QObject):
             pass
 
 
+class _CapFrameEngine(QObject):
+    """MOTOR de frames da captura (v1.6.2): fundo (slot 1) e vídeo
+    sobre/fila do botão "+ Vídeos" (slot 2).
+
+    Mesmo desenho do motor do mosaico: o callback do QVideoSink
+    (DirectConnection, thread do backend) só guarda o frame mais
+    novo numa mailbox de 1 lugar por slot — nada enfileira — e a
+    conversão (toImage em resolução cheia + escala) roda nesta
+    thread, nunca na interface. Teto de fps e de largura conforme
+    o peso da fonte: normal ~30 fps/1600px, >1080p ~20 fps/1280px,
+    4K ~15 fps/1280px; o excesso é pulado ANTES de converter.
+    """
+
+    frame_ready = Signal(int, object, int, int, int)  # slot,img,gen,sw,sh
+
+    def __init__(self):
+        super().__init__()
+        self._lock = threading.Lock()
+        self._mailbox = {1: None, 2: None}
+        self._last_accept_t = {1: 0.0, 2: 0.0}
+        self._gen = {1: 0, 2: 0}
+        self._dirty = False
+        self._timer = None
+        self.stats_convert_ms = []
+        self.stats_frames_in = {1: 0, 2: 0}
+        self.stats_frames_dropped = {1: 0, 2: 0}
+        self.source_size = {1: (0, 0), 2: (0, 0)}
+
+    def submit_frame(self, slot, frame):
+        """Thread do backend: guarda o frame mais novo; custo ~µs."""
+        try:
+            if frame is None or not frame.isValid():
+                return False
+            try:
+                sz = frame.size()
+                sw, sh = int(sz.width()), int(sz.height())
+            except Exception:
+                sw = sh = 0
+            biggest = max(sw, sh)
+            if biggest > 2560:
+                min_dt = 0.066      # 4K: ~15 fps
+            elif biggest > 1920:
+                min_dt = 0.050      # >1080p: ~20 fps
+            else:
+                min_dt = CAP_FRAME_MIN_DT   # ~30 fps
+            now = time.time()
+            with self._lock:
+                if now - self._last_accept_t[slot] < min_dt:
+                    self.stats_frames_dropped[slot] += 1
+                    return False
+                self._last_accept_t[slot] = now
+                if self._mailbox[slot] is not None:
+                    self.stats_frames_dropped[slot] += 1
+                self._mailbox[slot] = frame
+                self._dirty = True
+                self.stats_frames_in[slot] += 1
+                if sw and sh:
+                    self.source_size[slot] = (sw, sh)
+            return True
+        except Exception:
+            return False
+
+    def bump_gen(self, slot):
+        """Troca/remoção: frame do vídeo anterior não vaza."""
+        with self._lock:
+            self._gen[slot] += 1
+            self._mailbox[slot] = None
+            self._last_accept_t[slot] = 0.0
+            self.source_size[slot] = (0, 0)
+            return self._gen[slot]
+
+    @Slot()
+    def start(self):
+        if self._timer is None:
+            self._timer = QTimer(self)
+            self._timer.setInterval(33)
+            self._timer.timeout.connect(self._tick)
+            self._timer.start()
+
+    @Slot()
+    def stop(self):
+        try:
+            if self._timer is not None:
+                self._timer.stop()
+        except Exception:
+            pass
+
+    def _tick(self):
+        with self._lock:
+            if not self._dirty:
+                return
+            frames = dict(self._mailbox)
+            gens = dict(self._gen)
+            self._mailbox = {1: None, 2: None}
+            self._dirty = False
+        for slot, frame in frames.items():
+            if frame is None:
+                continue
+            t0 = time.perf_counter()
+            try:
+                img = frame.toImage()
+                if img is None or img.isNull():
+                    continue
+                sw, sh = img.width(), img.height()
+                max_w = (CAP_FRAME_HEAVY_MAX_W if max(sw, sh) > 1920
+                         else CAP_FRAME_MAX_W)
+                if sw > max_w:
+                    img = img.scaledToWidth(max_w, Qt.FastTransformation)
+                if img.format() not in (
+                        QImage.Format_RGB32, QImage.Format_ARGB32,
+                        QImage.Format_RGB888,
+                        QImage.Format_ARGB32_Premultiplied):
+                    img = img.convertToFormat(QImage.Format_RGB32)
+                self.stats_convert_ms.append(
+                    (time.perf_counter() - t0) * 1000)
+                if len(self.stats_convert_ms) > 240:
+                    del self.stats_convert_ms[:120]
+                self.frame_ready.emit(slot, img, gens[slot], sw, sh)
+            except Exception:
+                pass
+
+
 class CaptureStage:
     """Estado da cena de captura 1920×1080 (câmera, fundo, overlays)."""
 
@@ -4170,11 +4310,26 @@ class CronometroApp(QMainWindow):
         self.auto_expired_cap = True
         self._user_color_crono_cap = "#00FFCC"
         self._vid_dur_cache = {}  # path -> seconds
+        # v1.6.2: motor de frames da captura + probe assíncrono de
+        # duração + estado de carregamento do vídeo sobre/fila
+        self._cap_engine = None
+        self._cap_thread = None
+        self._cap_gen = {1: 0, 2: 0}
+        self._dur_probe_queue = []
+        self._dur_probe_current = None
+        self._dur_probe_player = None
+        self._dur_probe_timer = None
+        self._vid2_loading = False       # aguardando 1º frame
+        self._vid2_want_play = False     # autoplay ao chegar o frame
+        self._vid2_heavy_warned = False
+        self._bg_loading = False
+        self._bg_heavy_warned = False
 
         self._build_ui()
         # motor do mosaico pré-criado: inserir o 1º vídeo não paga
         # o custo de subir a thread na hora do clique
         QTimer.singleShot(600, self._mosaic_engine_ensure)
+        QTimer.singleShot(650, self._cap_engine_ensure)
         try:
             self._refill_monitors()
         except Exception:
@@ -9250,6 +9405,8 @@ class CronometroApp(QMainWindow):
 
     def _stop_cap_bg_media(self, destroy=True):
         """Para GIF/vídeo 1 com segurança. destroy=False só pausa (troca de arquivo)."""
+        self._cap_engine_bump(1)
+        self._bg_loading = False
         self._vid_busy = True
         try:
             if self._cap_movie is not None:
@@ -9315,6 +9472,9 @@ class CronometroApp(QMainWindow):
         self._vid_busy = False
 
     def _stop_cap_media2(self, destroy=True):
+        self._cap_engine_bump(2)
+        self._vid2_loading = False
+        self._vid2_want_play = False
         self._vid2_busy = True
         try:
             if self._cap_vsink2 is not None:
@@ -9416,6 +9576,10 @@ class CronometroApp(QMainWindow):
 
     def _safe_make_player(self, path, on_frame, on_status=None):
         """Player HD: vídeo + áudio (volume), loop conforme checkbox, taxa 1.0."""
+        try:
+            self._cap_engine_ensure()
+        except Exception:
+            pass
         player = QMediaPlayer(self)
         sink = QVideoSink(self)
         player.setVideoSink(sink)
@@ -9430,7 +9594,9 @@ class CronometroApp(QMainWindow):
             print("[audio out]", e)
             audio = None
         try:
-            sink.videoFrameChanged.connect(on_frame, Qt.ConnectionType.QueuedConnection)
+            # v1.6.2: DirectConnection — o callback só entrega o frame
+            # ao motor (mailbox); conversão fora da interface.
+            sink.videoFrameChanged.connect(on_frame, Qt.ConnectionType.DirectConnection)
         except Exception:
             sink.videoFrameChanged.connect(on_frame)
         try:
@@ -9454,11 +9620,8 @@ class CronometroApp(QMainWindow):
             except Exception:
                 pass
         player.setSource(QUrl.fromLocalFile(str(path)))
-        try:
-            player.pause()
-            player.setPosition(0)
-        except Exception:
-            pass
+        # v1.6.2: sem pause/setPosition aqui — quem chama dá play para
+        # decodificar o 1º frame e o motor pausa ao entregá-lo.
         # guarda audio no player via atributo
         try:
             player._amp_audio = audio
@@ -9534,15 +9697,10 @@ class CronometroApp(QMainWindow):
                         pass
                     try:
                         self._cap_vsink.videoFrameChanged.connect(
-                            self._on_bg_video_frame, Qt.ConnectionType.QueuedConnection
+                            self._on_bg_video_frame, Qt.ConnectionType.DirectConnection
                         )
                     except Exception:
                         self._cap_vsink.videoFrameChanged.connect(self._on_bg_video_frame)
-                    self._cap_player.pause()
-                    try:
-                        self._cap_player.setPosition(0)
-                    except Exception:
-                        pass
                     reused = True
                 except Exception:
                     reused = False
@@ -9570,9 +9728,15 @@ class CronometroApp(QMainWindow):
             except Exception:
                 pass
             # não zera o último frame até chegar o novo (evita flash/trava visual)
-            self._set_pvw_status(
-                f"Vídeo pronto · {Path(path).name} (pause) · clique=play · scroll=tamanho"
-            )
+            # v1.6.2: play p/ decodificar o 1º frame; o motor pausa ao
+            # entregá-lo (se o usuário não der play antes)
+            self._bg_loading = True
+            self._bg_heavy_warned = False
+            try:
+                self._cap_player.play()
+            except Exception:
+                pass
+            self._set_pvw_status(f"Carregando vídeo… {Path(path).name}")
             try:
                 QTimer.singleShot(400, self._update_vidq_total_label)
                 QTimer.singleShot(1500, self._update_vidq_total_label)
@@ -9610,11 +9774,8 @@ class CronometroApp(QMainWindow):
             pl = getattr(self, "_cap_player", None)
             if pl is None:
                 return
-            try:
-                end = int(getattr(QMediaPlayer.MediaStatus, "EndOfMedia", -1))
-            except Exception:
-                end = -1
-            if int(status) != end:
+            end = getattr(QMediaPlayer.MediaStatus, "EndOfMedia", None)
+            if status != end:
                 return
             loop = self._loop_enabled()
             self.bg_video_loop = loop
@@ -9722,7 +9883,12 @@ class CronometroApp(QMainWindow):
             except Exception:
                 load = 0.0
             mosaic_on = bool(getattr(self.capture, "mosaic_on", False))
-            ttl = 0.033 if mosaic_on else 0.016  # mosaico: ~30 composições/s
+            # v1.6.2: com vídeo da captura tocando, compõe a ~30x/s
+            # (antes até ~60x/s em 1920x1080 com suavização = peso)
+            vid_playing = bool(
+                getattr(self.capture, "vid2_playing", False)
+                or getattr(self.capture, "bg_playing", False))
+            ttl = 0.033 if (mosaic_on or vid_playing) else 0.016
             if not mosaic_on and load >= 4.0:
                 ttl = 0.050
             elif not mosaic_on and load >= 3.0:
@@ -9754,7 +9920,8 @@ class CronometroApp(QMainWindow):
             ip = QPainter(img)
             try:
                 ip.setRenderHint(QPainter.SmoothPixmapTransform,
-                                 load < 3.5 and not mosaic_on)
+                                 load < 3.5 and not mosaic_on
+                                 and not vid_playing)
                 ip.setRenderHint(QPainter.Antialiasing, load < 3.0)
                 if mosaic_on:
                     ip.scale(tw / float(CANVAS_W), th / float(CANVAS_H))
@@ -9810,85 +9977,132 @@ class CronometroApp(QMainWindow):
         except Exception:
             pass
 
-    def _ingest_video_frame(self, frame, slot):
-        """Ingestão leve e fluida — prioriza continuidade do vídeo."""
+    # ===== v1.6.2: motor de frames da captura (fundo + fila) =====
+    def _cap_engine_ensure(self):
+        """Cria (uma vez) o motor + thread própria dos frames."""
+        if getattr(self, "_cap_engine", None) is not None:
+            return self._cap_engine
+        engine = _CapFrameEngine()
+        thread = QThread(self)
+        engine.moveToThread(thread)
+        engine.frame_ready.connect(self._cap_engine_frame)
+        thread.started.connect(engine.start)
+        # sincroniza gerações já invalidadas antes do motor existir
         try:
-            busy_attr = "_vid_busy" if slot == 1 else "_vid2_busy"
-            t_attr = "_last_vid_frame_t" if slot == 1 else "_last_vid2_frame_t"
-            if getattr(self, busy_attr, False):
-                return
-            if frame is None:
-                return
-            try:
-                if not frame.isValid():
-                    return
-            except Exception:
-                return
-            max_w, min_dt, xform = self._video_quality_limits()
-            now = time.time()
-            last = float(getattr(self, t_attr, 0.0) or 0.0)
-            if last > 0 and (now - last) < min_dt:
-                return
-            setattr(self, t_attr, now)
-            setattr(self, busy_attr, True)
-            try:
-                img = frame.toImage()
-                if img is None or img.isNull():
-                    return
-                # conversão só se formato estranho (evita custo extra)
-                try:
-                    fmt = img.format()
-                    if fmt not in (
-                        QImage.Format_RGB32,
-                        QImage.Format_ARGB32,
-                        QImage.Format_RGB888,
-                        QImage.Format_ARGB32_Premultiplied,
-                    ):
-                        img = img.convertToFormat(QImage.Format_RGB32)
-                except Exception:
-                    pass
-                try:
-                    if img.width() > max_w:
-                        img = img.scaledToWidth(max_w, xform)
-                except Exception:
-                    pass
-                if slot == 1:
-                    self.capture.video_frame = img
-                    self.capture.show_image = True
-                    # NÃO força bg_playing=True: respeita pause/fim/loop-off
-                    try:
-                        pl = getattr(self, "_cap_player", None)
-                        if pl is not None:
-                            st = int(pl.playbackState()) if hasattr(pl, "playbackState") else int(pl.state())
-                            playing_state = int(getattr(QMediaPlayer.PlaybackState, "PlayingState", 1))
-                            if st == playing_state:
-                                self.capture.bg_playing = True
-                    except Exception:
-                        pass
-                else:
-                    self.capture.video_frame2 = img
-                    self.capture.show_image2 = True
-                    try:
-                        pl = getattr(self, "_cap_player2", None)
-                        if pl is not None:
-                            st = int(pl.playbackState()) if hasattr(pl, "playbackState") else int(pl.state())
-                            playing_state = int(getattr(QMediaPlayer.PlaybackState, "PlayingState", 1))
-                            if st == playing_state:
-                                self.capture.vid2_playing = True
-                    except Exception:
-                        pass
-                # repaint imediato (limitado) — vídeo mais liso no PVW/telão
-                self._request_cap_repaint()
-            finally:
-                setattr(self, busy_attr, False)
+            engine._gen = dict(self._cap_gen)
+        except Exception:
+            pass
+        self._cap_engine = engine
+        self._cap_thread = thread
+        thread.start()
+        return engine
+
+    def _cap_engine_stop(self):
+        try:
+            if getattr(self, "_cap_engine", None) is not None:
+                from PySide6.QtCore import QMetaObject
+                QMetaObject.invokeMethod(
+                    self._cap_engine, "stop",
+                    Qt.ConnectionType.QueuedConnection)
+            if getattr(self, "_cap_thread", None) is not None:
+                self._cap_thread.quit()
+                self._cap_thread.wait(1500)
+        except Exception:
+            pass
+        self._cap_engine = None
+        self._cap_thread = None
+
+    def _cap_engine_bump(self, slot):
+        """Invalida frames do vídeo anterior do slot (troca/limpeza)."""
+        try:
+            eng = self._cap_engine_ensure()
+            self._cap_gen[slot] = eng.bump_gen(slot)
         except Exception:
             try:
-                setattr(self, "_vid_busy" if slot == 1 else "_vid2_busy", False)
+                self._cap_gen[slot] = self._cap_gen.get(slot, 0) + 1
             except Exception:
                 pass
 
+    def _ingest_video_frame(self, frame, slot):
+        """Callback do sink (thread do backend): só entrega ao motor.
+
+        Nenhuma conversão/desenho aqui — custo de microssegundos.
+        """
+        try:
+            eng = getattr(self, "_cap_engine", None)
+            if eng is not None:
+                eng.submit_frame(slot, frame)
+        except Exception:
+            pass
+
+    def _cap_engine_frame(self, slot, img, gen, sw, sh):
+        """Frame convertido pelo motor (thread da GUI): guarda e exibe."""
+        try:
+            if gen != self._cap_gen.get(slot, 0):
+                return  # frame do vídeo anterior, já trocado/removido
+            if img is None or img.isNull():
+                return
+            if slot == 1:
+                self.capture.video_frame = img
+                self.capture.show_image = True
+                if getattr(self, "_bg_loading", False):
+                    self._bg_loading = False
+                    if not getattr(self.capture, "bg_playing", False):
+                        try:
+                            if self._cap_player is not None:
+                                self._cap_player.pause()
+                        except Exception:
+                            pass
+                        self._set_pvw_status(
+                            "Vídeo pronto · "
+                            f"{Path(str(self.capture.bg_path or '')).name} "
+                            "(pause) · clique=play · scroll=tamanho")
+                if (max(sw, sh) > 1920
+                        and not getattr(self, "_bg_heavy_warned", False)):
+                    self._bg_heavy_warned = True
+                    self._set_pvw_status(
+                        f"Vídeo de fundo é pesado ({sw}x{sh}) — o motor "
+                        "limita o ritmo para não travar")
+            else:
+                self.capture.video_frame2 = img
+                self.capture.show_image2 = True
+                if getattr(self, "_vid2_loading", False):
+                    self._vid2_loading = False
+                    want_play = bool(getattr(self, "_vid2_want_play", False))
+                    self._vid2_want_play = False
+                    pl = getattr(self, "_cap_player2", None)
+                    if want_play:
+                        try:
+                            if pl is not None:
+                                pl.play()
+                            self.capture.vid2_playing = True
+                        except Exception:
+                            pass
+                    else:
+                        # 1º frame na tela: pausa nele (sem seek, sem
+                        # tela preta, sem esperar 40 ms no escuro)
+                        try:
+                            if pl is not None:
+                                pl.pause()
+                        except Exception:
+                            pass
+                        self.capture.vid2_playing = False
+                    self._vidq_refresh_label()
+                if (max(sw, sh) > 1920
+                        and not getattr(self, "_vid2_heavy_warned", False)):
+                    self._vid2_heavy_warned = True
+                    self._set_pvw_status(
+                        f"Vídeo da fila é pesado ({sw}x{sh}) — o motor "
+                        "limita o ritmo para não travar")
+            self._request_cap_repaint()
+        except Exception:
+            pass
+
     def _on_bg_video_frame(self, frame):
         self._ingest_video_frame(frame, 1)
+
+    def _on_bg_video2_frame(self, frame):
+        self._ingest_video_frame(frame, 2)
 
     def _toggle_cap_bg_play(self):
         """Compat: atalho antigo = play/pause só da mídia 1."""
@@ -11653,7 +11867,17 @@ class CronometroApp(QMainWindow):
             pass
 
     def _probe_video_duration_sec(self, path):
-        """Duração do vídeo em segundos (cache). Player ativo, ffprobe ou probe Qt."""
+        """Duração em segundos (cache) — NUNCA bloqueia a interface.
+
+        v1.6.2: antes sondava na hora, na thread da GUI (ffprobe
+        síncrono com timeout de 4 s ou QEventLoop de até 1,2 s por
+        arquivo), para TODOS os vídeos da fila ao clicar em
+        "+ Vídeos" — era o travamento/demora ao carregar, ainda
+        competindo com o player que abria o mesmo arquivo. Agora:
+        devolve o cache (0 se ainda não sabe) e agenda a sondagem
+        assíncrona, um arquivo por vez e escalonada; quando a
+        duração chega, a timeline se atualiza sozinha.
+        """
         if not path:
             return 0.0
         try:
@@ -11669,125 +11893,136 @@ class CronometroApp(QMainWindow):
                 return float(cache[key] or 0.0)
             except Exception:
                 return 0.0
-
-        # 1) Player da fila (sobre) se for o arquivo atual
-        try:
-            q = list(getattr(self.capture, "vid_queue", []) or [])
-            idx = int(getattr(self.capture, "vid_queue_index", 0) or 0)
-            pl2 = getattr(self, "_cap_player2", None)
-            if pl2 is not None and q and 0 <= idx < len(q):
-                try:
-                    cur = str(Path(q[idx]).resolve())
-                except Exception:
-                    cur = str(q[idx])
-                if cur == key:
-                    md = int(pl2.duration() or 0)
-                    if md > 0:
-                        sec = md / 1000.0
-                        cache[key] = sec
-                        return sec
-        except Exception:
-            pass
-
-        # 2) Player de fundo
-        try:
-            bg = getattr(self.capture, "bg_path", None)
-            pl1 = getattr(self, "_cap_player", None)
-            if pl1 is not None and bg:
-                try:
-                    bgk = str(Path(bg).resolve())
-                except Exception:
-                    bgk = str(bg)
-                if bgk == key:
-                    md = int(pl1.duration() or 0)
-                    if md > 0:
-                        sec = md / 1000.0
-                        cache[key] = sec
-                        return sec
-        except Exception:
-            pass
-
-        # 3) ffprobe
-        try:
-            import subprocess
-            r = subprocess.run(
-                [
-                    "ffprobe", "-v", "error",
-                    "-show_entries", "format=duration",
-                    "-of", "default=noprint_wrappers=1:nokey=1",
-                    key,
-                ],
-                capture_output=True, text=True, timeout=4,
-            )
-            if r.returncode == 0 and (r.stdout or "").strip():
-                sec = float(str(r.stdout).strip().split()[0])
-                if sec > 0:
-                    cache[key] = sec
-                    return sec
-        except Exception:
-            pass
-
-        # 4) Probe Qt (QMediaPlayer)
-        if QT_PLAYER_OK and QMediaPlayer is not None:
+        # player já carregado com este arquivo: duração direta, sem
+        # abrir um segundo decoder para o mesmo arquivo
+        for pl_attr, cur in (
+                ("_cap_player2", getattr(self.capture, "vid2_path", None)),
+                ("_cap_player", getattr(self.capture, "bg_path", None))):
             try:
-                from PySide6.QtCore import QEventLoop
-                probe = QMediaPlayer(self)
-                try:
-                    if QAudioOutput is not None:
-                        ao = QAudioOutput(self)
-                        ao.setVolume(0.0)
-                        probe.setAudioOutput(ao)
-                except Exception:
-                    pass
-                probe.setSource(QUrl.fromLocalFile(key))
-                loop = QEventLoop(self)
-                got = {"sec": 0.0}
-
-                def _on_dur(d):
-                    try:
-                        if int(d or 0) > 0:
-                            got["sec"] = int(d) / 1000.0
-                            loop.quit()
-                    except Exception:
-                        pass
-
-                def _on_status(st):
-                    try:
-                        bad = (
-                            int(getattr(QMediaPlayer.MediaStatus, "InvalidMedia", -2)),
-                            int(getattr(QMediaPlayer.MediaStatus, "NoMedia", -3)),
-                        )
-                        if int(st) in bad:
-                            loop.quit()
-                    except Exception:
-                        pass
-
-                try:
-                    probe.durationChanged.connect(_on_dur)
-                except Exception:
-                    pass
-                try:
-                    probe.mediaStatusChanged.connect(_on_status)
-                except Exception:
-                    pass
-                QTimer.singleShot(1200, loop.quit)
-                loop.exec()
-                try:
-                    probe.stop()
-                except Exception:
-                    pass
-                try:
-                    probe.deleteLater()
-                except Exception:
-                    pass
-                if got["sec"] > 0:
-                    cache[key] = got["sec"]
-                    return got["sec"]
+                pl = getattr(self, pl_attr, None)
+                if pl is not None and cur and str(Path(cur).resolve()) == key:
+                    md = int(pl.duration() or 0)
+                    if md > 0:
+                        cache[key] = md / 1000.0
+                        return cache[key]
+                    return 0.0  # carregando: a duração chega no player
             except Exception:
                 pass
-
-        cache[key] = 0.0
+        self._dur_probe_schedule(key)
         return 0.0
+
+    def _dur_probe_schedule(self, key):
+        """Enfileira a sondagem assíncrona (1 por vez, escalonada)."""
+        try:
+            if key in self._vid_dur_cache:
+                return
+            if key == getattr(self, "_dur_probe_current", None):
+                return
+            q = getattr(self, "_dur_probe_queue", None)
+            if q is None:
+                q = self._dur_probe_queue = []
+            if key not in q:
+                q.append(key)
+            if (getattr(self, "_dur_probe_current", None) is None
+                    and not getattr(self, "_dur_probe_pending", False)):
+                # escalona: não compete com a abertura do vídeo atual
+                self._dur_probe_pending = True
+                QTimer.singleShot(350, self._dur_probe_next)
+        except Exception:
+            pass
+
+    def _dur_probe_next(self):
+        """Sonda o próximo arquivo com um player probe assíncrono."""
+        self._dur_probe_pending = False
+        try:
+            if getattr(self, "_dur_probe_current", None) is not None:
+                return
+            # Nunca sondar com vídeo carregando/tocando: um segundo
+            # decoder competindo com o player principal é justamente
+            # o que travava/atrasava a abertura. Espera e tenta de
+            # novo — a timeline completa quando der, sem pressa.
+            busy = bool(
+                getattr(self, "_vid2_loading", False)
+                or getattr(self, "_bg_loading", False)
+                or getattr(self.capture, "vid2_playing", False)
+                or getattr(self.capture, "bg_playing", False)
+                or any(getattr(self.capture, "mosaic_playing", []) or []))
+            if busy:
+                self._dur_probe_pending = True
+                QTimer.singleShot(2000, self._dur_probe_next)
+                return
+            q = getattr(self, "_dur_probe_queue", []) or []
+            while q:
+                key = q.pop(0)
+                if key not in self._vid_dur_cache:
+                    break
+            else:
+                return
+            if not QT_PLAYER_OK or QMediaPlayer is None:
+                self._vid_dur_cache[key] = 0.0
+                return
+            self._dur_probe_current = key
+            probe = getattr(self, "_dur_probe_player", None)
+            if probe is None:
+                probe = QMediaPlayer(self)
+                # sem saída de áudio/vídeo: só metadados/duração
+                probe.durationChanged.connect(self._dur_probe_got)
+                probe.mediaStatusChanged.connect(self._dur_probe_status)
+                self._dur_probe_player = probe
+            if getattr(self, "_dur_probe_timer", None) is None:
+                t = QTimer(self)
+                t.setSingleShot(True)
+                t.timeout.connect(self._dur_probe_timeout)
+                self._dur_probe_timer = t
+            probe.setSource(QUrl.fromLocalFile(key))
+            self._dur_probe_timer.start(2500)
+        except Exception:
+            self._dur_probe_finish(0.0)
+
+    def _dur_probe_got(self, d):
+        try:
+            if int(d or 0) > 0:
+                self._dur_probe_finish(int(d) / 1000.0)
+        except Exception:
+            pass
+
+    def _dur_probe_status(self, status):
+        try:
+            bad = (getattr(QMediaPlayer.MediaStatus, "InvalidMedia", None),
+                   getattr(QMediaPlayer.MediaStatus, "NoMedia", None))
+            if status in bad:
+                self._dur_probe_finish(0.0)
+        except Exception:
+            pass
+
+    def _dur_probe_timeout(self):
+        self._dur_probe_finish(0.0)
+
+    def _dur_probe_finish(self, sec):
+        key = getattr(self, "_dur_probe_current", None)
+        if key is None:
+            return  # reentrada (setSource vazio dispara NoMedia)
+        self._dur_probe_current = None
+        try:
+            if getattr(self, "_dur_probe_timer", None) is not None:
+                self._dur_probe_timer.stop()
+        except Exception:
+            pass
+        # não limpa a fonte aqui: o próximo probe troca a mídia e
+        # limpar dispara sinais reentrantes no meio do finish
+        if key:
+            try:
+                self._vid_dur_cache[key] = float(sec or 0.0)
+            except Exception:
+                pass
+            try:
+                self._refresh_timeline_live()
+            except Exception:
+                pass
+        if (getattr(self, "_dur_probe_queue", None)
+                and not getattr(self, "_dur_probe_pending", False)):
+            self._dur_probe_pending = True
+            QTimer.singleShot(150, self._dur_probe_next)
 
     def _timeline_fmt(self, sec):
         sec = int(max(0, round(float(sec or 0))))
@@ -11827,6 +12062,11 @@ class CronometroApp(QMainWindow):
                                 md = int(pl.duration() or 0)
                                 if md > 0:
                                     d = md / 1000.0
+                                    try:
+                                        self._vid_dur_cache[
+                                            str(Path(pth).resolve())] = d
+                                    except Exception:
+                                        pass
                         except Exception:
                             pass
                 total += max(0.0, d)
@@ -12062,7 +12302,10 @@ class CronometroApp(QMainWindow):
                     name = Path(q[idx]).name
                     if len(name) > 28:
                         name = name[:25] + "…"
-                    lbl.setText(f"{idx + 1}/{len(q)} · {name}")
+                    if getattr(self, "_vid2_loading", False):
+                        lbl.setText(f"{idx + 1}/{len(q)} · carregando… {name}")
+                    else:
+                        lbl.setText(f"{idx + 1}/{len(q)} · {name}")
             except Exception:
                 pass
         try:
@@ -12125,17 +12368,16 @@ class CronometroApp(QMainWindow):
         need = (not cur) or (cur not in q) or (self._cap_player2 is None)
         if need:
             self._vidq_load_index(idx, autoplay=False)
+        # v1.6.2: feedback imediato; durações são sondadas de forma
+        # assíncrona/escalonada (timeline completa sozinha) — nada de
+        # bloquear a interface sondando a fila inteira no clique.
         self._vidq_refresh_label()
-        try:
-            for pth in q:
-                try:
-                    self._probe_video_duration_sec(pth)
-                except Exception:
-                    pass
-            self._update_vidq_total_label()
-        except Exception:
-            pass
-        self._set_pvw_status(f"Fila · {len(q)} vídeo(s) — ▶ para iniciar")
+        if need:
+            self._set_pvw_status(
+                f"Fila · {len(q)} vídeo(s) · carregando "
+                f"{Path(q[idx]).name}…")
+        else:
+            self._set_pvw_status(f"Fila · {len(q)} vídeo(s) — ▶ para iniciar")
 
     def _vidq_load_index(self, index, autoplay=False):
         q = list(getattr(self.capture, "vid_queue", []) or [])
@@ -12152,9 +12394,14 @@ class CronometroApp(QMainWindow):
         self.capture.vid2_path = path
         self.capture.show_image2 = True
         self.capture.vid2_playing = False
+        # v1.6.2: feedback imediato enquanto o 1º frame não chega
+        self._vid2_loading = True
+        self._vid2_want_play = bool(autoplay)
+        self._vid2_heavy_warned = False
         self._vidq_refresh_label()
-        self._set_pvw_status(f"Fila {index+1}/{len(q)} · {Path(path).name}")
-        QTimer.singleShot(40, lambda: self._load_cap_video2_deferred_play(autoplay))
+        self._set_pvw_status(
+            f"Fila {index+1}/{len(q)} · carregando {Path(path).name}…")
+        QTimer.singleShot(10, lambda: self._load_cap_video2_deferred_play(autoplay))
 
     def _load_cap_video2_deferred_play(self, autoplay=False):
         self._load_cap_video2_deferred()
@@ -12178,27 +12425,21 @@ class CronometroApp(QMainWindow):
                     self._vid2_end_timer.start()
                 except Exception:
                     pass
+                # v1.6.2: play para decodificar já; quem pausa (se não
+                # for autoplay) é a chegada do 1º frame no motor —
+                # antes pausava aos 40 ms, muitas vezes ANTES do frame
+                # chegar: tela preta/"travado" e demora percebida.
+                # Sem setPosition(0): a mídia nova já nasce no início
+                # (seek extra só atrasa o primeiro frame).
+                self._vid2_loading = True
+                self._vid2_want_play = bool(autoplay)
                 try:
-                    self._cap_player2.setPosition(0)
+                    self._cap_player2.play()
+                    if autoplay:
+                        self.capture.vid2_playing = True
                 except Exception:
                     pass
-                if autoplay:
-                    try:
-                        self._cap_player2.play()
-                        self.capture.vid2_playing = True
-                    except Exception:
-                        pass
-                else:
-                    # evita frame preto / vídeo "travado": decodifica 1º frame e pausa
-                    try:
-                        self.capture.vid2_playing = False
-                        self._cap_player2.play()
-                        QTimer.singleShot(40, self._vid2_pause_after_first_frame)
-                    except Exception:
-                        try:
-                            self._cap_player2.pause()
-                        except Exception:
-                            pass
+                QTimer.singleShot(4000, self._vid2_loading_timeout)
         except Exception as e:
             print("[vidq load]", e)
         finally:
@@ -12207,6 +12448,26 @@ class CronometroApp(QMainWindow):
             except Exception:
                 pass
         self._vidq_refresh_label()
+
+    def _vid2_loading_timeout(self):
+        """1º frame não chegou em 4 s: avisa sem travar o programa."""
+        try:
+            if not getattr(self, "_vid2_loading", False):
+                return
+            self._vid2_loading = False
+            self._vid2_want_play = False
+            if not getattr(self.capture, "vid2_playing", False):
+                try:
+                    if self._cap_player2 is not None:
+                        self._cap_player2.pause()
+                except Exception:
+                    pass
+            self._vidq_refresh_label()
+            self._set_pvw_status(
+                "Vídeo demorou para abrir — tente ▶ ou outro arquivo "
+                "(MP4 H.264 abre mais rápido)")
+        except Exception:
+            pass
 
     def _vid2_pause_after_first_frame(self):
         """Após kick de decode, pausa no 1º frame (não deixa preto/travado)."""
@@ -12231,11 +12492,8 @@ class CronometroApp(QMainWindow):
             pass
 
     def _on_vid2_status(self, status):
-        try:
-            end = int(getattr(QMediaPlayer.MediaStatus, "EndOfMedia", -1))
-        except Exception:
-            end = -1
-        if int(status) != end:
+        end = getattr(QMediaPlayer.MediaStatus, "EndOfMedia", None)
+        if status != end:
             return
         self._vidq_advance_after_end()
 
@@ -12382,6 +12640,7 @@ class CronometroApp(QMainWindow):
             idx = int(getattr(self.capture, "vid_queue_index", 0) or 0)
             self._vidq_load_index(idx, autoplay=True)
             return
+        self._vid2_want_play = True
         try:
             self._apply_vid2_loop_from_mode(self._cap_player2)
         except Exception as e:
@@ -12505,6 +12764,9 @@ class CronometroApp(QMainWindow):
             self.capture.vid2_path = path
             self.capture.show_image2 = True
             self.capture.vid2_playing = False
+            self._vid2_loading = True
+            self._vid2_want_play = False
+            self._vid2_heavy_warned = False
             # se a fila estiver vazia, este arquivo vira item único
             try:
                 q = list(getattr(self.capture, "vid_queue", []) or [])
@@ -12519,7 +12781,7 @@ class CronometroApp(QMainWindow):
             except Exception:
                 pass
             self._set_pvw_status(f"Carregando vídeo sobre fundo… {Path(path).name}")
-            QTimer.singleShot(40, lambda: self._load_cap_video2_deferred_play(False))
+            QTimer.singleShot(10, lambda: self._load_cap_video2_deferred_play(False))
             return
         pix = QPixmap(path)
         if pix.isNull():
@@ -12579,15 +12841,10 @@ class CronometroApp(QMainWindow):
                         pass
                     try:
                         self._cap_vsink2.videoFrameChanged.connect(
-                            self._on_bg_video2_frame, Qt.ConnectionType.QueuedConnection
+                            self._on_bg_video2_frame, Qt.ConnectionType.DirectConnection
                         )
                     except Exception:
                         self._cap_vsink2.videoFrameChanged.connect(self._on_bg_video2_frame)
-                    self._cap_player2.pause()
-                    try:
-                        self._cap_player2.setPosition(0)
-                    except Exception:
-                        pass
                     reused = True
                 except Exception:
                     reused = False
@@ -12616,8 +12873,7 @@ class CronometroApp(QMainWindow):
             self.capture.show_image2 = True
             self.capture.vid2_playing = False
             self._set_pvw_status(
-                f"Vídeo sobre fundo · {Path(path).name} (pause) · clique=play · scroll=tamanho · arraste"
-            )
+                f"Carregando vídeo sobre fundo… {Path(path).name}")
             try:
                 # atualiza duração quando metadata chegar
                 QTimer.singleShot(400, self._update_vidq_total_label)
@@ -12629,6 +12885,7 @@ class CronometroApp(QMainWindow):
             except Exception:
                 pass
         except Exception as e:
+            self._vid2_loading = False
             try:
                 self._stop_cap_media2(destroy=True)
             except Exception:
@@ -12639,9 +12896,6 @@ class CronometroApp(QMainWindow):
                 pass
         finally:
             self._vid2_busy = False
-
-    def _on_bg_video2_frame(self, frame):
-        self._ingest_video_frame(frame, 2)
 
     def _cap_video_soft_recover(self):
         """Erro do decoder: pausa / isola — nunca fecha o app."""
@@ -15655,6 +15909,11 @@ class CronometroApp(QMainWindow):
         # v1.6.0: para a thread do motor do mosaico.
         try:
             self._mosaic_engine_stop()
+        except Exception:
+            pass
+        # v1.6.2: para a thread do motor de frames da captura.
+        try:
+            self._cap_engine_stop()
         except Exception:
             pass
         # para timers primeiro (evita tick após widgets destruídos → freeze/crash)

@@ -15,6 +15,32 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Novidade da v1.6.2 (sobre a v1.6.1)
+
+Alan testou e relatou: **"ao carregar um video pelo botão + videos,
+o video fica travando e demora para carregar"**. Corrigido no mesmo
+espírito do motor do mosaico — nada pesado na thread da interface:
+
+- **Causa principal:** ao clicar em **＋ Vídeos**, a duração de
+  **todos** os vídeos da fila era sondada na hora, bloqueando a
+  interface (até ~1,2 s por arquivo) e competindo com o player que
+  estava abrindo o mesmo arquivo. Agora a duração é sondada de
+  forma **assíncrona e escalonada** (um arquivo por vez, nunca com
+  vídeo carregando/tocando); a timeline completa sozinha.
+- **Frames fora da interface:** a conversão de cada frame do vídeo
+  de fundo e do vídeo sobre/fila roda num **motor em thread
+  própria** (mailbox sem fila — frame atrasado é descartado, nunca
+  enfileira), com teto de ritmo/resolução conforme o peso da fonte
+  e **aviso discreto** se o vídeo for pesado (>1080p).
+- **Primeiro frame de verdade:** a fila mostra **"carregando…"**
+  na hora e pausa **no primeiro frame quando ele chega** (antes
+  pausava aos 40 ms, muitas vezes antes do frame — tela preta e
+  sensação de travado). Sem seeks redundantes na abertura.
+- **Composição econômica** com vídeo tocando: sem suavização cara,
+  ~30 composições/s no máximo.
+- Mosaico, áudio, fila (loop/sequencial/um só, próximo/anterior,
+  volume), câmera/fundo, celular e FECHAR/ABRIR SAÍDAS intactos.
+
 ## Novidade da v1.6.1 (sobre a v1.6.0)
 
 Pedido do Alan: no mosaico, **dois lugares para vídeos e um terceiro

@@ -113,7 +113,7 @@ check("sem rolagem horizontal dos controles em 1000x700",
       f"max={win._controls_scroll.horizontalScrollBar().maximum()}")
 win.resize(1440, 900)
 app.processEvents()
-check("versão 1.6.1", C.APP_VERSION == "1.6.1", C.APP_VERSION)
+check("versão 1.6.2", C.APP_VERSION == "1.6.2", C.APP_VERSION)
 check("servidor do remoto subiu", bool(getattr(win, "_remote_url", "")),
       getattr(win, "_remote_url", ""))
 base = f"http://127.0.0.1:{win._remote_port}"
@@ -295,7 +295,7 @@ try:
     check("comando inválido retorna erro", False)
 except urllib.error.HTTPError as e:
     check("comando inválido retorna erro", e.code == 400, str(e.code))
-check("servidor continua de pé", state()["version"] == "1.6.1")
+check("servidor continua de pé", state()["version"] == "1.6.2")
 
 print()
 if fails:
