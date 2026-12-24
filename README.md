@@ -15,6 +15,35 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Novidade da v1.6.1 (sobre a v1.6.0)
+
+Pedido do Alan: no mosaico, **dois lugares para vídeos e um terceiro
+para foto, imagem, fundo e texto — tudo dinâmico e sem travar nada**.
+
+- **3 espaços verticais lado a lado** no Monitor B (PVW e telão
+  iguais, overlays por cima): **Vídeo 1 | Vídeo 2 | foto/fundo/texto**.
+- **3º espaço com controles próprios e independentes** (início da
+  seção CAPTURAS): escolher/remover foto, cor de fundo, encaixe da
+  foto (preencher cortando, sem distorcer, ou inteira sobre o fundo),
+  **texto dinâmico** que muda ao vivo enquanto digita, cor do texto,
+  tamanho da fonte −/+ e posição do texto (topo/meio/base). O texto
+  quebra linhas dentro do espaço e não vaza para os vídeos.
+- **Sem travar**: foto/fundo/texto são um tile estático **cacheado** —
+  a base (fundo+foto) renderiza 1× por mudança e o texto é desenhado
+  sobre cópia dela 1× por mudança; o tile pronto vai ao motor e é só
+  copiado no canvas quando ele compõe. Zero redesenho por frame. A
+  foto é decodificada já reduzida (teto de 2× o tamanho do espaço).
+- **Canvas interno 1278×720** (3 faixas iguais de 426×720):
+  praticamente os mesmos pixels dos 1280×720 da v1.6.0, então o motor
+  dedicado segue leve (GUI nunca converte/compõe vídeo, mailbox sem
+  fila, teto de fps por peso, inserção sem bloquear).
+- **Áudio dos vídeos continua nascendo MUTADO**; independência
+  mantida (desligado = Monitor B como antes; configurações do 3º
+  espaço não mexem na captura/Monitor A/C); migração segura de
+  estado v1.6.0 (2 vídeos) e v1.5.x (3 vídeos), sem crash.
+
+Mesmo código para **Windows e Mac**, sem dependência nova.
+
 ## Novidade da v1.6.0 (sobre a v1.5.1)
 
 O Alan testou a v1.5.1 no Windows e o mosaico **ainda travava e

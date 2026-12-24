@@ -719,7 +719,8 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QFont, QColor, QPainter, QGuiApplication, QKeySequence, QShortcut,
-    QFontMetrics, QPen, QPixmap, QIcon, QImage, QBrush, QPainterPath, QMovie, QPolygon,
+    QFontMetrics, QPen, QPixmap, QIcon, QImage, QImageReader, QBrush,
+    QPainterPath, QMovie, QPolygon,
 )
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
@@ -764,12 +765,17 @@ except Exception:
 # Canvas lógico fixo: entrada e saída em 1920×1080 (16:9)
 CANVAS_W, CANVAS_H = 1920, 1080
 # v1.6.0: MOTOR dedicado do mosaico de 2 vídeos (thread própria):
-# conversão/escala/composição fora da thread da interface, canvas
-# interno 1280x720 (faixa 640x720), ritmo fixo ~30 fps com descarte
-# de frame atrasado. Ver classe _MosaicEngine.
-MOSAIC_LANES = 2
-MOSAIC_CANVAS_W, MOSAIC_CANVAS_H = 1280, 720
-MOSAIC_LANE_W = MOSAIC_CANVAS_W // MOSAIC_LANES   # 640
+# conversão/escala/composição fora da thread da interface, ritmo fixo
+# ~30 fps com descarte de frame atrasado. Ver classe _MosaicEngine.
+# v1.6.1: mosaico com 3 ESPAÇOS verticais — Vídeo 1 | Vídeo 2 |
+# foto/fundo+texto dinâmico. Canvas interno 1278x720 (3 faixas iguais
+# de 426x720; praticamente os mesmos pixels dos 1280x720 da v1.6.0,
+# sem voltar ao peso da v1.5.1). O 3º espaço é um tile estático
+# cacheado (renderizado 1x por mudança, nunca por frame).
+MOSAIC_LANES = 2                    # faixas de VÍDEO
+MOSAIC_SPACES = 3                   # 2 vídeos + foto/fundo/texto
+MOSAIC_CANVAS_W, MOSAIC_CANVAS_H = 1278, 720
+MOSAIC_LANE_W = MOSAIC_CANVAS_W // MOSAIC_SPACES   # 426
 MOSAIC_FRAME_MIN_DT = 0.033      # ~30 fps por faixa (pula, não enfileira)
 MOSAIC_ENGINE_DT_MS = 33         # composição do motor: ~30x/s no máx.
 MOSAIC_REPAINT_DT_MS = 33        # 1 redesenho coalescido por ciclo
@@ -814,7 +820,13 @@ MOSAIC_REPAINT_DT_MS = 33        # 1 redesenho coalescido por ciclo
 # fps por peso da fonte, aviso de vídeo pesado) — Alan relatou que a
 # v1.5.1 ainda travava/ficava pesada no Windows. Áudio segue nascendo
 # mutado; o resto do programa intacto.
-APP_VERSION = "1.6.0"
+# v1.6.1: mosaico com 3 espaços — Vídeo 1 | Vídeo 2 | foto/imagem ou
+# fundo (cor) com TEXTO dinâmico por cima (escreve e muda na hora,
+# cor/tamanho/alinhamento ajustáveis). O 3º espaço é tile estático
+# cacheado entregue ao motor (render 1x por mudança, zero por frame);
+# canvas interno 1278x720 (3 faixas de 426px). Sem travar: os 2
+# vídeos seguem no motor dedicado e o áudio nasce mutado.
+APP_VERSION = "1.6.1"
 
 
 def _app_data_dir():
@@ -2338,7 +2350,7 @@ def clamp_layer_norm(nx, ny, scale, ar, canvas_w=CANVAS_W, canvas_h=CANVAS_H):
 
 
 class _MosaicEngine(QObject):
-    """MOTOR dedicado do mosaico de 2 vídeos (v1.6.0).
+    """MOTOR dedicado do mosaico (v1.6.0; 3 espaços na v1.6.1).
 
     Por que existe: na v1.5.1 a conversão de cada frame (toImage em
     resolução cheia + escala) e a composição 1920x1080 ainda rodavam
@@ -2363,7 +2375,11 @@ class _MosaicEngine(QObject):
       Canvas interno 1280x720 (faixa de 640x720): a faixa vertical
       cortada de um vídeo 1080p tem ~607px de largura útil, então
       640px não perde detalhe real e corta o trabalho de composição
-      e de exibição pela metade em relação a 1920x1080.
+      e de exibição pela metade em relação a 1920x1080. Na v1.6.1 o
+      canvas é 1278x720: 3 faixas iguais de 426px (Vídeo 1 | Vídeo 2 |
+      foto/fundo/texto). O 3º espaço chega como tile estático pronto
+      (cacheado na GUI, 1 render por mudança) e o motor só o copia no
+      canvas quando compõe — custo zero por frame para foto/texto.
     - Frame aceito por faixa com teto de fps conforme o peso da
       fonte (normal ~30, >720p ~25, >1080p ~20, 4K ~15); o excesso é
       pulado ANTES de qualquer conversão.
@@ -2381,8 +2397,8 @@ class _MosaicEngine(QObject):
         self._mailbox = [None, None]        # QVideoFrame mais novo/faixa
         self._mailbox_t = [0.0, 0.0]
         self._last_accept_t = [0.0, 0.0]
-        self._tiles = [None, None]          # QImage 640x720 por faixa
-        self._tile_dirty = [True, True]
+        self._tiles = [None, None, None]    # QImage 426x720 por espaço
+        self._tile_dirty = [True, True, True]
         self._lane_has_video = [False, False]
         self._fit = "crop"
         self._enabled = False
@@ -2449,7 +2465,7 @@ class _MosaicEngine(QObject):
     def set_fit(self, fit):
         with self._lock:
             self._fit = "fit" if str(fit).lower() == "fit" else "crop"
-            self._tile_dirty = [True, True]
+            self._tile_dirty = [True, True, True]
             self._dirty = True
 
     def set_lane(self, i, has_video):
@@ -2468,11 +2484,24 @@ class _MosaicEngine(QObject):
         return gen
 
     def set_tile_image(self, i, img):
-        """Tile pronto (frame sintético/teste ou 1º frame guardado)."""
+        """Tile pronto de vídeo (frame sintético/teste ou 1º frame)."""
         with self._lock:
             self._tiles[i] = img
-            self._lane_has_video[i] = img is not None
+            if i < MOSAIC_LANES:
+                self._lane_has_video[i] = img is not None
             self._tile_dirty[i] = True
+            self._dirty = True
+
+    def set_static_tile(self, img):
+        """v1.6.1: tile pronto do 3º espaço (foto/fundo/texto).
+
+        Renderizado 1x por mudança fora do motor (cache na GUI) e só
+        copiado no canvas quando o motor compõe — nunca redesenhado
+        por frame, então foto/texto não pesam nada na reprodução.
+        """
+        with self._lock:
+            self._tiles[MOSAIC_SPACES - 1] = img
+            self._tile_dirty[MOSAIC_SPACES - 1] = True
             self._dirty = True
 
     # -- lado worker (thread do motor) --------------------------------
@@ -2493,7 +2522,7 @@ class _MosaicEngine(QObject):
             pass
 
     def _convert_lane(self, i, frame):
-        """Converte+recorta/escala o frame para o tile 640x720 da faixa."""
+        """Converte+recorta/escala o frame para o tile 426x720 da faixa."""
         t0 = time.perf_counter()
         img = frame.toImage()
         if img is None or img.isNull():
@@ -2551,7 +2580,7 @@ class _MosaicEngine(QObject):
                         self._tile_dirty[i] = True
                 except Exception:
                     pass
-        # compõe o canvas 1280x720 (rotação tripla de buffers)
+        # compõe o canvas 1278x720 (rotação tripla de buffers)
         while len(self._canvas_pool) < 3:
             c = QImage(MOSAIC_CANVAS_W, MOSAIC_CANVAS_H,
                        QImage.Format_RGB32)
@@ -2562,7 +2591,7 @@ class _MosaicEngine(QObject):
         p = QPainter(canvas)
         try:
             p.setRenderHint(QPainter.SmoothPixmapTransform, False)
-            for i in range(MOSAIC_LANES):
+            for i in range(MOSAIC_SPACES):
                 dest = QRect(i * MOSAIC_LANE_W, 0,
                              MOSAIC_LANE_W, MOSAIC_CANVAS_H)
                 tile = self._tiles[i]
@@ -2570,8 +2599,10 @@ class _MosaicEngine(QObject):
                     p.drawImage(dest, tile)
                 else:
                     p.fillRect(dest, QColor(8, 10, 16))
-            p.fillRect(QRect(MOSAIC_LANE_W - 1, 0, 2, MOSAIC_CANVAS_H),
-                       QColor(0, 0, 0, 160))
+            for i in range(1, MOSAIC_SPACES):
+                p.fillRect(QRect(i * MOSAIC_LANE_W - 1, 0, 2,
+                                 MOSAIC_CANVAS_H),
+                           QColor(0, 0, 0, 160))
         finally:
             p.end()
         self.stats_compose_ms.append((time.perf_counter() - t0) * 1000)
@@ -2625,21 +2656,38 @@ class CaptureStage:
         self.slide_fade_ms = 600
         self.slide_fading = False
         self.slide_cache = {}
-        # --- v1.6.0: MOSAICO de 2 vídeos (independente do resto) ---
-        # Ligado: 2 faixas verticais lado a lado ocupam a cena do
-        # Monitor B (e a saída da captura); overlays continuam por cima.
+        # --- v1.6.0/v1.6.1: MOSAICO (independente do resto) ---
+        # Ligado: 3 espaços verticais lado a lado ocupam a cena do
+        # Monitor B (e a saída da captura): Vídeo 1 | Vídeo 2 |
+        # foto/fundo+texto; overlays continuam por cima.
         # Desligado: nada muda no comportamento atual da captura.
         self.mosaic_on = False
         self.mosaic_paths = [None, None]
-        self.mosaic_frames = [None, None]   # tile QImage por faixa
+        self.mosaic_frames = [None, None]   # tile QImage por vídeo
         self.mosaic_errors = ["", ""]
         self.mosaic_playing = [False, False]
-        self.mosaic_canvas = None   # canvas 1280x720 do motor
+        self.mosaic_canvas = None   # canvas 1278x720 do motor
         self.mosaic_heavy = [False, False]  # fonte >1080p (aviso)
         self.mosaic_fit = "crop"    # crop = preencher cortando | fit = inteiro
         self.mosaic_loop = True
         self.mosaic_volume = 80     # 0..100, só do mosaico
         self.mosaic_muted = True    # v1.5.1: nasce MUTADO (Alan sobe o som)
+        # --- v1.6.1: 3º espaço (foto/fundo + texto dinâmico) ---
+        # Tile estático cacheado: base (fundo+foto) e final (+texto)
+        # renderizados 1x por mudança, nunca por frame.
+        self.mosaic_panel_path = None        # arquivo da foto
+        self.mosaic_panel_image = None       # QImage (reduzida ao carregar)
+        self.mosaic_panel_bg = QColor(16, 24, 48)      # fundo do espaço
+        self.mosaic_panel_text = ""          # texto dinâmico
+        self.mosaic_panel_text_color = QColor(255, 255, 255)
+        self.mosaic_panel_font = 54          # px no canvas 1278x720
+        self.mosaic_panel_align = "middle"   # top | middle | bottom
+        self.mosaic_panel_fit = "crop"       # crop | fit (foto)
+        self.mosaic_panel_base = None        # tile cache fundo+foto
+        self.mosaic_panel_tile = None        # tile cache final (+texto)
+        self.mosaic_panel_error = ""
+        self.mosaic_panel_base_renders = 0   # medições/testes do cache
+        self.mosaic_panel_text_renders = 0
         # fila de vídeo sobre
         self.vid_queue = []
         self.vid_queue_index = 0
@@ -5273,17 +5321,18 @@ class CronometroApp(QMainWindow):
         left.addWidget(self._section_b_header)
         right = left  # controles da captura na coluna esquerda
 
-        # ===== v1.6.0: MOSAICO 2 VÍDEOS (adicional e independente) =====
+        # ===== v1.6.1: MOSAICO 2 VÍDEOS + FOTO/FUNDO/TEXTO =====
         # Controles próprios, logo no início da seção da captura (clique
         # no Monitor B rola até aqui). Desligado, nada muda no Monitor B.
         self._mosaic_header = self._h(
-            "MOSAICO · 2 vídeos verticais lado a lado", highlight=False, tone="blue")
+            "MOSAICO · Vídeo 1 | Vídeo 2 | Foto/Fundo/Texto", highlight=False, tone="blue")
         left.addWidget(self._mosaic_header)
         mos_top = QHBoxLayout()
         self.chk_mosaic = QCheckBox("Ligar mosaico no Monitor B")
         self.chk_mosaic.setToolTip(
-            "2 vídeos ao mesmo tempo em faixas verticais (esquerda/direita),\n"
-            "no PVW e no telão da captura, com os overlays por cima.\n"
+            "3 espaços verticais lado a lado no Monitor B: Vídeo 1,\n"
+            "Vídeo 2 e foto/fundo com texto dinâmico, no PVW e no\n"
+            "telão da captura, com os overlays por cima.\n"
             "Desligado: câmera/fundo/vídeo-sobre funcionam como antes.")
         self.chk_mosaic.setStyleSheet("color:#9AD0FF; font-weight:800;")
         mos_top.addWidget(self.chk_mosaic, 1)
@@ -5326,6 +5375,100 @@ class CronometroApp(QMainWindow):
                 lambda _=False, idx=_i: self._mosaic_toggle(idx))
             _btn_clear.clicked.connect(
                 lambda _=False, idx=_i: self._mosaic_clear(idx))
+        # --- v1.6.1: 3º espaço — foto/fundo + texto dinâmico ---
+        _panel_row = QHBoxLayout()
+        _panel_row.setSpacing(4)
+        self._mosaic_panel_lbl = QLabel("3: (foto/fundo/texto)")
+        self._mosaic_panel_lbl.setMinimumWidth(0)
+        self._mosaic_panel_lbl.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._mosaic_panel_lbl.setStyleSheet(
+            "color:#B0C8D8; font-size:11px; font-weight:700;")
+        self.btn_mosaic_panel_pick = QPushButton("Foto…")
+        self.btn_mosaic_panel_pick.setToolTip(
+            "Escolher/trocar a foto do 3º espaço do mosaico")
+        self.btn_mosaic_panel_clear = QPushButton("✕")
+        self.btn_mosaic_panel_clear.setFixedWidth(32)
+        self.btn_mosaic_panel_clear.setToolTip(
+            "Remover a foto (volta ao fundo com texto)")
+        _panel_row.addWidget(self._mosaic_panel_lbl, 1)
+        _panel_row.addWidget(self.btn_mosaic_panel_pick)
+        _panel_row.addWidget(self.btn_mosaic_panel_clear)
+        left.addLayout(_panel_row)
+        _panel_opt = QHBoxLayout()
+        _panel_opt.setSpacing(4)
+        self.btn_mosaic_panel_bg = QPushButton("Fundo")
+        self.btn_mosaic_panel_bg.setToolTip(
+            "Cor de fundo do 3º espaço (atrás da foto ajustada/texto)")
+        self.combo_mosaic_panel_fit = QComboBox()
+        self.combo_mosaic_panel_fit.setToolTip(
+            "Encaixe da foto no 3º espaço:\n"
+            "Preencher = corta sem distorcer\n"
+            "Ajustar inteiro = foto completa sobre o fundo")
+        self.combo_mosaic_panel_fit.addItem("Foto preencher", "crop")
+        self.combo_mosaic_panel_fit.addItem("Foto inteira", "fit")
+        self.combo_mosaic_panel_fit.setMinimumWidth(0)
+        self.combo_mosaic_panel_fit.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.combo_mosaic_panel_align = QComboBox()
+        self.combo_mosaic_panel_align.setToolTip(
+            "Posição do texto no 3º espaço")
+        self.combo_mosaic_panel_align.addItem("Texto topo", "top")
+        self.combo_mosaic_panel_align.addItem("Texto meio", "middle")
+        self.combo_mosaic_panel_align.addItem("Texto base", "bottom")
+        self.combo_mosaic_panel_align.setCurrentIndex(1)
+        self.combo_mosaic_panel_align.setMinimumWidth(0)
+        self.combo_mosaic_panel_align.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Fixed)
+        _panel_opt.addWidget(self.btn_mosaic_panel_bg)
+        _panel_opt.addWidget(self.combo_mosaic_panel_fit, 1)
+        _panel_opt.addWidget(self.combo_mosaic_panel_align, 1)
+        left.addLayout(_panel_opt)
+        self.edit_mosaic_panel_text = QTextEdit()
+        self.edit_mosaic_panel_text.setPlaceholderText(
+            "Texto do 3º espaço — escreva e muda na hora no telão…")
+        self.edit_mosaic_panel_text.setToolTip(
+            "Texto dinâmico do 3º espaço: atualiza ao vivo no PVW/telão")
+        self.edit_mosaic_panel_text.setFixedHeight(58)
+        self.edit_mosaic_panel_text.setMinimumWidth(0)
+        left.addWidget(self.edit_mosaic_panel_text)
+        _panel_font = QHBoxLayout()
+        _panel_font.setSpacing(4)
+        self.btn_mosaic_panel_text_color = QPushButton("Cor texto")
+        self.btn_mosaic_panel_text_color.setToolTip(
+            "Cor do texto do 3º espaço")
+        self.btn_mosaic_panel_font_minus = QPushButton("Fonte −")
+        self.btn_mosaic_panel_font_minus.setToolTip(
+            "Diminuir a fonte do texto do 3º espaço")
+        self.lbl_mosaic_panel_font = QLabel("54")
+        self.lbl_mosaic_panel_font.setFixedWidth(34)
+        self.lbl_mosaic_panel_font.setAlignment(Qt.AlignCenter)
+        self.btn_mosaic_panel_font_plus = QPushButton("Fonte +")
+        self.btn_mosaic_panel_font_plus.setToolTip(
+            "Aumentar a fonte do texto do 3º espaço")
+        _panel_font.addWidget(self.btn_mosaic_panel_text_color, 1)
+        _panel_font.addWidget(self.btn_mosaic_panel_font_minus)
+        _panel_font.addWidget(self.lbl_mosaic_panel_font)
+        _panel_font.addWidget(self.btn_mosaic_panel_font_plus)
+        left.addLayout(_panel_font)
+        self.btn_mosaic_panel_pick.clicked.connect(
+            self._mosaic_panel_pick)
+        self.btn_mosaic_panel_clear.clicked.connect(
+            self._mosaic_panel_clear)
+        self.btn_mosaic_panel_bg.clicked.connect(
+            self._mosaic_panel_pick_bg)
+        self.btn_mosaic_panel_text_color.clicked.connect(
+            self._mosaic_panel_pick_text_color)
+        self.combo_mosaic_panel_fit.currentIndexChanged.connect(
+            self._mosaic_panel_fit_changed)
+        self.combo_mosaic_panel_align.currentIndexChanged.connect(
+            self._mosaic_panel_align_changed)
+        self.edit_mosaic_panel_text.textChanged.connect(
+            self._mosaic_panel_text_changed)
+        self.btn_mosaic_panel_font_minus.clicked.connect(
+            lambda: self._mosaic_panel_font_delta(-4))
+        self.btn_mosaic_panel_font_plus.clicked.connect(
+            lambda: self._mosaic_panel_font_delta(4))
         mos_opt = QHBoxLayout()
         self.chk_mosaic_loop = QCheckBox("Loop")
         self.chk_mosaic_loop.setChecked(True)
@@ -9592,8 +9735,8 @@ class CronometroApp(QMainWindow):
                 return cached
             if getattr(self, "_paint_cap_busy", False):
                 return cached
-            # v1.6.0: com o mosaico ligado o composto interno é
-            # 1280x720 (metade dos pixels; a faixa cortada de um vídeo
+            # v1.6.1: com o mosaico ligado o composto interno é
+            # 1278x720 (metade dos pixels; a faixa cortada de um vídeo
             # 1080p não tem mais detalhe que isso) e os overlays são
             # desenhados com a mesma proporção via escala do painter.
             # PVW/telão ampliam na exibição. Sem mosaico: 1920x1080
@@ -9839,10 +9982,11 @@ class CronometroApp(QMainWindow):
     # a GUI só desenha o canvas pronto + overlays.
 
     def _mosaic_normalize_state(self):
-        """Migração segura v1.5.x (3 faixas) -> v1.6.0 (2 faixas).
+        """Migração segura v1.5.x (3 vídeos) / v1.6.0 (2 vídeos).
 
-        Configuração/estado antigo com 3 vídeos: mantém os 2 primeiros
-        e descarta o terceiro sem crash; listas curtas são completadas.
+        Estado antigo com 3 vídeos: mantém os 2 primeiros e descarta
+        o terceiro sem crash; listas curtas são completadas. Campos
+        do 3º espaço (v1.6.1) ganham padrão/validação se faltarem.
         """
         stage = getattr(self, "capture", None)
         if stage is None:
@@ -9863,6 +10007,34 @@ class CronometroApp(QMainWindow):
             fill = 0 if name in ("_mosaic_load_seq", "_mosaic_lane_gen") else (
                 False if name == "_mosaic_heavy_warned" else None)
             setattr(self, name, (v + [fill] * MOSAIC_LANES)[:MOSAIC_LANES])
+        # v1.6.1: 3º espaço — padrão e validação (estado antigo não tem)
+        _defaults = {
+            "mosaic_panel_path": None, "mosaic_panel_image": None,
+            "mosaic_panel_bg": QColor(16, 24, 48),
+            "mosaic_panel_text": "",
+            "mosaic_panel_text_color": QColor(255, 255, 255),
+            "mosaic_panel_font": 54, "mosaic_panel_align": "middle",
+            "mosaic_panel_fit": "crop", "mosaic_panel_base": None,
+            "mosaic_panel_tile": None, "mosaic_panel_error": "",
+            "mosaic_panel_base_renders": 0,
+            "mosaic_panel_text_renders": 0,
+        }
+        for _k, _v in _defaults.items():
+            if not hasattr(stage, _k):
+                setattr(stage, _k, _v)
+        for _k in ("mosaic_panel_bg", "mosaic_panel_text_color"):
+            _c = QColor(getattr(stage, _k))
+            setattr(stage, _k, _c if _c.isValid() else _defaults[_k])
+        try:
+            stage.mosaic_panel_font = max(
+                16, min(180, int(stage.mosaic_panel_font or 54)))
+        except Exception:
+            stage.mosaic_panel_font = 54
+        if stage.mosaic_panel_align not in ("top", "middle", "bottom"):
+            stage.mosaic_panel_align = "middle"
+        if stage.mosaic_panel_fit not in ("crop", "fit"):
+            stage.mosaic_panel_fit = "crop"
+        stage.mosaic_panel_text = str(stage.mosaic_panel_text or "")
 
     def _mosaic_engine_ensure(self):
         """Cria (uma vez) o motor + thread própria do mosaico."""
@@ -9883,6 +10055,12 @@ class CronometroApp(QMainWindow):
             tile = self.capture.mosaic_frames[i]
             if tile is not None and not tile.isNull():
                 engine.set_tile_image(i, tile)
+        # v1.6.1: tile cacheado do 3º espaço (renderiza 1x se faltar)
+        if getattr(self.capture, "mosaic_panel_tile", None) is None:
+            self._mosaic_panel_render_base()
+            self._mosaic_panel_render_text()
+        if self.capture.mosaic_panel_tile is not None:
+            engine.set_static_tile(self.capture.mosaic_panel_tile)
         thread.start()
         return engine
 
@@ -10004,7 +10182,13 @@ class CronometroApp(QMainWindow):
         frames = list(getattr(stage, "mosaic_frames", [None] * 2) or [None] * 2)
         paths = list(getattr(stage, "mosaic_paths", [None] * 2) or [None] * 2)
         errors = list(getattr(stage, "mosaic_errors", [""] * 2) or [""] * 2)
-        strip_w = w / float(MOSAIC_LANES)
+        strip_w = w / float(MOSAIC_SPACES)
+        # 3º espaço sem canvas ainda: desenha o tile cacheado direto
+        if canvas is None or canvas.isNull():
+            _pt = getattr(stage, "mosaic_panel_tile", None)
+            if _pt is not None and not _pt.isNull():
+                _x0 = int(round(2 * strip_w))
+                painter.drawImage(QRect(_x0, 0, w - _x0, h), _pt)
         for i in range(MOSAIC_LANES):
             img = frames[i] if i < len(frames) else None
             if img is not None and not img.isNull():
@@ -10025,6 +10209,219 @@ class CronometroApp(QMainWindow):
             painter.drawText(dest.adjusted(16, 0, -16, 0),
                              Qt.AlignCenter | Qt.TextWordWrap, msg)
 
+    # ===== v1.6.1: 3º espaço do mosaico (foto/fundo + texto) =====
+    # Tile estático CACHEADO: base (fundo+foto) renderizada 1x por
+    # mudança de foto/fundo/encaixe; texto desenhado sobre CÓPIA da
+    # base 1x por mudança de texto/cor/fonte/alinhamento. O tile
+    # pronto vai ao motor (set_static_tile) e é só copiado no canvas
+    # quando ele compõe — zero redesenho por frame, sem travar.
+
+    def _mosaic_panel_render_base(self):
+        """Renderiza fundo+foto do 3º espaço (cache; 1x por mudança)."""
+        stage = self.capture
+        tile = QImage(MOSAIC_LANE_W, MOSAIC_CANVAS_H, QImage.Format_RGB32)
+        bg = QColor(getattr(stage, "mosaic_panel_bg", QColor(16, 24, 48)))
+        tile.fill(bg if bg.isValid() else QColor(16, 24, 48))
+        img = getattr(stage, "mosaic_panel_image", None)
+        if img is not None and not img.isNull():
+            pw, ph = max(1, img.width()), max(1, img.height())
+            p = QPainter(tile)
+            try:
+                # foto é estática: suavização aqui é 1x, não por frame
+                p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+                if getattr(stage, "mosaic_panel_fit", "crop") == "fit":
+                    scale = min(MOSAIC_LANE_W / float(pw),
+                                MOSAIC_CANVAS_H / float(ph))
+                    dw = max(1, int(pw * scale))
+                    dh = max(1, int(ph * scale))
+                    p.drawImage(QRect((MOSAIC_LANE_W - dw) // 2,
+                                      (MOSAIC_CANVAS_H - dh) // 2, dw, dh),
+                                img)
+                else:  # crop central, sem distorcer
+                    strip_ar = MOSAIC_LANE_W / float(MOSAIC_CANVAS_H)
+                    src_ar = pw / float(ph)
+                    if src_ar > strip_ar:
+                        sw = max(1, int(ph * strip_ar))
+                        src = QRect((pw - sw) // 2, 0, sw, ph)
+                    else:
+                        sh = max(1, int(pw / strip_ar))
+                        src = QRect(0, (ph - sh) // 2, pw, sh)
+                    p.drawImage(QRect(0, 0, MOSAIC_LANE_W, MOSAIC_CANVAS_H),
+                                img, src)
+            finally:
+                p.end()
+        stage.mosaic_panel_base = tile
+        stage.mosaic_panel_base_renders = int(
+            getattr(stage, "mosaic_panel_base_renders", 0) or 0) + 1
+        return tile
+
+    def _mosaic_panel_render_text(self):
+        """Tile final = cópia da base cacheada + texto (1x por mudança)."""
+        stage = self.capture
+        base = getattr(stage, "mosaic_panel_base", None)
+        if base is None or base.isNull():
+            base = self._mosaic_panel_render_base()
+        tile = base.copy()
+        text = str(getattr(stage, "mosaic_panel_text", "") or "")
+        if text.strip():
+            p = QPainter(tile)
+            try:
+                p.setRenderHint(QPainter.Antialiasing, True)
+                p.setRenderHint(QPainter.TextAntialiasing, True)
+                size = max(16, min(180, int(
+                    getattr(stage, "mosaic_panel_font", 54) or 54)))
+                font = QFont("Segoe UI", size, QFont.Bold)
+                font.setPixelSize(size)
+                p.setFont(font)
+                align = {"top": Qt.AlignTop, "bottom": Qt.AlignBottom}.get(
+                    getattr(stage, "mosaic_panel_align", "middle"),
+                    Qt.AlignVCenter)
+                rect = QRect(24, 28, MOSAIC_LANE_W - 48,
+                             MOSAIC_CANVAS_H - 56)
+                flags = (Qt.AlignHCenter | align | Qt.TextWordWrap)
+                # sombra leve p/ ler sobre foto clara ou escura
+                p.setPen(QColor(0, 0, 0, 190))
+                p.drawText(rect.translated(2, 2), flags, text)
+                col = QColor(getattr(stage, "mosaic_panel_text_color",
+                                     QColor(255, 255, 255)))
+                p.setPen(col if col.isValid() else QColor(255, 255, 255))
+                p.drawText(rect, flags, text)
+            finally:
+                p.end()
+        stage.mosaic_panel_tile = tile
+        stage.mosaic_panel_text_renders = int(
+            getattr(stage, "mosaic_panel_text_renders", 0) or 0) + 1
+        eng = getattr(self, "_mosaic_engine", None)
+        if eng is not None:
+            eng.set_static_tile(tile)
+        if getattr(stage, "mosaic_on", False):
+            self._mosaic_request_repaint()
+        return tile
+
+    def _mosaic_panel_changed(self, base=False):
+        """Mudança no 3º espaço: re-renderiza só o necessário."""
+        if base:
+            self._mosaic_panel_render_base()
+        self._mosaic_panel_render_text()
+        self._mosaic_refresh_ui()
+
+    def _mosaic_panel_pick(self):
+        try:
+            start = str(Path.home())
+            cur = getattr(self.capture, "mosaic_panel_path", None)
+            if cur:
+                start = str(Path(str(cur)).parent)
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Foto do 3º espaço do mosaico", start,
+                "Imagens (*.png *.jpg *.jpeg *.bmp *.webp *.gif);;"
+                "Todos (*.*)")
+        except Exception:
+            path = ""
+        if path:
+            self._mosaic_panel_load(path)
+
+    def _mosaic_panel_load(self, path):
+        """Carrega a foto já reduzida (decodifica pequeno, 1x só)."""
+        stage = self.capture
+        try:
+            path = str(Path(str(path)).resolve())
+        except Exception:
+            path = str(path)
+        img = None
+        try:
+            reader = QImageReader(path)
+            reader.setAutoTransform(True)
+            size = reader.size()
+            if size.isValid() and size.width() > 0 and size.height() > 0:
+                # teto 2x o tile: detalhe de sobra p/ crop, decode leve
+                scale = min(1.0, (MOSAIC_LANE_W * 2) / float(size.width()),
+                            (MOSAIC_CANVAS_H * 2) / float(size.height()))
+                if scale < 1.0:
+                    reader.setScaledSize(QSize(
+                        max(1, int(size.width() * scale)),
+                        max(1, int(size.height() * scale))))
+            img = reader.read()
+        except Exception:
+            img = None
+        if img is None or img.isNull():
+            stage.mosaic_panel_error = "não foi possível abrir a foto"
+            self._set_pvw_status(
+                "Mosaico 3º espaço: não foi possível abrir a foto "
+                "(tente JPG/PNG)")
+            self._mosaic_refresh_ui()
+            return False
+        stage.mosaic_panel_path = path
+        stage.mosaic_panel_image = img
+        stage.mosaic_panel_error = ""
+        self._mosaic_panel_changed(base=True)
+        self._set_pvw_status(f"Mosaico 3º espaço: foto {Path(path).name}")
+        return True
+
+    def _mosaic_panel_clear(self):
+        stage = self.capture
+        stage.mosaic_panel_path = None
+        stage.mosaic_panel_image = None
+        stage.mosaic_panel_error = ""
+        self._mosaic_panel_changed(base=True)
+
+    def _mosaic_panel_pick_bg(self):
+        stage = self.capture
+        col = QColorDialog.getColor(
+            QColor(getattr(stage, "mosaic_panel_bg", QColor(16, 24, 48))),
+            self, "Cor de fundo do 3º espaço")
+        if col.isValid():
+            self._mosaic_panel_set_bg(col)
+
+    def _mosaic_panel_set_bg(self, col):
+        col = QColor(col)
+        if not col.isValid():
+            return
+        self.capture.mosaic_panel_bg = col
+        self._mosaic_panel_changed(base=True)
+
+    def _mosaic_panel_pick_text_color(self):
+        stage = self.capture
+        col = QColorDialog.getColor(
+            QColor(getattr(stage, "mosaic_panel_text_color",
+                           QColor(255, 255, 255))),
+            self, "Cor do texto do 3º espaço")
+        if col.isValid():
+            self._mosaic_panel_set_text_color(col)
+
+    def _mosaic_panel_set_text_color(self, col):
+        col = QColor(col)
+        if not col.isValid():
+            return
+        self.capture.mosaic_panel_text_color = col
+        self._mosaic_panel_changed(base=False)
+
+    def _mosaic_panel_text_changed(self):
+        """Texto dinâmico: digita e muda na hora (render cacheado)."""
+        try:
+            text = self.edit_mosaic_panel_text.toPlainText()
+        except Exception:
+            return
+        if text == getattr(self.capture, "mosaic_panel_text", ""):
+            return
+        self.capture.mosaic_panel_text = text
+        self._mosaic_panel_render_text()
+
+    def _mosaic_panel_font_delta(self, delta):
+        stage = self.capture
+        stage.mosaic_panel_font = max(16, min(180, int(
+            getattr(stage, "mosaic_panel_font", 54) or 54) + int(delta)))
+        self._mosaic_panel_changed(base=False)
+
+    def _mosaic_panel_fit_changed(self, *_):
+        fit = self.combo_mosaic_panel_fit.currentData() or "crop"
+        self.capture.mosaic_panel_fit = fit
+        self._mosaic_panel_changed(base=True)
+
+    def _mosaic_panel_align_changed(self, *_):
+        align = self.combo_mosaic_panel_align.currentData() or "middle"
+        self.capture.mosaic_panel_align = align
+        self._mosaic_panel_changed(base=False)
+
     def _mosaic_refresh_ui(self):
         """Atualiza rótulos/botões do mosaico conforme o estado real."""
         stage = self.capture
@@ -10042,6 +10439,37 @@ class CronometroApp(QMainWindow):
                 lbl.setToolTip(str(path or ""))
                 self._mosaic_btns_play[i].setText(
                     "⏸" if stage.mosaic_playing[i] else "▶")
+            # v1.6.1: 3º espaço
+            if hasattr(self, "_mosaic_panel_lbl"):
+                _pp = getattr(stage, "mosaic_panel_path", None)
+                _pe = getattr(stage, "mosaic_panel_error", "")
+                if _pe:
+                    self._mosaic_panel_lbl.setText(f"3: erro — {_pe}")
+                elif _pp:
+                    self._mosaic_panel_lbl.setText(
+                        f"3: {Path(str(_pp)).name}")
+                else:
+                    self._mosaic_panel_lbl.setText("3: (foto/fundo/texto)")
+                self._mosaic_panel_lbl.setToolTip(str(_pp or ""))
+                _bg = QColor(getattr(stage, "mosaic_panel_bg",
+                                     QColor(16, 24, 48)))
+                _tc = QColor(getattr(stage, "mosaic_panel_text_color",
+                                     QColor(255, 255, 255)))
+                self.btn_mosaic_panel_bg.setStyleSheet(
+                    f"background:{_bg.name()}; color:"
+                    f"{'#000000' if _bg.lightness() > 140 else '#FFFFFF'};"
+                    " font-weight:800; border:1px solid #5A7A90;")
+                self.btn_mosaic_panel_text_color.setStyleSheet(
+                    f"background:{_tc.name()}; color:"
+                    f"{'#000000' if _tc.lightness() > 140 else '#FFFFFF'};"
+                    " font-weight:800; border:1px solid #5A7A90;")
+                self.lbl_mosaic_panel_font.setText(
+                    str(int(getattr(stage, "mosaic_panel_font", 54))))
+                _txt = str(getattr(stage, "mosaic_panel_text", "") or "")
+                if self.edit_mosaic_panel_text.toPlainText() != _txt:
+                    self.edit_mosaic_panel_text.blockSignals(True)
+                    self.edit_mosaic_panel_text.setPlainText(_txt)
+                    self.edit_mosaic_panel_text.blockSignals(False)
         except Exception:
             pass
         try:
@@ -10136,7 +10564,7 @@ class CronometroApp(QMainWindow):
             except Exception:
                 pass
             self._set_pvw_status(
-                "Mosaico 2 vídeos LIGADO no Monitor B "
+                "Mosaico LIGADO no Monitor B (Vídeo 1 | Vídeo 2 | foto/texto) "
                 "(desligue para voltar à câmera/fundo de antes)")
         else:
             if getattr(self, "_mosaic_engine", None) is not None:

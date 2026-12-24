@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Testes do mosaico de 2 vídeos com MOTOR dedicado (v1.6.0).
+"""Testes do mosaico 2 vídeos + foto/fundo/texto (v1.6.1).
 
 Alan testou a v1.5.1 no Windows (24/12/2026): "ainda esta travando e
 pesado". Pedido: mosaico para SOMENTE DOIS vídeos e um motor para
@@ -55,9 +55,10 @@ def median(xs):
     return xs[len(xs) // 2] if xs else 0.0
 
 
-check("versão é 1.6.0", C.APP_VERSION == "1.6.0", C.APP_VERSION)
-check("mosaico é de 2 faixas", C.MOSAIC_LANES == 2
-      and C.MOSAIC_CANVAS_W == 1280 and C.MOSAIC_LANE_W == 640)
+check("versão é 1.6.1", C.APP_VERSION == "1.6.1", C.APP_VERSION)
+check("mosaico: 2 vídeos + 3º espaço (1278x720, faixa 426)",
+      C.MOSAIC_LANES == 2 and C.MOSAIC_SPACES == 3
+      and C.MOSAIC_CANVAS_W == 1278 and C.MOSAIC_LANE_W == 426)
 
 win = C.CronometroApp()
 win.resize(1440, 900)
@@ -77,9 +78,11 @@ check("sem rolagem horizontal dos controles em 1440x900",
 
 # --- 2 faixas, desligado, mutado ---
 check("mosaico começa desligado", st.mosaic_on is False)
-check("controles de 2 vídeos (sem 3ª faixa)",
+check("controles: 2 vídeos + 3º espaço foto/fundo/texto",
       len(win._mosaic_lbls) == 2 and len(st.mosaic_paths) == 2
-      and "2 vídeos" in win._mosaic_header.text())
+      and "Vídeo 1" in win._mosaic_header.text()
+      and hasattr(win, "edit_mosaic_panel_text")
+      and hasattr(win, "btn_mosaic_panel_pick"))
 check("áudio do mosaico nasce MUTADO",
       st.mosaic_muted is True and win.btn_mosaic_mute.isChecked()
       and win.btn_mosaic_mute.text() == "🔇")
@@ -93,6 +96,16 @@ win._mosaic_normalize_state()
 check("migração 3->2 mantém os 2 primeiros, sem crash",
       st.mosaic_paths == ["/tmp/a.mp4", "/tmp/b.mp4"]
       and len(st.mosaic_frames) == 2 and len(st.mosaic_playing) == 2)
+# estado v1.6.0 sem campos do 3º espaço: normalize cria os padrões
+for _k in ("mosaic_panel_path", "mosaic_panel_text", "mosaic_panel_bg",
+           "mosaic_panel_tile", "mosaic_panel_font"):
+    if hasattr(st, _k):
+        delattr(st, _k)
+win._mosaic_normalize_state()
+check("migração v1.6.0: 3º espaço ganha padrões sem crash",
+      st.mosaic_panel_path is None and st.mosaic_panel_text == ""
+      and st.mosaic_panel_font == 54
+      and st.mosaic_panel_bg.isValid())
 st.mosaic_paths = [None, None]
 st.mosaic_playing = [False, False]
 
@@ -130,22 +143,22 @@ if have_vframe:
         check(f"submit faixa {i + 1} não converte na GUI (<5ms)",
               dt < 5, f"{dt:.2f}ms")
     pump(400)
-    check("motor compôs o canvas 1280x720",
+    check("motor compôs o canvas 1278x720",
           st.mosaic_canvas is not None
-          and st.mosaic_canvas.width() == 1280
+          and st.mosaic_canvas.width() == 1278
           and st.mosaic_canvas.height() == 720)
     img = composite(win)
-    check("composto interno 1280x720 com mosaico ligado",
-          img.width() == 1280 and img.height() == 720,
+    check("composto interno 1278x720 com mosaico ligado",
+          img.width() == 1278 and img.height() == 720,
           f"{img.width()}x{img.height()}")
     check("faixa 1 (esquerda) vermelha",
-          img.pixelColor(320, 200).red() > 200
-          and img.pixelColor(320, 200).green() < 80,
-          img.pixelColor(320, 200).name())
-    check("faixa 2 (direita) azul",
-          img.pixelColor(960, 200).blue() > 200
-          and img.pixelColor(960, 200).red() < 80,
-          img.pixelColor(960, 200).name())
+          img.pixelColor(213, 200).red() > 200
+          and img.pixelColor(213, 200).green() < 80,
+          img.pixelColor(213, 200).name())
+    check("faixa 2 (meio) azul",
+          img.pixelColor(639, 200).blue() > 200
+          and img.pixelColor(639, 200).red() < 80,
+          img.pixelColor(639, 200).name())
     # encaixe "ajustar inteiro" pelo motor
     win.combo_mosaic_fit.setCurrentIndex(
         win.combo_mosaic_fit.findData("fit"))
@@ -159,12 +172,109 @@ if have_vframe:
     pump(400)
     img = composite(win)
     check("fit: centro da faixa tem o vídeo",
-          img.pixelColor(320, 360).red() > 200, img.pixelColor(320, 360).name())
+          img.pixelColor(213, 360).red() > 200, img.pixelColor(213, 360).name())
     check("fit: topo da faixa fica escuro (sem distorcer)",
-          img.pixelColor(320, 40).red() < 80, img.pixelColor(320, 40).name())
+          img.pixelColor(213, 40).red() < 80, img.pixelColor(213, 40).name())
     win.combo_mosaic_fit.setCurrentIndex(
         win.combo_mosaic_fit.findData("crop"))
     pump(100)
+
+# --- v1.6.1: 3º espaço foto/fundo/texto dinâmico (cacheado) ---
+def _count_color(img, x0, x1, pred):
+    n = 0
+    for y in range(0, img.height(), 3):
+        for x in range(x0, x1, 3):
+            if pred(img.pixelColor(x, y)):
+                n += 1
+    return n
+
+win._mosaic_panel_set_bg(QColor(0, 170, 0))
+win.edit_mosaic_panel_text.setPlainText("Olá telão")
+pump(300)
+img = composite(win)
+check("3º espaço (direita) mostra o fundo verde",
+      img.pixelColor(1250, 30).green() > 120
+      and img.pixelColor(1250, 30).red() < 80,
+      img.pixelColor(1250, 30).name())
+check("texto dinâmico aparece no 3º espaço (pixels brancos)",
+      _count_color(img, 860, 1270,
+                   lambda c: c.red() > 220 and c.green() > 220
+                   and c.blue() > 220) > 20)
+check("texto não vaza para os vídeos (faixa 1 sem branco do texto)",
+      _count_color(img, 10, 420,
+                   lambda c: c.red() > 220 and c.green() > 220
+                   and c.blue() > 220) == 0)
+_base0 = st.mosaic_panel_base_renders
+_text0 = st.mosaic_panel_text_renders
+pump(500)
+img = composite(win)
+check("cache: sem redesenho do 3º espaço por frame",
+      st.mosaic_panel_base_renders == _base0
+      and st.mosaic_panel_text_renders == _text0,
+      f"base={st.mosaic_panel_base_renders} texto="
+      f"{st.mosaic_panel_text_renders}")
+# texto muda ao vivo + cor + tamanho (só texto re-renderiza)
+win.edit_mosaic_panel_text.setPlainText("AO VIVO")
+win._mosaic_panel_set_text_color(QColor(255, 220, 0))
+win.btn_mosaic_panel_font_plus.click()
+pump(300)
+img = composite(win)
+check("texto ao vivo com cor nova (amarelo no 3º espaço)",
+      _count_color(img, 860, 1270,
+                   lambda c: c.red() > 200 and c.green() > 170
+                   and c.blue() < 90) > 20)
+check("fonte do texto aumentou pelo botão +",
+      st.mosaic_panel_font == 58
+      and win.lbl_mosaic_panel_font.text() == "58")
+check("mudar texto/cor/fonte NÃO re-renderiza a base (cache)",
+      st.mosaic_panel_base_renders == _base0
+      and st.mosaic_panel_text_renders > _text0)
+# foto no 3º espaço: crop preenche, fit mostra fundo, remover volta
+_photo = QImage(1200, 600, QImage.Format_RGB32)
+_photo.fill(QColor(230, 0, 200))
+_photo_path = "/tmp/amedia-mosaic-foto.png"
+_photo.save(_photo_path)
+check("carregar foto do 3º espaço", win._mosaic_panel_load(_photo_path)
+      is True and st.mosaic_panel_path == _photo_path)
+pump(300)
+img = composite(win)
+check("foto crop preenche o 3º espaço (magenta no canto)",
+      img.pixelColor(1250, 30).red() > 180
+      and img.pixelColor(1250, 30).blue() > 140,
+      img.pixelColor(1250, 30).name())
+win.combo_mosaic_panel_fit.setCurrentIndex(
+    win.combo_mosaic_panel_fit.findData("fit"))
+pump(300)
+img = composite(win)
+check("foto inteira: fundo verde aparece acima da foto",
+      img.pixelColor(1065, 25).green() > 120
+      and img.pixelColor(1065, 25).red() < 80,
+      img.pixelColor(1065, 25).name())
+check("foto inteira: centro continua magenta",
+      img.pixelColor(1065, 360).red() > 180,
+      img.pixelColor(1065, 360).name())
+win.btn_mosaic_panel_clear.click()
+pump(300)
+img = composite(win)
+check("remover foto volta ao fundo com texto",
+      st.mosaic_panel_path is None
+      and img.pixelColor(1250, 30).green() > 120,
+      img.pixelColor(1250, 30).name())
+check("foto inválida gera aviso sem derrubar",
+      win._mosaic_panel_load("/tmp/nao-existe-foto.png") is False
+      and bool(st.mosaic_panel_error))
+st.mosaic_panel_error = ""
+win._mosaic_refresh_ui()
+# alinhamento do texto (topo x base)
+win.edit_mosaic_panel_text.setPlainText("TOPO")
+win.combo_mosaic_panel_align.setCurrentIndex(
+    win.combo_mosaic_panel_align.findData("top"))
+pump(300)
+img = composite(win)
+_top = _count_color(img, 860, 1270,
+                    lambda c: c.red() > 200 and c.green() > 170
+                    and c.blue() < 90)
+check("texto alinhado no topo aparece", _top > 10, f"px={_top}")
 
 # --- vídeos reais detalhados (testsrc2): 720p + 1080p ---
 tmp = "/tmp/amedia-mosaic-test"
@@ -199,7 +309,7 @@ if len(paths) == 3:
         pump(100)
     check("2 vídeos reais decodificando (tiles nas 2 faixas)",
           all(f is not None and not f.isNull()
-              and f.width() == 640 and f.height() == 720
+              and f.width() == 426 and f.height() == 720
               for f in st.mosaic_frames),
           str([None if f is None else (f.width(), f.height())
                for f in st.mosaic_frames]))
