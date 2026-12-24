@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Testes da v1.5.0 — mosaico de 3 vídeos no Monitor B + barrinha roxa.
+"""Testes do mosaico de 3 vídeos no Monitor B + barrinha roxa (v1.5.0)
+e da otimização v1.5.1 (leve, sem travar; áudio nasce mutado).
 
 Pedido do Alan (24/12/2026): adicionar 3 vídeos ao mesmo tempo no
 input da tela B, em mosaico vertical lado a lado, como ferramenta
@@ -50,7 +51,7 @@ def composite(win):
     return win._get_capture_composite_frame()
 
 
-check("versão é 1.5.0", C.APP_VERSION == "1.5.0", C.APP_VERSION)
+check("versão é 1.5.1", C.APP_VERSION == "1.5.1", C.APP_VERSION)
 
 win = C.CronometroApp()
 win.resize(1440, 900)
@@ -76,6 +77,9 @@ st = win.capture
 check("mosaico começa desligado", st.mosaic_on is False)
 check("controles do mosaico existem",
       hasattr(win, "chk_mosaic") and len(win._mosaic_lbls) == 3)
+check("áudio do mosaico nasce MUTADO",
+      st.mosaic_muted is True and win.btn_mosaic_mute.isChecked()
+      and win.btn_mosaic_mute.text() == "🔇")
 my = win._mosaic_header.mapTo(host, QPoint(0, 0)).y()
 by = win._section_b_header.mapTo(host, QPoint(0, 0)).y()
 check("mosaico junto aos controles da captura (seção B)",
@@ -160,6 +164,59 @@ if len(paths) == 3:
           and img.pixelColor(1600, 200).blue() > 150,
           f"{img.pixelColor(320, 200).name()} / "
           f"{img.pixelColor(1600, 200).name()}")
+    check("vídeos inseridos nascem mutados (áudios reais)",
+          st.mosaic_muted is True and all(
+              a is None or a.isMuted() for a in win._mosaic_audios))
+    check("carga do mosaico é contada (freia a composição)",
+          win._capture_media_load() >= 3.0,
+          f"load={win._capture_media_load():.1f}")
+    # tempo de composição com o mosaico ligado (medição, não trava)
+    _ts = []
+    for _ in range(20):
+        win._cap_composite_t = 0.0
+        _t0 = time.perf_counter()
+        win._get_capture_composite_frame()
+        _ts.append((time.perf_counter() - _t0) * 1000)
+    _ts.sort()
+    print(f"INFO composite mosaico ms: med={_ts[len(_ts)//2]:.1f} "
+          f"max={_ts[-1]:.1f}", flush=True)
+    check("composição do mosaico rápida (<25ms mediano aqui)",
+          _ts[len(_ts) // 2] < 25, f"med={_ts[len(_ts)//2]:.1f}ms")
+    # inserir vídeo novo REMUTA mesmo se o Alan tinha desmutado,
+    # e a chamada de inserir não bloqueia a interface
+    win.btn_mosaic_mute.setChecked(False)
+    pump(80)
+    check("desmutar manualmente funciona", st.mosaic_muted is False)
+    _t0 = time.perf_counter()
+    win._mosaic_load(0, paths[0], play=True)
+    _dt_ms = (time.perf_counter() - _t0) * 1000
+    check("inserir vídeo não bloqueia a interface (<50ms)",
+          _dt_ms < 50, f"{_dt_ms:.1f}ms")
+    check("inserir vídeo novo volta a mutar",
+          st.mosaic_muted is True and win.btn_mosaic_mute.isChecked())
+    # subir o volume manualmente desmuta
+    win.slider_mosaic_vol.setValue(55)
+    pump(80)
+    check("subir o volume desmuta (som manual do Alan)",
+          st.mosaic_muted is False and st.mosaic_volume == 55)
+    win._mosaic_force_muted()
+    # vídeo grande (1920x1080): frame guardado limitado a 640x720
+    _big = os.path.join(tmp, "big.mp4")
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi",
+         "-i", "color=c=yellow:s=1920x1080:r=30:d=3",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", _big],
+        check=False, timeout=60)
+    if os.path.isfile(_big):
+        st.mosaic_frames[0] = None
+        win._mosaic_load(0, _big, play=True)
+        _end = time.time() + 8
+        while time.time() < _end and st.mosaic_frames[0] is None:
+            pump(100)
+        _f = st.mosaic_frames[0]
+        check("frame de vídeo 1080p limitado a 640x720",
+              _f is not None and _f.width() <= 640 and _f.height() <= 720,
+              str(None if _f is None else (_f.width(), _f.height())))
     # pause/play de todos e por faixa
     win.btn_mosaic_pause_all.click()
     pump(150)

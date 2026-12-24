@@ -15,6 +15,29 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Novidade da v1.5.1 (sobre a v1.5.0)
+
+O Alan testou o mosaico no Windows e o programa **travava e ficava
+pesado ao inserir os vídeos**. Causa: o mosaico não entrava no cálculo
+de carga, então a cena 1920×1080 era recomposta com suavização cara a
+até ~60×/s na thread da interface, somada à conversão de cada frame
+em resolução cheia dos 3 vídeos. Correções:
+
+- Frames de cada faixa limitados a **640×720 e ~25 fps** (fontes
+  maiores, menos fps); frame atrasado é pulado, nunca enfileirado;
+  redução rápida antes de converter formato.
+- Composição **coalescida a ~25×/s**, sem suavização de pixmap com o
+  mosaico ligado, buffer 1080p reutilizado e carga do mosaico contada.
+- **Inserir/trocar vídeo não bloqueia a interface**: a abertura é
+  agendada e escalonada (os 3 vídeos não abrem no mesmo instante).
+- Câmera pausada enquanto o mosaico ocupa a cena; mosaico desligado
+  não decodifica à toa.
+- **Áudio do mosaico nasce MUTADO** ao ligar e ao inserir cada vídeo —
+  o Alan sobe o som manualmente no volume/botão do mosaico (subir o
+  volume desmuta).
+
+Mesmo visual, mesmos controles, mesma independência. Windows e Mac.
+
 ## Novidade da v1.5.0 (sobre a v1.4.3)
 
 Pedido do Alan: **mosaico de 3 vídeos no Monitor B** e a barrinha

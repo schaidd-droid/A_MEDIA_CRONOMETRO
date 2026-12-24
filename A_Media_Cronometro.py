@@ -763,6 +763,12 @@ except Exception:
 
 # Canvas lógico fixo: entrada e saída em 1920×1080 (16:9)
 CANVAS_W, CANVAS_H = 1920, 1080
+# v1.5.1: limites leves do mosaico (faixa final tem 640x1080 na cena;
+# decodificar/converter acima disso só pesa no notebook sem GPU dedicada)
+MOSAIC_FRAME_MIN_DT = 0.040      # ~25 fps por faixa (pula, não enfileira)
+MOSAIC_FRAME_MAX_W = 640
+MOSAIC_FRAME_MAX_H = 720
+MOSAIC_REPAINT_DT_MS = 40        # 1 redesenho coalescido por ciclo
 
 # Versão do app (exibida no título da janela) — v1.1.0: log de erros em
 # arquivo e configurações da janela salvas em JSON (settings.json).
@@ -794,7 +800,12 @@ CANVAS_W, CANVAS_H = 1920, 1080
 # e independente: 3 faixas verticais lado a lado na cena 1920x1080,
 # controles próprios; desligado, o Monitor B é exatamente o de antes)
 # + barrinha roxa de ROTEAMENTO subida ao topo da coluna de controles.
-APP_VERSION = "1.5.0"
+# v1.5.1: mosaico leve (sem travar ao inserir 3 vídeos: frames limitados
+# a 640x720/~25fps por faixa, composição coalescida a ~25fps sem
+# suavização cara, carga do mosaico contada, abertura escalonada sem
+# bloquear a interface, câmera pausada enquanto o mosaico está ligado)
+# e áudio do mosaico nasce MUTADO (Alan sobe o som manualmente).
+APP_VERSION = "1.5.1"
 
 
 def _app_data_dir():
@@ -2370,7 +2381,7 @@ class CaptureStage:
         self.mosaic_fit = "crop"    # crop = preencher cortando | fit = inteiro
         self.mosaic_loop = True
         self.mosaic_volume = 80     # 0..100, só do mosaico
-        self.mosaic_muted = False
+        self.mosaic_muted = True    # v1.5.1: nasce MUTADO (Alan sobe o som)
         # fila de vídeo sobre
         self.vid_queue = []
         self.vid_queue_index = 0
@@ -2793,7 +2804,9 @@ class CapturePreview(QWidget):
         except Exception:
             load = 0.0
         self._tick_n = int(getattr(self, "_tick_n", 0)) + 1
-        if load >= 3.0 and (self._tick_n % 2):
+        mosaic_on = bool(c is not None and getattr(
+            getattr(c, "capture", None), "mosaic_on", False))
+        if load >= 3.0 and not mosaic_on and (self._tick_n % 2):
             return
         self._tick_busy = True
         try:
@@ -2803,8 +2816,10 @@ class CapturePreview(QWidget):
 
     def paintEvent(self, event):
         p = QPainter(self)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.Antialiasing)
+        _mos = bool(getattr(getattr(self.controller, "capture", None),
+                            "mosaic_on", False))
+        p.setRenderHint(QPainter.SmoothPixmapTransform, not _mos)
+        p.setRenderHint(QPainter.Antialiasing, not _mos)
         p.fillRect(self.rect(), QColor(10, 14, 20))
         ox, oy, dw, dh = letterbox_1080(p, self.width(), self.height())
         # frame compartilhado (1 composição 1080p por ciclo)
@@ -2902,7 +2917,9 @@ class CaptureOutput(QWidget):
             load = float(c._capture_media_load()) if c is not None else 0.0
         except Exception:
             load = 0.0
-        if load >= 3.0 and (self._tick_n % 2):
+        mosaic_on = bool(c is not None and getattr(
+            getattr(c, "capture", None), "mosaic_on", False))
+        if load >= 3.0 and not mosaic_on and (self._tick_n % 2):
             return
         self._tick_busy = True
         try:
@@ -2916,7 +2933,9 @@ class CaptureOutput(QWidget):
         if self._blackout:
             p.end()
             return
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        _mos = bool(getattr(getattr(self.controller, "capture", None),
+                            "mosaic_on", False))
+        p.setRenderHint(QPainter.SmoothPixmapTransform, not _mos)
         # Mesmo modo do combo da captura.
         # "fill" no telão = esticar (preenche sem faixas e SEM cortar a câmera nos cantos)
         mode = getattr(self.controller, "cap_fill_mode", "fill") or "fill"
@@ -3818,6 +3837,12 @@ class CronometroApp(QMainWindow):
         self._mosaic_sinks = [None, None, None]
         self._mosaic_audios = [None, None, None]
         self._mosaic_last_frame_t = [0.0, 0.0, 0.0]
+        self._mosaic_busy = [False, False, False]
+        self._mosaic_load_seq = [0, 0, 0]  # cancela abertura pendente
+        self._mosaic_repaint_timer = QTimer(self)
+        self._mosaic_repaint_timer.setSingleShot(True)
+        self._mosaic_repaint_timer.setInterval(MOSAIC_REPAINT_DT_MS)
+        self._mosaic_repaint_timer.timeout.connect(self._mosaic_do_repaint)
         # posição/fonte/cor só do overlay sobre a captura (não mexe no telão crono)
         self.pos_crono_cap = (0.50, 0.42)
         self.pos_clock_cap = (0.50, 0.68)
@@ -5053,17 +5078,20 @@ class CronometroApp(QMainWindow):
         mos_opt.addWidget(self.combo_mosaic_fit, 1)
         left.addLayout(mos_opt)
         mos_vol = QHBoxLayout()
-        self.btn_mosaic_mute = QPushButton("🔊")
+        self.btn_mosaic_mute = QPushButton("🔇")  # v1.5.1: nasce mutado
         self.btn_mosaic_mute.setCheckable(True)
         self.btn_mosaic_mute.setFixedSize(36, 28)
-        self.btn_mosaic_mute.setToolTip("Mute / som só do mosaico (independente)")
+        self.btn_mosaic_mute.setChecked(True)
+        self.btn_mosaic_mute.setToolTip(
+            "Som do mosaico começa MUTADO — clique para ouvir "
+            "(ou suba o volume)")
         self.slider_mosaic_vol = QSlider(Qt.Horizontal)
         self.slider_mosaic_vol.setRange(0, 100)
         self.slider_mosaic_vol.setValue(80)
         self.slider_mosaic_vol.setMinimumWidth(60)
         self.slider_mosaic_vol.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.slider_mosaic_vol.setToolTip("Volume só dos vídeos do mosaico")
-        self.lbl_mosaic_vol = QLabel("80%")
+        self.slider_mosaic_vol.setToolTip("Volume do mosaico (começa mutado; suba para ouvir)")
+        self.lbl_mosaic_vol = QLabel("mudo")
         self.lbl_mosaic_vol.setFixedWidth(36)
         mos_vol.addWidget(QLabel("Som mosaico"))
         mos_vol.addWidget(self.btn_mosaic_mute)
@@ -5080,10 +5108,7 @@ class CronometroApp(QMainWindow):
             lambda *_: (setattr(self.capture, "mosaic_fit",
                                 self.combo_mosaic_fit.currentData() or "crop"),
                         self._mosaic_refresh_ui()))
-        self.slider_mosaic_vol.valueChanged.connect(
-            lambda v: (setattr(self.capture, "mosaic_volume", int(v)),
-                       self.lbl_mosaic_vol.setText(f"{int(v)}%"),
-                       self._mosaic_apply_audio()))
+        self.slider_mosaic_vol.valueChanged.connect(self._mosaic_volume_changed)
         self.btn_mosaic_mute.toggled.connect(
             lambda on: (setattr(self.capture, "mosaic_muted", bool(on)),
                         self.btn_mosaic_mute.setText("🔇" if on else "🔊"),
@@ -8016,8 +8041,12 @@ class CronometroApp(QMainWindow):
     def _paint_capture_scene_impl(self, painter, w, h):
         """Fundo → imagem de fundo (cover) → câmera (formato) → overlays."""
         stage = self.capture
-        painter.fillRect(0, 0, w, h, stage.bg_color)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        _mos = bool(getattr(stage, "mosaic_on", False))
+        if not _mos:  # mosaico cobre a cena inteira; fill seria redundante
+            painter.fillRect(0, 0, w, h, stage.bg_color)
+        # v1.5.1: suavização de pixmap é o custo caro do mosaico no
+        # notebook sem GPU dedicada — desligada só com o mosaico ligado.
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, not _mos)
         painter.setRenderHint(QPainter.Antialiasing, True)
 
         def _draw_cover(pix):
@@ -9262,6 +9291,16 @@ class CronometroApp(QMainWindow):
         except Exception:
             pass
         try:
+            # v1.5.1: o mosaico ENTRA na carga (antes era 0 com 3 vídeos
+            # tocando -> composição 1080p suavizada a ~60x/s = travamento)
+            if getattr(self.capture, "mosaic_on", False):
+                load += 0.4
+                load += 1.3 * sum(
+                    1 for x in (getattr(self.capture, "mosaic_playing", [])
+                                or []) if x)
+        except Exception:
+            pass
+        try:
             n_out = len(getattr(self, "capture_outputs", {}) or {})
             if n_out:
                 load += 0.6 * n_out
@@ -9277,12 +9316,13 @@ class CronometroApp(QMainWindow):
                 load = float(self._capture_media_load())
             except Exception:
                 load = 0.0
-            ttl = 0.016
-            if load >= 4.0:
+            mosaic_on = bool(getattr(self.capture, "mosaic_on", False))
+            ttl = 0.040 if mosaic_on else 0.016  # mosaico: ~25 composições/s
+            if not mosaic_on and load >= 4.0:
                 ttl = 0.050
-            elif load >= 3.0:
+            elif not mosaic_on and load >= 3.0:
                 ttl = 0.033
-            elif load >= 2.0:
+            elif not mosaic_on and load >= 2.0:
                 ttl = 0.022
             last_t = float(getattr(self, "_cap_composite_t", 0.0) or 0.0)
             cached = getattr(self, "_cap_composite_img", None)
@@ -9290,12 +9330,21 @@ class CronometroApp(QMainWindow):
                 return cached
             if getattr(self, "_paint_cap_busy", False):
                 return cached
-            img = QImage(CANVAS_W, CANVAS_H, QImage.Format_ARGB32_Premultiplied)
-            img.setDevicePixelRatio(1.0)
-            img.fill(Qt.black)
+            # reutiliza o buffer 1080p (alocar+limpar 2M px por ciclo pesa)
+            if (cached is not None and not cached.isNull()
+                    and cached.width() == CANVAS_W
+                    and cached.height() == CANVAS_H):
+                img = cached
+            else:
+                img = QImage(CANVAS_W, CANVAS_H,
+                             QImage.Format_ARGB32_Premultiplied)
+                img.setDevicePixelRatio(1.0)
+            if not mosaic_on:
+                img.fill(Qt.black)
             ip = QPainter(img)
             try:
-                ip.setRenderHint(QPainter.SmoothPixmapTransform, load < 3.5)
+                ip.setRenderHint(QPainter.SmoothPixmapTransform,
+                                 load < 3.5 and not mosaic_on)
                 ip.setRenderHint(QPainter.Antialiasing, load < 3.0)
                 self.paint_capture_scene(ip, CANVAS_W, CANVAS_H)
             finally:
@@ -9531,8 +9580,9 @@ class CronometroApp(QMainWindow):
             x0 = int(round(i * strip_w))
             x1 = int(round((i + 1) * strip_w))
             dest = QRect(x0, 0, max(1, x1 - x0), h)
-            painter.fillRect(dest, QColor(8, 10, 16))
             img = frames[i] if i < len(frames) else None
+            if img is None or img.isNull() or fit == "fit":
+                painter.fillRect(dest, QColor(8, 10, 16))
             if img is not None and not img.isNull():
                 pw, ph = max(1, img.width()), max(1, img.height())
                 if fit == "fit":
@@ -9601,10 +9651,77 @@ class CronometroApp(QMainWindow):
         except Exception:
             pass
 
+    def _mosaic_force_muted(self):
+        """v1.5.1: áudio do mosaico nasce MUTADO (ligar/inserir vídeo).
+        Alan sobe o som manualmente no volume/botão do mosaico."""
+        self.capture.mosaic_muted = True
+        try:
+            self.btn_mosaic_mute.blockSignals(True)
+            self.btn_mosaic_mute.setChecked(True)
+            self.btn_mosaic_mute.setText("🔇")
+            self.btn_mosaic_mute.blockSignals(False)
+            self.lbl_mosaic_vol.setText("mudo")
+        except Exception:
+            pass
+        self._mosaic_apply_audio()
+
+    def _mosaic_volume_changed(self, v):
+        v = int(v)
+        self.capture.mosaic_volume = v
+        if v > 0 and getattr(self.capture, "mosaic_muted", False):
+            # subir o volume manualmente = querer ouvir: desmuta
+            try:
+                self.btn_mosaic_mute.setChecked(False)  # handler desmuta
+            except Exception:
+                self.capture.mosaic_muted = False
+        if v <= 0:
+            self._mosaic_force_muted()
+            return
+        try:
+            self.lbl_mosaic_vol.setText(f"{v}%")
+        except Exception:
+            pass
+        self._mosaic_apply_audio()
+
+    def _mosaic_request_repaint(self):
+        """Coalesce: no máx. 1 redesenho a cada 40 ms, venha frame de
+        qual faixa vier (antes: até ~100 pedidos/s das 3 faixas)."""
+        try:
+            if not self._mosaic_repaint_timer.isActive():
+                self._mosaic_repaint_timer.start()
+        except Exception:
+            self._request_cap_repaint()
+
+    def _mosaic_do_repaint(self):
+        try:
+            self._cap_composite_t = 0.0  # compõe fresco neste ciclo
+            if hasattr(self, "preview_capture") and self.preview_capture:
+                self.preview_capture.update()
+            for w in list(getattr(self, "capture_outputs", {}).values()):
+                w.update()
+        except Exception:
+            pass
+
     def _mosaic_set_enabled(self, on):
         stage = self.capture
         stage.mosaic_on = bool(on)
         if stage.mosaic_on:
+            self._mosaic_force_muted()  # nasce mutado ao ligar
+            # câmera não compete por CPU enquanto o mosaico ocupa a cena
+            try:
+                if getattr(self, "_cam_sink", None) is not None:
+                    self._cam_sink.setActive(False)
+            except Exception:
+                pass
+            for i in range(3):
+                try:
+                    if self._mosaic_sinks[i] is not None:
+                        self._mosaic_sinks[i].setActive(True)
+                    if (self._mosaic_players[i] is not None
+                            and stage.mosaic_playing[i]):
+                        self._mosaic_players[i].play()
+                except Exception:
+                    pass
             # não duplicar áudio: pausa os vídeos atuais da captura
             # (configurações intactas; é só o play que para).
             try:
@@ -9622,6 +9739,12 @@ class CronometroApp(QMainWindow):
                 "(desligue para voltar à câmera/fundo de antes)")
         else:
             self._mosaic_pause_all()
+            try:  # devolve a câmera como estava
+                if (getattr(self, "_cam_sink", None) is not None
+                        and getattr(stage, "camera_on", False)):
+                    self._cam_sink.setActive(True)
+            except Exception:
+                pass
             self._set_pvw_status("Mosaico desligado — Monitor B como antes")
         self._mosaic_refresh_ui()
 
@@ -9639,8 +9762,13 @@ class CronometroApp(QMainWindow):
         if path:
             self._mosaic_load(i, path, play=True)
 
-    def _mosaic_load(self, i, path, play=False):
-        """Carrega/troca o vídeo da faixa i (player próprio do mosaico)."""
+    def _mosaic_load(self, i, path, play=False, delay_ms=20):
+        """Agenda a abertura do vídeo da faixa i SEM bloquear a interface.
+
+        v1.5.1: validar é instantâneo; criar player/abrir o arquivo vai
+        para um timer (escalonado quando são vários), então inserir os
+        3 vídeos não congela os controles. Áudio nasce MUTADO.
+        """
         stage = self.capture
         if not QT_PLAYER_OK or QMediaPlayer is None:
             stage.mosaic_errors[i] = "player de vídeo indisponível"
@@ -9658,7 +9786,23 @@ class CronometroApp(QMainWindow):
         stage.mosaic_paths[i] = path
         stage.mosaic_frames[i] = None
         stage.mosaic_errors[i] = ""
-        stage.mosaic_playing[i] = False
+        stage.mosaic_playing[i] = bool(play)
+        self._mosaic_force_muted()  # cada vídeo inserido nasce mutado
+        self._mosaic_load_seq[i] += 1
+        seq = self._mosaic_load_seq[i]
+        self._set_pvw_status(f"Mosaico vídeo {i + 1}: carregando {Path(path).name}…")
+        self._mosaic_refresh_ui()
+        QTimer.singleShot(
+            max(0, int(delay_ms)),
+            lambda idx=i, pth=path, pl=bool(play), sq=seq:
+                self._mosaic_start_player(idx, pth, pl, sq))
+        return True
+
+    def _mosaic_start_player(self, i, path, play, seq):
+        """Cria o player da faixa (chamado pelo timer, fora do clique)."""
+        stage = self.capture
+        if seq != self._mosaic_load_seq[i] or stage.mosaic_paths[i] != path:
+            return  # trocou/removeu antes de abrir: abertura cancelada
         try:
             player = QMediaPlayer(self)
             sink = QVideoSink(self)
@@ -9690,7 +9834,7 @@ class CronometroApp(QMainWindow):
             self._mosaic_players[i] = player
             self._mosaic_sinks[i] = sink
             self._mosaic_audios[i] = audio
-            self._mosaic_apply_audio()
+            self._mosaic_apply_audio()   # mutado (force_muted no load)
             self._mosaic_apply_loop()
             player.setSource(QUrl.fromLocalFile(path))
             if play:
@@ -9698,14 +9842,19 @@ class CronometroApp(QMainWindow):
                 stage.mosaic_playing[i] = True
             else:
                 player.pause()
+                stage.mosaic_playing[i] = False
             self._set_pvw_status(f"Mosaico vídeo {i + 1}: {Path(path).name}")
         except Exception as e:
             stage.mosaic_errors[i] = "não foi possível abrir (use MP4 H.264)"
+            stage.mosaic_playing[i] = False
             log_error("mosaic-load", e)
         self._mosaic_refresh_ui()
-        return True
 
     def _mosaic_stop_player(self, i, destroy=False):
+        try:
+            self._mosaic_load_seq[i] += 1  # cancela abertura agendada
+        except Exception:
+            pass
         player = self._mosaic_players[i]
         if player is not None:
             try:
@@ -9772,7 +9921,9 @@ class CronometroApp(QMainWindow):
             if self._mosaic_players[i] is not None and not self.capture.mosaic_playing[i]:
                 self._mosaic_toggle(i)
             elif self._mosaic_players[i] is None and self.capture.mosaic_paths[i]:
-                self._mosaic_load(i, self.capture.mosaic_paths[i], play=True)
+                # escalona a abertura dos 3 (não trava a interface)
+                self._mosaic_load(i, self.capture.mosaic_paths[i],
+                                  play=True, delay_ms=20 + i * 180)
         self._mosaic_refresh_ui()
 
     def _mosaic_pause_all(self):
@@ -9810,30 +9961,76 @@ class CronometroApp(QMainWindow):
                 pass  # fim de mídia tratado em _mosaic_on_status
 
     def _mosaic_on_frame(self, i, frame):
-        """Frame de uma faixa: leve (máx. 640 px de largura, ~30 fps)."""
+        """Frame de uma faixa, leve de verdade (v1.5.1).
+
+        - No máx. ~25 fps por faixa (fontes grandes: menos); frame
+          atrasado é PULADO antes de qualquer conversão — nunca enfileira.
+        - Reduz para no máx. 640x720 com transformação rápida ANTES de
+          converter formato (converte a imagem já pequena).
+        - Mosaico desligado: guarda só o 1º frame e pausa o player
+          (não decodifica à toa competindo com o resto).
+        - Redesenho coalescido (1 a cada 40 ms para as 3 faixas).
+        """
+        if getattr(self, "_mosaic_busy", [False] * 3)[i]:
+            return
         try:
             if frame is None or not frame.isValid():
                 return
+            stage = self.capture
+            if not stage.mosaic_on and stage.mosaic_frames[i] is not None:
+                return  # desligado e já tem frame: custo zero
+            # intervalo mínimo conforme o tamanho da fonte
+            min_dt = MOSAIC_FRAME_MIN_DT
+            try:
+                sz = frame.size()
+                biggest = max(int(sz.width()), int(sz.height()))
+            except Exception:
+                biggest = 0
+            if biggest > 1920:
+                min_dt = 0.066   # 4K: ~15 fps por faixa
+            elif biggest > 1280:
+                min_dt = 0.050   # >720p: ~20 fps por faixa
             now = time.time()
-            if now - float(self._mosaic_last_frame_t[i] or 0.0) < 0.030:
+            if now - float(self._mosaic_last_frame_t[i] or 0.0) < min_dt:
                 return
             self._mosaic_last_frame_t[i] = now
-            img = frame.toImage()
-            if img is None or img.isNull():
-                return
-            if img.format() not in (
-                    QImage.Format_RGB32, QImage.Format_ARGB32,
-                    QImage.Format_RGB888, QImage.Format_ARGB32_Premultiplied):
-                img = img.convertToFormat(QImage.Format_RGB32)
-            if img.width() > 640:  # largura da faixa na cena 1920
-                img = img.scaledToWidth(640, Qt.FastTransformation)
-            self.capture.mosaic_frames[i] = img
-            if self.capture.mosaic_errors[i]:
-                self.capture.mosaic_errors[i] = ""
+            self._mosaic_busy[i] = True
+            try:
+                img = frame.toImage()
+                if img is None or img.isNull():
+                    return
+                if (img.width() > MOSAIC_FRAME_MAX_W
+                        or img.height() > MOSAIC_FRAME_MAX_H):
+                    img = img.scaled(
+                        MOSAIC_FRAME_MAX_W, MOSAIC_FRAME_MAX_H,
+                        Qt.KeepAspectRatio, Qt.FastTransformation)
+                if img.format() not in (
+                        QImage.Format_RGB32, QImage.Format_ARGB32,
+                        QImage.Format_RGB888,
+                        QImage.Format_ARGB32_Premultiplied):
+                    img = img.convertToFormat(QImage.Format_RGB32)
+                stage.mosaic_frames[i] = img
+            finally:
+                self._mosaic_busy[i] = False
+            if stage.mosaic_errors[i]:
+                stage.mosaic_errors[i] = ""
                 self._mosaic_refresh_ui()
-            self._request_cap_repaint()
+            if not stage.mosaic_on:
+                # 1º frame guardado; pausa até o mosaico ser ligado
+                try:
+                    if self._mosaic_sinks[i] is not None:
+                        self._mosaic_sinks[i].setActive(False)
+                    if self._mosaic_players[i] is not None:
+                        self._mosaic_players[i].pause()
+                except Exception:
+                    pass
+                return
+            self._mosaic_request_repaint()
         except Exception:
-            pass
+            try:
+                self._mosaic_busy[i] = False
+            except Exception:
+                pass
 
     def _mosaic_on_error(self, i):
         try:
