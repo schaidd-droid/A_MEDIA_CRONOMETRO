@@ -15,6 +15,36 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Novidade da v1.5.0 (sobre a v1.4.3)
+
+Pedido do Alan: **mosaico de 3 vídeos no Monitor B** e a barrinha
+roxa mais para cima. Ferramenta **adicional e independente** — todos
+os efeitos e controles existentes continuam como estavam:
+
+1. **Mosaico 3 vídeos** (controles no início da seção CAPTURAS;
+   clique no Monitor B rola até lá): ligue **"Ligar mosaico no
+   Monitor B"** e escolha o vídeo de cada faixa. Os 3 vídeos tocam
+   ao mesmo tempo em **faixas verticais lado a lado**
+   (esquerda/meio/direita) na cena 1920×1080 do Monitor B e vão
+   assim para o telão da captura, com os overlays de
+   cronômetro/relógio/texto por cima. Controles próprios:
+   escolher/trocar/remover cada vídeo, play/pause por faixa e de
+   todos, **loop**, encaixe **Preencher (cortar)** sem distorcer ou
+   **Ajustar inteiro**, e **volume/mudo só do mosaico**. Se um vídeo
+   falhar, a faixa mostra o aviso e os outros continuam.
+2. **Independência**: com o mosaico desligado, o Monitor B funciona
+   exatamente como antes (câmera/placa, imagem, vídeo único, fundo,
+   overlays). Ligar não apaga nenhuma configuração existente (só
+   pausa os vídeos atuais da captura para não duplicar o áudio);
+   desligar pausa o mosaico e volta ao comportamento atual.
+3. **Barrinha roxa no topo**: a faixa roxa **ROTEAMENTO — monitores
+   externos** (que ficava ~600 px abaixo do topo da coluna) subiu
+   para logo abaixo do logo, no topo dos controles, com as linhas
+   de roteamento junto. Os controles são os mesmos, só mudaram de
+   lugar.
+
+Mesmo código para **Windows e Mac**.
+
 ## Correção da v1.4.3 (sobre a v1.4.2)
 
 O Alan percebeu que o botão **■ FECHAR SAÍDAS** não fechava tudo:

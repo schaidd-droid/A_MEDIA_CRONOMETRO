@@ -42,14 +42,14 @@ def pump(ms=600):
         QTest.qWait(10)
 
 
-check("versão é 1.4.3", C.APP_VERSION == "1.4.3", C.APP_VERSION)
+check("versão é 1.5.0", C.APP_VERSION == "1.5.0", C.APP_VERSION)
 
 win = C.CronometroApp()
 win.resize(1440, 900)
 win.show()
 pump(400)
 
-check("título da janela mostra v1.4.3", "v1.4.3" in win.windowTitle(),
+check("título da janela mostra v1.5.0", "v1.5.0" in win.windowTitle(),
       win.windowTitle())
 
 scroll = win._controls_scroll
