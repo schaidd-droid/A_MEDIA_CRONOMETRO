@@ -15,6 +15,41 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Novidade da v1.6.4 (sobre a v1.6.3)
+
+Alan testou e relatou: **"os videos quando inseridos na vertical
+estão travando como antes"** — e pediu para poder rodar **qualquer
+vídeo, de qualquer resolução e formato** (celular na vertical,
+vídeo normal, o programa ajusta sozinho), sem travar nem ficar
+lento, com **resolução estável** e **volume/mudo independente
+para cada vídeo** do mosaico.
+
+- **Causa medida:** cada frame era convertido **inteiro**
+  (1080×1920 = 2,07 milhões de pixels) para aproveitar só a faixa
+  de 426×720; vídeo de celular guardado deitado, com rotação nos
+  metadados, ainda era **girado em resolução cheia** a cada frame.
+  E o teto de ritmo pelo maior lado tratava 1080×1920/1440×2560
+  como fonte leve.
+- **Correção:** o motor reduz os **planos YUV direto para o
+  tamanho da faixa** (rotação aplicada nessa escala barata) e só
+  converte para RGB nos 426×720 finais — ~3 ms/frame medido,
+  independente da fonte (2160×3840: ~90 ms → ~3,5 ms). Vale para
+  YUV420P, NV12/NV21 (decoder por hardware), P010 e HEVC 10-bit
+  (YUV420P10, que antes nem aparecia); formato sem esse caminho
+  cai no caminho antigo, sem quebrar.
+- **Ajuste automático e estável:** o teto de ritmo da faixa é
+  calculado pelos **pixels totais** da fonte (até ~720p: ~30 fps;
+  1080p/1080×1920: ~25 fps; 1440×2560: ~20 fps; 4K/2160×3840:
+  ~15 fps), **definido na inserção e mantido** durante a
+  reprodução — a faixa exibida é sempre **426×720**, sem oscilar
+  de tamanho/qualidade. Fonte pesada gera o aviso discreto na
+  barra de status, com a resolução exibida (ex.: 1080x1920).
+- **Som independente por vídeo:** debaixo de cada vídeo há
+  **Som 1** e **Som 2**, cada um com seu botão de mudo e volume,
+  **nascendo mutado**. Subir o som de um não desmuta o outro;
+  trocar um vídeo remuta **só ele**. O volume geral do mosaico
+  foi substituído por esses dois controles.
+
 ## Novidade da v1.6.3 (sobre a v1.6.2)
 
 Pedido do Alan: **"debaixo de cada botão de telão coloque um botão

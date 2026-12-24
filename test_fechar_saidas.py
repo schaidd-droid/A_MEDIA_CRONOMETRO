@@ -44,13 +44,13 @@ def visible_outputs(win):
     return vis
 
 
-check("versão é 1.6.3", C.APP_VERSION == "1.6.3", C.APP_VERSION)
+check("versão é 1.6.4", C.APP_VERSION == "1.6.4", C.APP_VERSION)
 
 win = C.CronometroApp()
 win.resize(1440, 900)
 win.show()
 app.processEvents()
-check("título da janela mostra v1.6.3", "v1.6.3" in win.windowTitle(),
+check("título da janela mostra v1.6.4", "v1.6.4" in win.windowTitle(),
       win.windowTitle())
 check("painel visível no início", win.isVisible())
 

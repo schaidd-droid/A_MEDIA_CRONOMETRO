@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Testes da v1.6.3 — botão independente de desligar cada tela.
+"""Testes da v1.6.4 — botão independente de desligar cada tela.
 
 Pedido do Alan (24/12/2026): "debaixo de cada botão de telão coloque
 um botão independente de desligar aquela tela especifica, esse botão
@@ -44,12 +44,12 @@ def is_red(btn):
         and btn.isChecked()
 
 
-check("versão é 1.6.3", C.APP_VERSION == "1.6.3", C.APP_VERSION)
+check("versão é 1.6.4", C.APP_VERSION == "1.6.4", C.APP_VERSION)
 win = C.CronometroApp()
 win.resize(1440, 900)
 win.show()
 app.processEvents()
-check("título mostra v1.6.3", "v1.6.3" in win.windowTitle(), win.windowTitle())
+check("título mostra v1.6.4", "v1.6.4" in win.windowTitle(), win.windowTitle())
 
 pairs = [("crono", win.btn_proj_crono, win.btn_off_crono),
          ("clock", win.btn_proj_clock, win.btn_off_clock),

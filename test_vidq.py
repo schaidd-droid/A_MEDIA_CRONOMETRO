@@ -65,7 +65,7 @@ def median(xs):
     return xs[len(xs) // 2] if xs else 0.0
 
 
-check("versão é 1.6.3", C.APP_VERSION == "1.6.3", C.APP_VERSION)
+check("versão é 1.6.4", C.APP_VERSION == "1.6.4", C.APP_VERSION)
 
 # vídeos reais gerados (720p, 1080p, pesado 1440p)
 tmp = "/tmp/amedia-vidq-test"
@@ -180,7 +180,7 @@ check("limpar fila sem crash e sem frame velho",
 # --- mosaico continua intacto (independência) ---
 check("mosaico intacto e desligado",
       st.mosaic_on is False and len(st.mosaic_paths) == 2
-      and st.mosaic_muted is True)
+      and st.mosaic_muteds == [True, True])
 
 win._cap_engine_stop()
 win._mosaic_engine_stop()

@@ -720,7 +720,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QFont, QColor, QPainter, QGuiApplication, QKeySequence, QShortcut,
     QFontMetrics, QPen, QPixmap, QIcon, QImage, QImageReader, QBrush,
-    QPainterPath, QMovie, QPolygon,
+    QPainterPath, QMovie, QPolygon, QTransform,
 )
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
@@ -732,7 +732,7 @@ from PySide6.QtWidgets import (
 try:
     from PySide6.QtMultimedia import (
         QMediaDevices, QCamera, QMediaCaptureSession, QVideoSink, QVideoFrame,
-        QMediaPlayer, QAudioOutput, QAudioInput,
+        QMediaPlayer, QAudioOutput, QAudioInput, QVideoFrameFormat,
     )
     QT_CAMERA_OK = True
     QT_PLAYER_OK = True
@@ -743,7 +743,7 @@ except Exception:
     try:
         from PySide6.QtMultimedia import (
             QMediaDevices, QCamera, QMediaCaptureSession, QVideoSink, QVideoFrame,
-            QMediaPlayer, QAudioOutput,
+            QMediaPlayer, QAudioOutput, QVideoFrameFormat,
         )
         QT_CAMERA_OK = True
         QT_PLAYER_OK = True
@@ -751,14 +751,16 @@ except Exception:
         try:
             from PySide6.QtMultimedia import (
                 QMediaDevices, QCamera, QMediaCaptureSession, QVideoSink, QVideoFrame,
+                QVideoFrameFormat,
             )
             QT_CAMERA_OK = True
             QMediaPlayer = None
             QAudioOutput = None
+            QVideoFrameFormat = None
             QT_PLAYER_OK = False
         except Exception:
             QMediaDevices = QCamera = QMediaCaptureSession = QVideoSink = QVideoFrame = None
-            QMediaPlayer = QAudioOutput = None
+            QMediaPlayer = QAudioOutput = QVideoFrameFormat = None
             QT_CAMERA_OK = False
             QT_PLAYER_OK = False
 
@@ -779,6 +781,18 @@ MOSAIC_LANE_W = MOSAIC_CANVAS_W // MOSAIC_SPACES   # 426
 MOSAIC_FRAME_MIN_DT = 0.033      # ~30 fps por faixa (pula, não enfileira)
 MOSAIC_ENGINE_DT_MS = 33         # composição do motor: ~30x/s no máx.
 MOSAIC_REPAINT_DT_MS = 33        # 1 redesenho coalescido por ciclo
+# v1.6.4: teto de fps do mosaico por PIXELS TOTAIS da fonte (não só
+# pelo maior lado): vídeo vertical de celular 1080x1920 tem os mesmos
+# 2,07 Mpx de um 1920x1080 e 1440x2560 tem 3,69 Mpx — o limite antigo
+# por maior lado deixava o vertical pesado passar como se fosse leve.
+# (pixels máximos, intervalo mínimo entre frames aceitos, pesado?)
+MOSAIC_FRAME_TIERS = (
+    (1_000_000, 0.033, False),   # até ~720p (horiz. ou vert.): ~30 fps
+    (2_200_000, 0.040, False),   # 1080p / 1080x1920: ~25 fps
+    (4_000_000, 0.050, True),    # 1440p / 1440x2560: ~20 fps + aviso
+    (9_000_000, 0.066, True),    # 4K / 2160x3840: ~15 fps + aviso
+)
+MOSAIC_FRAME_TIER_MAX = (0.100, True)   # acima de 4K: ~10 fps + aviso
 # v1.6.2: motor de frames da captura (fundo + vídeo sobre/fila)
 CAP_FRAME_MAX_W = 1600           # teto da imagem entregue à cena
 CAP_FRAME_HEAVY_MAX_W = 1280     # fonte >1080p: teto menor
@@ -851,7 +865,26 @@ CAP_FRAME_MIN_DT = 0.033         # ~30 fps por vídeo (pula, não enfileira)
 # mosaico, não fecha o painel, não mexe nas outras telas) e acionar
 # de novo religa no mesmo roteamento. ABRIR SAÍDAS religa todas;
 # FECHAR SAÍDAS fecha todas e volta os botões ao amarelo.
-APP_VERSION = "1.6.3"
+# v1.6.4: VÍDEO VERTICAL no mosaico sem travar — Alan testou a
+# v1.6.3: "os videos quando inseridos na vertical estão travando
+# como antes". Causa medida: cada frame era convertido INTEIRO
+# (toImage YUV->RGB de 1080x1920 = 2,07 Mpx, ~7 ms só de conversão
+# na VM; vídeo de celular guardado deitado com rotação nos
+# metadados ainda era GIRADO em resolução cheia dentro do
+# toImage) para aproveitar só a faixa de 426x720, e o teto de fps
+# pelo maior lado tratava 1080x1920/1440x2560 como fonte leve.
+# Agora o motor reduz os PLANOS YUV direto para o tamanho da
+# faixa (rotação aplicada nessa escala barata) e só converte
+# YUV->RGB nos 426x720 finais (~3 ms/frame medido, independente
+# da resolução da fonte; 2160x3840: ~90 ms -> ~3,5 ms), com teto
+# de fps por pixels totais e aviso de vídeo pesado. Formato sem
+# caminho por planos cai no caminho antigo (toImage), sem quebrar.
+# Qualquer vídeo/resolução/formato/orientação: o ajuste da faixa
+# (teto de fps pelo peso) é definido na inserção e mantido, e a
+# faixa exibida é sempre 426x720 — resolução estável, sem oscilar.
+# Volume/mudo agora é INDEPENDENTE por vídeo (Som 1/Som 2 debaixo
+# de cada um, nascendo mutado; trocar um vídeo remuta só ele).
+APP_VERSION = "1.6.4"
 
 
 def _app_data_dir():
@@ -2374,6 +2407,248 @@ def clamp_layer_norm(nx, ny, scale, ar, canvas_w=CANVAS_W, canvas_h=CANVAS_H):
 
 
 
+def _mosaic_frame_limits(sw, sh):
+    """(intervalo mínimo, pesado) pelo PESO REAL da fonte (v1.6.4).
+
+    Pixels totais, não maior lado: 1080x1920 (vertical de celular)
+    pesa igual a 1920x1080; 1440x2560 e 2160x3840 são pesados e
+    ganham teto de fps menor + aviso discreto. Qualquer resolução/
+    orientação entra num degrau — o programa ajusta sozinho.
+    """
+    px = max(0, int(sw or 0)) * max(0, int(sh or 0))
+    for max_px, min_dt, heavy in MOSAIC_FRAME_TIERS:
+        if px <= max_px:
+            return min_dt, heavy
+    return MOSAIC_FRAME_TIER_MAX
+
+
+def _mosaic_display_size(frame):
+    """Tamanho EXIBIDO do frame (rotação de celular aplicada).
+
+    Vídeo de celular costuma vir guardado deitado (1920x1080) com
+    rotação nos metadados: frame.size() é o guardado e só o
+    surfaceFormat().rotation() revela a orientação real.
+    Retorna (largura, altura, rotação em graus 0/90/180/270).
+    """
+    try:
+        sz = frame.size()
+        w, h = int(sz.width()), int(sz.height())
+    except Exception:
+        return 0, 0, 0
+    rot = 0
+    try:
+        name = str(frame.surfaceFormat().rotation())
+        if "270" in name:
+            rot = 270
+        elif "180" in name:
+            rot = 180
+        elif "90" in name:
+            rot = 90
+    except Exception:
+        rot = 0
+    if rot in (90, 270):
+        return h, w, rot
+    return w, h, rot
+
+
+# Tabelas da conversão 10->8 bits dos planos já reduzidos:
+# amostra v (0..1023, little-endian) vira v>>2 =
+# (byte baixo >> 2) | ((byte alto & 3) << 6).
+_MOSAIC_10BIT_LO = bytes(i >> 2 for i in range(256))
+_MOSAIC_10BIT_HI = bytes((i & 3) << 6 for i in range(256))
+
+# Planos por formato: (subamostra x, subamostra y, bytes por amostra
+# da imagem do plano). A imagem do plano é só um veículo de escala:
+# Grayscale8 (1 byte), RGB16 (2 bytes, par UV ou amostra 10-bit) e
+# RGB32 (4 bytes, par UV 10-bit) — a escala "nearest" copia a
+# unidade inteira, sem misturar U com V.
+_MOSAIC_PLANE_SPECS = {}
+
+
+def _mosaic_plane_specs():
+    if _MOSAIC_PLANE_SPECS or QVideoFrameFormat is None:
+        return _MOSAIC_PLANE_SPECS
+    PF = QVideoFrameFormat.PixelFormat
+    specs = {
+        # Y, U, V — o formato do decoder por software (FFmpeg)
+        PF.Format_YUV420P: [(1, 1, 1), (2, 2, 1), (2, 2, 1)],
+        PF.Format_YV12: [(1, 1, 1), (2, 2, 1), (2, 2, 1)],
+        PF.Format_YUV422P: [(1, 1, 1), (2, 1, 1), (2, 1, 1)],
+        # Y + UV entrelaçado — o formato típico de decoder por
+        # hardware (D3D11VA no Windows, VideoToolbox no Mac)
+        PF.Format_NV12: [(1, 1, 1), (2, 2, 2)],
+        PF.Format_NV21: [(1, 1, 1), (2, 2, 2)],
+        # 10-bit (HEVC de celular): amostras de 16 bits
+        PF.Format_P010: [(1, 1, 2), (2, 2, 4)],
+        PF.Format_YUV420P10: [(1, 1, 2), (2, 2, 2), (2, 2, 2)],
+    }
+    _MOSAIC_PLANE_SPECS.update(specs)
+    return _MOSAIC_PLANE_SPECS
+
+
+def _mosaic_convert_frame_planes(frame, fit):
+    """Converte o frame para o tile da faixa SEM converter o cheio.
+
+    v1.6.4: reduz os planos YUV direto para o tamanho final da
+    faixa (426x720 no crop; tamanho do encaixe no fit), com a
+    rotação de celular aplicada nessa escala barata, e só então
+    converte YUV->RGB no tamanho pequeno. Medido: ~3 ms/frame
+    independente da fonte (1080x1920, 1440x2560, 2160x3840 e
+    rotação), contra ~12 ms (1080x1920) a ~90 ms (2160x3840) do
+    toImage() do frame inteiro + giro em resolução cheia.
+
+    Retorna QImage do conteúdo da faixa, ou None quando o formato/
+    caminho não é suportado (o chamador cai no caminho antigo).
+    """
+    if QVideoFrameFormat is None or QVideoFrame is None:
+        return None
+    try:
+        fmt_src = frame.surfaceFormat()
+        spec = _mosaic_plane_specs().get(fmt_src.pixelFormat())
+        if not spec or frame.planeCount() != len(spec):
+            return None
+        if fmt_src.isMirrored():
+            return None
+        try:
+            if str(fmt_src.scanLineDirection()).endswith("BottomToTop"):
+                return None
+        except Exception:
+            pass
+        w = int(frame.size().width())
+        h = int(frame.size().height())
+        if w < 2 or h < 2:
+            return None
+        vp = fmt_src.viewport()
+        if (vp.x() or vp.y() or vp.width() != w or vp.height() != h):
+            return None  # viewport recortado: caminho antigo decide
+        disp_w, disp_h, rot = _mosaic_display_size(frame)
+        strip_ar = MOSAIC_LANE_W / float(MOSAIC_CANVAS_H)
+        if fit == "fit":
+            scale = min(MOSAIC_LANE_W / float(disp_w),
+                        MOSAIC_CANVAS_H / float(disp_h))
+            dest_w = max(2, int(disp_w * scale) & ~1)
+            dest_h = max(2, int(disp_h * scale) & ~1)
+            crop = QRect(0, 0, disp_w, disp_h)
+        else:
+            dest_w, dest_h = MOSAIC_LANE_W, MOSAIC_CANVAS_H
+            if disp_w / float(disp_h) > strip_ar:
+                cw = max(2, int(disp_h * strip_ar))
+                crop = QRect((disp_w - cw) // 2, 0, cw, disp_h)
+            else:
+                ch = max(2, int(disp_w / strip_ar))
+                crop = QRect(0, (disp_h - ch) // 2, disp_w, ch)
+        img_fmt = {1: QImage.Format_Grayscale8,
+                   2: QImage.Format_RGB16,
+                   4: QImage.Format_RGB32}
+        if not frame.map(QVideoFrame.MapMode.ReadOnly):
+            return None
+        try:
+            small = []
+            for pl, (sx, sy, unit) in enumerate(spec):
+                pw = (w + sx - 1) // sx      # amostras do plano guardado
+                ph = (h + sy - 1) // sy
+                pdw = (disp_w + sx - 1) // sx  # amostras exibidas
+                pdh = (disp_h + sy - 1) // sy
+                tw = (dest_w + sx - 1) // sx
+                th = (dest_h + sy - 1) // sy
+                pcx = crop.x() * pdw / float(disp_w)
+                pcy = crop.y() * pdh / float(disp_h)
+                pcw = max(1.0, crop.width() * pdw / float(disp_w))
+                pch = max(1.0, crop.height() * pdh / float(disp_h))
+                kx, ky = tw / pcw, th / pch
+                if rot == 90:
+                    tr = QTransform(0, ky, -kx, 0,
+                                    (ph - 1 - pcx) * kx, -pcy * ky)
+                elif rot == 270:
+                    tr = QTransform(0, -ky, kx, 0,
+                                    -pcx * kx, (pw - 1 - pcy) * ky)
+                elif rot == 180:
+                    tr = QTransform(-kx, 0, 0, -ky,
+                                    (pw - 1 - pcx) * kx,
+                                    (ph - 1 - pcy) * ky)
+                else:
+                    tr = QTransform(kx, 0, 0, ky, -pcx * kx, -pcy * ky)
+                plane = QImage(frame.bits(pl), pw, ph,
+                               frame.bytesPerLine(pl), img_fmt[unit])
+                out = QImage(tw, th, img_fmt[unit])
+                p = QPainter(out)
+                try:
+                    p.setRenderHint(QPainter.SmoothPixmapTransform, False)
+                    p.setTransform(tr)
+                    p.drawImage(0, 0, plane)
+                finally:
+                    p.end()
+                small.append(out)
+        finally:
+            frame.unmap()
+        # HEVC 10-bit planar (YUV420P10): o toImage() do Qt NÃO
+        # converte esse formato (retorna imagem nula — o vídeo nem
+        # aparecia). Os planos já reduzidos são convertidos de
+        # 10 para 8 bits aqui e entregues como YUV420P pequeno.
+        PF = QVideoFrameFormat.PixelFormat
+        to_8bit = fmt_src.pixelFormat() == PF.Format_YUV420P10
+        dest_format = (PF.Format_YUV420P if to_8bit
+                       else fmt_src.pixelFormat())
+        fmt = QVideoFrameFormat(QSize(dest_w, dest_h), dest_format)
+        # preserva espaço/faixa de cor da fonte na conversão final
+        for setter, getter in (
+                ("setColorSpace", "colorSpace"),
+                ("setColorRange", "colorRange"),
+                ("setColorTransfer", "colorTransfer"),
+                ("setYCbCrColorSpace", "yCbCrColorSpace")):
+            try:
+                getattr(fmt, setter)(getattr(fmt_src, getter)())
+            except Exception:
+                pass
+        out_frame = QVideoFrame(fmt)
+        if not out_frame.map(QVideoFrame.MapMode.WriteOnly):
+            return None
+        try:
+            for pl, (sx, sy, unit) in enumerate(spec):
+                img = small[pl]
+                bpl = out_frame.bytesPerLine(pl)
+                mv = memoryview(out_frame.bits(pl))
+                ibpl = img.bytesPerLine()
+                raw = img.bits()
+                row = img.width() * unit
+                if to_8bit:
+                    # amostras de 10 bits (2 bytes) -> 8 bits (>>2),
+                    # já no tamanho da faixa; tabelas + OR de inteiros
+                    # grandes fazem isso em C, sem loop por pixel.
+                    if ibpl == row:
+                        packed = bytes(raw[:row * img.height()])
+                    else:
+                        packed = b"".join(
+                            bytes(raw[y * ibpl:y * ibpl + row])
+                            for y in range(img.height()))
+                    lo = packed[0::2].translate(_MOSAIC_10BIT_LO)
+                    hi = packed[1::2].translate(_MOSAIC_10BIT_HI)
+                    conv = (int.from_bytes(lo, "little")
+                            | int.from_bytes(hi, "little")
+                            ).to_bytes(len(lo), "little")
+                    row8 = img.width()
+                    if bpl == row8:
+                        mv[:len(conv)] = conv
+                    else:
+                        for y in range(img.height()):
+                            mv[y * bpl:y * bpl + row8] = \
+                                conv[y * row8:(y + 1) * row8]
+                elif ibpl == bpl:
+                    mv[:ibpl * img.height()] = raw[:ibpl * img.height()]
+                else:
+                    for y in range(img.height()):
+                        mv[y * bpl:y * bpl + row] = \
+                            raw[y * ibpl:y * ibpl + row]
+        finally:
+            out_frame.unmap()
+        img = out_frame.toImage()
+        if img is None or img.isNull():
+            return None
+        return img
+    except Exception:
+        return None
+
+
 class _MosaicEngine(QObject):
     """MOTOR dedicado do mosaico (v1.6.0; 3 espaços na v1.6.1).
 
@@ -2408,6 +2683,15 @@ class _MosaicEngine(QObject):
     - Frame aceito por faixa com teto de fps conforme o peso da
       fonte (normal ~30, >720p ~25, >1080p ~20, 4K ~15); o excesso é
       pulado ANTES de qualquer conversão.
+    - v1.6.4 (qualquer vídeo, qualquer resolução/formato): o teto é
+      por PIXELS TOTAIS (vertical de celular pesa igual ao
+      horizontal equivalente) e fica TRAVADO na inserção — definido
+      pelo primeiro frame da faixa e mantido até trocar o vídeo,
+      sem oscilar resolução/ritmo durante a reprodução. A faixa
+      exibida é sempre 426x720 (resolução estável no telão). A
+      conversão reduz os planos YUV direto para a faixa
+      (_mosaic_convert_frame_planes): nada de converter/girar o
+      frame inteiro, seja vertical, horizontal, 4K ou HEVC.
     - Buffers reutilizados: tile por faixa e canvas em rotação tripla
       (o canvas entregue à GUI nunca é o que está sendo desenhado).
     - Sem binário novo: só PySide6/Qt Multimedia, igual ao resto do
@@ -2436,8 +2720,14 @@ class _MosaicEngine(QObject):
         self.stats_convert_ms = []
         self.stats_frames_in = [0, 0]
         self.stats_frames_dropped = [0, 0]
-        self.heavy = [False, False]         # fonte >1080p (aviso discreto)
-        self.source_size = [(0, 0), (0, 0)]
+        self.stats_plane_converts = [0, 0]   # v1.6.4: caminho leve
+        self.stats_fallback_converts = [0, 0]
+        self.heavy = [False, False]         # fonte pesada (aviso discreto)
+        self.source_size = [(0, 0), (0, 0)]  # tamanho EXIBIDO da fonte
+        # v1.6.4: ajuste da faixa TRAVADO na inserção (1º frame):
+        # teto de fps estável, sem oscilar durante a reprodução.
+        self._lane_min_dt = [None, None]
+        self.lane_min_dt = [MOSAIC_FRAME_MIN_DT, MOSAIC_FRAME_MIN_DT]
         self._lane_gen = [0, 0]  # geração por faixa (anti-canvas velho)
 
     # -- lado GUI/backend (thread-safe, custo ~microssegundos) --------
@@ -2450,22 +2740,22 @@ class _MosaicEngine(QObject):
         try:
             if frame is None or not frame.isValid():
                 return False
-            try:
-                sz = frame.size()
-                sw, sh = int(sz.width()), int(sz.height())
-            except Exception:
-                sw = sh = 0
-            biggest = max(sw, sh)
-            if biggest > 2560:
-                min_dt = 0.066      # 4K: ~15 fps na faixa
-            elif biggest > 1920:
-                min_dt = 0.050      # >1080p: ~20 fps
-            elif biggest > 1280:
-                min_dt = 0.040      # >720p: ~25 fps
-            else:
-                min_dt = MOSAIC_FRAME_MIN_DT   # ~30 fps
+            # tamanho EXIBIDO (rotação de celular aplicada): o peso
+            # é o mesmo guardado ou exibido, mas o aviso mostra a
+            # resolução que o Alan reconhece (ex.: 1080x1920).
+            sw, sh, _rot = _mosaic_display_size(frame)
             now = time.time()
             with self._lock:
+                if self._lane_min_dt[i] is None and sw and sh:
+                    # ajuste definido na inserção e MANTIDO: o teto
+                    # não muda no meio da reprodução (estabilidade),
+                    # mesmo se a fonte variar de tamanho/fps.
+                    min_dt, heavy = _mosaic_frame_limits(sw, sh)
+                    self._lane_min_dt[i] = min_dt
+                    self.lane_min_dt[i] = min_dt
+                    self.heavy[i] = heavy
+                    self.source_size[i] = (sw, sh)
+                min_dt = self._lane_min_dt[i] or MOSAIC_FRAME_MIN_DT
                 if now - self._last_accept_t[i] < min_dt:
                     self.stats_frames_dropped[i] += 1
                     return False
@@ -2475,9 +2765,6 @@ class _MosaicEngine(QObject):
                 self._mailbox[i] = frame
                 self._mailbox_t[i] = now
                 self.stats_frames_in[i] += 1
-                if sw and sh:
-                    self.source_size[i] = (sw, sh)
-                    self.heavy[i] = biggest > 1920
             return True
         except Exception:
             return False
@@ -2503,6 +2790,8 @@ class _MosaicEngine(QObject):
             self._tiles[i] = None
             self.heavy[i] = False
             self.source_size[i] = (0, 0)
+            self._lane_min_dt[i] = None   # novo vídeo, novo ajuste
+            self.lane_min_dt[i] = MOSAIC_FRAME_MIN_DT
             self._last_accept_t[i] = 0.0
             self._tile_dirty[i] = True
             self._dirty = True
@@ -2547,8 +2836,42 @@ class _MosaicEngine(QObject):
             pass
 
     def _convert_lane(self, i, frame):
-        """Converte+recorta/escala o frame para o tile 426x720 da faixa."""
+        """Converte+recorta/escala o frame para o tile 426x720 da faixa.
+
+        v1.6.4: caminho leve por planos YUV primeiro (qualquer
+        resolução/orientação, ~3 ms); formato sem caminho leve cai
+        no toImage() antigo. A faixa é SEMPRE 426x720 (estável).
+        """
         t0 = time.perf_counter()
+        img = _mosaic_convert_frame_planes(frame, self._fit)
+        if img is not None and not img.isNull():
+            self.stats_plane_converts[i] += 1
+            if (self._fit != "fit" and img.width() == MOSAIC_LANE_W
+                    and img.height() == MOSAIC_CANVAS_H):
+                self._tiles[i] = img   # já é o tile pronto
+            else:
+                tile = self._tiles[i]
+                if (tile is None or tile.width() != MOSAIC_LANE_W
+                        or tile.height() != MOSAIC_CANVAS_H):
+                    tile = QImage(MOSAIC_LANE_W, MOSAIC_CANVAS_H,
+                                  QImage.Format_RGB32)
+                    self._tiles[i] = tile
+                tile.fill(QColor(8, 10, 16))
+                p = QPainter(tile)
+                try:
+                    p.setRenderHint(QPainter.SmoothPixmapTransform, False)
+                    p.drawImage(
+                        QRect((MOSAIC_LANE_W - img.width()) // 2,
+                              (MOSAIC_CANVAS_H - img.height()) // 2,
+                              img.width(), img.height()), img)
+                finally:
+                    p.end()
+            self.stats_convert_ms.append(
+                (time.perf_counter() - t0) * 1000)
+            if len(self.stats_convert_ms) > 240:
+                del self.stats_convert_ms[:120]
+            return True
+        self.stats_fallback_converts[i] += 1
         img = frame.toImage()
         if img is None or img.isNull():
             return False
@@ -2817,8 +3140,12 @@ class CaptureStage:
         self.mosaic_heavy = [False, False]  # fonte >1080p (aviso)
         self.mosaic_fit = "crop"    # crop = preencher cortando | fit = inteiro
         self.mosaic_loop = True
-        self.mosaic_volume = 80     # 0..100, só do mosaico
-        self.mosaic_muted = True    # v1.5.1: nasce MUTADO (Alan sobe o som)
+        # v1.6.4: volume/mudo INDEPENDENTE por vídeo do mosaico —
+        # cada um nasce MUTADO; subir um não desmuta o outro.
+        # (mosaic_volume/mosaic_muted antigos migram para as listas
+        # em _mosaic_normalize_state.)
+        self.mosaic_volumes = [80, 80]       # 0..100 por faixa
+        self.mosaic_muteds = [True, True]    # nasce MUTADO por faixa
         # --- v1.6.1: 3º espaço (foto/fundo + texto dinâmico) ---
         # Tile estático cacheado: base (fundo+foto) e final (+texto)
         # renderizados 1x por mudança, nunca por frame.
@@ -5520,6 +5847,9 @@ class CronometroApp(QMainWindow):
         left.addLayout(mos_top)
         self._mosaic_lbls = []
         self._mosaic_btns_play = []
+        self._mosaic_btns_mute = []
+        self._mosaic_sliders_vol = []
+        self._mosaic_lbls_vol = []
         for _i in range(MOSAIC_LANES):
             _row = QHBoxLayout()
             _row.setSpacing(4)
@@ -5548,6 +5878,43 @@ class CronometroApp(QMainWindow):
                 lambda _=False, idx=_i: self._mosaic_toggle(idx))
             _btn_clear.clicked.connect(
                 lambda _=False, idx=_i: self._mosaic_clear(idx))
+            # v1.6.4: som INDEPENDENTE de cada vídeo, debaixo dele —
+            # nasce MUTADO; subir um não desmuta o outro.
+            _vol_row = QHBoxLayout()
+            _vol_row.setSpacing(4)
+            _lbl_som = QLabel(f"Som {_i + 1}")
+            _lbl_som.setStyleSheet(
+                "color:#B0C8D8; font-size:11px; font-weight:700;")
+            _btn_mute = QPushButton("🔇")
+            _btn_mute.setCheckable(True)
+            _btn_mute.setFixedSize(36, 28)
+            _btn_mute.setChecked(True)
+            _btn_mute.setToolTip(
+                f"Som do vídeo {_i + 1} começa MUTADO — clique para "
+                "ouvir só este vídeo (ou suba o volume dele)")
+            _slider_vol = QSlider(Qt.Horizontal)
+            _slider_vol.setRange(0, 100)
+            _slider_vol.setValue(80)
+            _slider_vol.setMinimumWidth(60)
+            _slider_vol.setSizePolicy(
+                QSizePolicy.Expanding, QSizePolicy.Fixed)
+            _slider_vol.setToolTip(
+                f"Volume só do vídeo {_i + 1} "
+                "(começa mutado; suba para ouvir este vídeo)")
+            _lbl_vol = QLabel("mudo")
+            _lbl_vol.setFixedWidth(36)
+            _vol_row.addWidget(_lbl_som)
+            _vol_row.addWidget(_btn_mute)
+            _vol_row.addWidget(_slider_vol, 1)
+            _vol_row.addWidget(_lbl_vol)
+            left.addLayout(_vol_row)
+            self._mosaic_btns_mute.append(_btn_mute)
+            self._mosaic_sliders_vol.append(_slider_vol)
+            self._mosaic_lbls_vol.append(_lbl_vol)
+            _slider_vol.valueChanged.connect(
+                lambda v, idx=_i: self._mosaic_volume_changed(idx, v))
+            _btn_mute.toggled.connect(
+                lambda on, idx=_i: self._mosaic_mute_changed(idx, on))
         # --- v1.6.1: 3º espaço — foto/fundo + texto dinâmico ---
         _panel_row = QHBoxLayout()
         _panel_row.setSpacing(4)
@@ -5658,27 +6025,8 @@ class CronometroApp(QMainWindow):
         mos_opt.addWidget(self.chk_mosaic_loop)
         mos_opt.addWidget(self.combo_mosaic_fit, 1)
         left.addLayout(mos_opt)
-        mos_vol = QHBoxLayout()
-        self.btn_mosaic_mute = QPushButton("🔇")  # v1.5.1: nasce mutado
-        self.btn_mosaic_mute.setCheckable(True)
-        self.btn_mosaic_mute.setFixedSize(36, 28)
-        self.btn_mosaic_mute.setChecked(True)
-        self.btn_mosaic_mute.setToolTip(
-            "Som do mosaico começa MUTADO — clique para ouvir "
-            "(ou suba o volume)")
-        self.slider_mosaic_vol = QSlider(Qt.Horizontal)
-        self.slider_mosaic_vol.setRange(0, 100)
-        self.slider_mosaic_vol.setValue(80)
-        self.slider_mosaic_vol.setMinimumWidth(60)
-        self.slider_mosaic_vol.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.slider_mosaic_vol.setToolTip("Volume do mosaico (começa mutado; suba para ouvir)")
-        self.lbl_mosaic_vol = QLabel("mudo")
-        self.lbl_mosaic_vol.setFixedWidth(36)
-        mos_vol.addWidget(QLabel("Som mosaico"))
-        mos_vol.addWidget(self.btn_mosaic_mute)
-        mos_vol.addWidget(self.slider_mosaic_vol, 1)
-        mos_vol.addWidget(self.lbl_mosaic_vol)
-        left.addLayout(mos_vol)
+        # v1.6.4: sem volume geral — o som é por vídeo (Som 1/Som 2
+        # debaixo de cada vídeo, independentes, nascendo mutados).
         self.chk_mosaic.toggled.connect(self._mosaic_set_enabled)
         self.btn_mosaic_play_all.clicked.connect(self._mosaic_play_all)
         self.btn_mosaic_pause_all.clicked.connect(self._mosaic_pause_all)
@@ -5687,11 +6035,6 @@ class CronometroApp(QMainWindow):
                         self._mosaic_apply_loop()))
         self.combo_mosaic_fit.currentIndexChanged.connect(
             self._mosaic_fit_changed)
-        self.slider_mosaic_vol.valueChanged.connect(self._mosaic_volume_changed)
-        self.btn_mosaic_mute.toggled.connect(
-            lambda on: (setattr(self.capture, "mosaic_muted", bool(on)),
-                        self.btn_mosaic_mute.setText("🔇" if on else "🔊"),
-                        self._mosaic_apply_audio()))
 
 
         # estilo mínimo para botões não cortarem texto
@@ -10396,6 +10739,20 @@ class CronometroApp(QMainWindow):
         _fix("mosaic_errors", "")
         _fix("mosaic_playing", False)
         _fix("mosaic_heavy", False)
+        # v1.6.4: volume/mudo por faixa; estado antigo tinha um
+        # volume/mudo geral (mosaic_volume/mosaic_muted) — migra
+        # para as duas faixas, que daí em diante são independentes.
+        if not hasattr(stage, "mosaic_volumes"):
+            _v = getattr(stage, "mosaic_volume", 80)
+            stage.mosaic_volumes = [_v, _v]
+        if not hasattr(stage, "mosaic_muteds"):
+            _m = bool(getattr(stage, "mosaic_muted", True))
+            stage.mosaic_muteds = [_m, _m]
+        _fix("mosaic_volumes", 80)
+        _fix("mosaic_muteds", True)
+        stage.mosaic_volumes = [
+            max(0, min(100, int(v or 0))) for v in stage.mosaic_volumes]
+        stage.mosaic_muteds = [bool(m) for m in stage.mosaic_muteds]
         for name in ("_mosaic_players", "_mosaic_sinks", "_mosaic_audios",
                      "_mosaic_load_seq", "_mosaic_heavy_warned",
                      "_mosaic_lane_gen"):
@@ -10876,34 +11233,56 @@ class CronometroApp(QMainWindow):
         except Exception:
             pass
 
-    def _mosaic_force_muted(self):
-        """v1.5.1: áudio do mosaico nasce MUTADO (ligar/inserir vídeo).
-        Alan sobe o som manualmente no volume/botão do mosaico."""
-        self.capture.mosaic_muted = True
+    def _mosaic_force_muted(self, i=None):
+        """Áudio do mosaico nasce MUTADO por vídeo (v1.6.4).
+
+        i=None muta os dois (ligar o mosaico); i=faixa muta só
+        aquela (inserir/trocar o vídeo dela) — o outro vídeo
+        mantém o som que o Alan ajustou. Ele sobe manualmente no
+        Som 1/Som 2 debaixo de cada vídeo.
+        """
+        stage = self.capture
+        lanes = range(MOSAIC_LANES) if i is None else (i,)
+        for idx in lanes:
+            stage.mosaic_muteds[idx] = True
+            try:
+                btn = self._mosaic_btns_mute[idx]
+                btn.blockSignals(True)
+                btn.setChecked(True)
+                btn.setText("🔇")
+                btn.blockSignals(False)
+                self._mosaic_lbls_vol[idx].setText("mudo")
+            except Exception:
+                pass
+        self._mosaic_apply_audio()
+
+    def _mosaic_mute_changed(self, i, on):
+        """Botão de mudo de UM vídeo (independente do outro)."""
+        self.capture.mosaic_muteds[i] = bool(on)
         try:
-            self.btn_mosaic_mute.blockSignals(True)
-            self.btn_mosaic_mute.setChecked(True)
-            self.btn_mosaic_mute.setText("🔇")
-            self.btn_mosaic_mute.blockSignals(False)
-            self.lbl_mosaic_vol.setText("mudo")
+            self._mosaic_btns_mute[i].setText("🔇" if on else "🔊")
+            self._mosaic_lbls_vol[i].setText(
+                "mudo" if on else f"{self.capture.mosaic_volumes[i]}%")
         except Exception:
             pass
         self._mosaic_apply_audio()
 
-    def _mosaic_volume_changed(self, v):
+    def _mosaic_volume_changed(self, i, v):
+        """Volume de UM vídeo (independente do outro)."""
         v = int(v)
-        self.capture.mosaic_volume = v
-        if v > 0 and getattr(self.capture, "mosaic_muted", False):
-            # subir o volume manualmente = querer ouvir: desmuta
+        self.capture.mosaic_volumes[i] = v
+        if v > 0 and self.capture.mosaic_muteds[i]:
+            # subir o volume deste vídeo = querer ouvir ESTE: desmuta
+            # só ele (o outro continua como estava)
             try:
-                self.btn_mosaic_mute.setChecked(False)  # handler desmuta
+                self._mosaic_btns_mute[i].setChecked(False)
             except Exception:
-                self.capture.mosaic_muted = False
+                self.capture.mosaic_muteds[i] = False
         if v <= 0:
-            self._mosaic_force_muted()
+            self._mosaic_force_muted(i)
             return
         try:
-            self.lbl_mosaic_vol.setText(f"{v}%")
+            self._mosaic_lbls_vol[i].setText(f"{v}%")
         except Exception:
             pass
         self._mosaic_apply_audio()
@@ -11026,7 +11405,7 @@ class CronometroApp(QMainWindow):
         self._mosaic_heavy_warned[i] = False
         stage.mosaic_playing[i] = bool(play)
         self._mosaic_engine_set_lane(i, True)
-        self._mosaic_force_muted()  # cada vídeo inserido nasce mutado
+        self._mosaic_force_muted(i)  # este vídeo nasce mutado (só ele)
         self._mosaic_load_seq[i] += 1
         seq = self._mosaic_load_seq[i]
         self._set_pvw_status(f"Mosaico vídeo {i + 1}: carregando {Path(path).name}…")
@@ -11184,14 +11563,16 @@ class CronometroApp(QMainWindow):
         self._mosaic_refresh_ui()
 
     def _mosaic_apply_audio(self):
+        """Volume/mudo de cada vídeo, independente (v1.6.4)."""
         stage = self.capture
-        vol = max(0, min(100, int(getattr(stage, "mosaic_volume", 80) or 0))) / 100.0
-        for audio in self._mosaic_audios:
+        for i, audio in enumerate(self._mosaic_audios):
             if audio is None:
                 continue
             try:
+                vol = max(0, min(100, int(
+                    stage.mosaic_volumes[i] or 0))) / 100.0
                 audio.setVolume(vol)
-                audio.setMuted(bool(getattr(stage, "mosaic_muted", False)))
+                audio.setMuted(bool(stage.mosaic_muteds[i]))
             except Exception:
                 pass
 

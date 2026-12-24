@@ -55,7 +55,7 @@ def median(xs):
     return xs[len(xs) // 2] if xs else 0.0
 
 
-check("versão é 1.6.3", C.APP_VERSION == "1.6.3", C.APP_VERSION)
+check("versão é 1.6.4", C.APP_VERSION == "1.6.4", C.APP_VERSION)
 check("mosaico: 2 vídeos + 3º espaço (1278x720, faixa 426)",
       C.MOSAIC_LANES == 2 and C.MOSAIC_SPACES == 3
       and C.MOSAIC_CANVAS_W == 1278 and C.MOSAIC_LANE_W == 426)
@@ -83,9 +83,18 @@ check("controles: 2 vídeos + 3º espaço foto/fundo/texto",
       and "Vídeo 1" in win._mosaic_header.text()
       and hasattr(win, "edit_mosaic_panel_text")
       and hasattr(win, "btn_mosaic_panel_pick"))
-check("áudio do mosaico nasce MUTADO",
-      st.mosaic_muted is True and win.btn_mosaic_mute.isChecked()
-      and win.btn_mosaic_mute.text() == "🔇")
+check("áudio de cada vídeo nasce MUTADO (independente)",
+      st.mosaic_muteds == [True, True]
+      and len(win._mosaic_btns_mute) == 2
+      and len(win._mosaic_sliders_vol) == 2
+      and all(b.isChecked() and b.text() == "🔇"
+              for b in win._mosaic_btns_mute))
+check("limites por pixels totais (vertical = horizontal equivalente)",
+      C._mosaic_frame_limits(720, 1280) == C._mosaic_frame_limits(1280, 720)
+      and C._mosaic_frame_limits(1080, 1920) == (0.040, False)
+      and C._mosaic_frame_limits(1440, 2560) == (0.050, True)
+      and C._mosaic_frame_limits(2160, 3840) == (0.066, True)
+      and C._mosaic_frame_limits(3840, 2160) == (0.066, True))
 
 # --- migração segura: estado antigo com 3 vídeos ---
 st.mosaic_paths = ["/tmp/a.mp4", "/tmp/b.mp4", "/tmp/c.mp4"]
@@ -124,8 +133,8 @@ eng = win._mosaic_engine
 check("motor criado em thread própria (fora da GUI)",
       eng is not None and win._mosaic_thread.isRunning()
       and eng.thread() is not app.thread())
-check("mosaico ligado e mutado ao ligar",
-      st.mosaic_on is True and st.mosaic_muted is True)
+check("mosaico ligado e os dois mutados ao ligar",
+      st.mosaic_on is True and st.mosaic_muteds == [True, True])
 
 try:
     from PySide6.QtMultimedia import QVideoFrame
@@ -315,8 +324,8 @@ if len(paths) == 3:
                for f in st.mosaic_frames]))
     check("sem erro nas faixas", st.mosaic_errors == ["", ""],
           str(st.mosaic_errors))
-    check("vídeos inseridos nascem mutados (áudios reais)",
-          st.mosaic_muted is True and all(
+    check("vídeos inseridos nascem mutados (áudios reais, por faixa)",
+          st.mosaic_muteds == [True, True] and all(
               a is None or a.isMuted() for a in win._mosaic_audios))
     check("carga do mosaico é contada", win._capture_media_load() >= 2.4,
           f"load={win._capture_media_load():.1f}")
@@ -377,19 +386,156 @@ if len(paths) == 3:
     pump(150)
     check("play só da faixa 2", st.mosaic_playing == [False, True],
           str(st.mosaic_playing))
-    # volume/mudo próprios + desmutar manual + remutar ao inserir
-    win.btn_mosaic_mute.setChecked(False)
+    # v1.6.4: volume/mudo INDEPENDENTE por vídeo
+    win._mosaic_btns_mute[0].setChecked(False)
     pump(80)
-    check("desmutar manualmente funciona", st.mosaic_muted is False)
+    check("desmutar só o Vídeo 1 (Vídeo 2 continua mudo)",
+          st.mosaic_muteds == [False, True]
+          and (win._mosaic_audios[0] is None
+               or not win._mosaic_audios[0].isMuted())
+          and (win._mosaic_audios[1] is None
+               or win._mosaic_audios[1].isMuted()),
+          str(st.mosaic_muteds))
+    win._mosaic_sliders_vol[1].setValue(55)
+    pump(80)
+    check("subir volume do Vídeo 2 desmuta só ele, volume próprio",
+          st.mosaic_muteds == [False, False]
+          and st.mosaic_volumes[1] == 55
+          and st.mosaic_volumes[0] == 80,
+          f"{st.mosaic_muteds} {st.mosaic_volumes}")
     win._mosaic_load(1, paths["v720.mp4"], play=True)
     pump(150)
-    check("inserir vídeo novo volta a mutar",
-          st.mosaic_muted is True and win.btn_mosaic_mute.isChecked())
-    win.slider_mosaic_vol.setValue(55)
-    pump(80)
-    check("subir o volume desmuta (som manual do Alan)",
-          st.mosaic_muted is False and st.mosaic_volume == 55)
+    check("trocar o Vídeo 2 remuta só ele (Vídeo 1 segue com som)",
+          st.mosaic_muteds == [False, True]
+          and win._mosaic_btns_mute[1].isChecked()
+          and not win._mosaic_btns_mute[0].isChecked(),
+          str(st.mosaic_muteds))
+    win._mosaic_load(0, paths["v720.mp4"], play=True)
+    pump(150)
+    check("trocar o Vídeo 1 remuta só ele",
+          st.mosaic_muteds == [True, True], str(st.mosaic_muteds))
     win._mosaic_force_muted()
+
+    # --- v1.6.4: matriz qualquer vídeo/resolução/formato ---
+    # vertical de celular, horizontal, 4K, 60 fps, HEVC 10-bit e
+    # rotação de metadados: ajuste automático, faixa estável
+    # 426x720, conversão leve por planos, GUI responsiva.
+    import struct as _struct
+    def _gen(name, size, fps=30, codec="libx264", pix="yuv420p",
+             extra=None):
+        pth = os.path.join(tmp, name)
+        if not os.path.isfile(pth):
+            cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi",
+                   "-i", f"testsrc2=s={size}:r={fps}:d=5",
+                   "-c:v", codec, "-preset", "ultrafast",
+                   "-pix_fmt", pix]
+            if extra:
+                cmd += extra
+            subprocess.run(cmd + [pth], check=False, timeout=180)
+        return pth if os.path.isfile(pth) else None
+
+    def _rotated(name, base_pth):
+        pth = os.path.join(tmp, name)
+        if not os.path.isfile(pth) and base_pth:
+            data = bytearray(open(base_pth, "rb").read())
+            i = data.find(b"tkhd")
+            if i > 0:
+                m = (i - 4) + 48
+                data[m:m + 36] = _struct.pack(
+                    ">9i", 0, 0x10000, 0, -0x10000, 0, 0, 0, 0,
+                    0x40000000)
+                open(pth, "wb").write(data)
+        return pth if os.path.isfile(pth) else None
+
+    _matrix = [
+        ("vertical 720x1280", _gen("vert720.mp4", "720x1280"),
+         (720, 1280), 0.033, False),
+        ("vertical 1080x1920", _gen("vert1080.mp4", "1080x1920"),
+         (1080, 1920), 0.040, False),
+        ("vertical pesado 1440x2560", _gen("vert1440.mp4", "1440x2560"),
+         (1440, 2560), 0.050, True),
+        ("vertical 1080x1920 60fps",
+         _gen("vert1080_60.mp4", "1080x1920", fps=60),
+         (1080, 1920), 0.040, False),
+        ("vertical HEVC 10-bit",
+         _gen("vert_hevc.mp4", "1080x1920", codec="libx265",
+              pix="yuv420p10le", extra=["-tag:v", "hvc1"]),
+         (1080, 1920), 0.040, False),
+        ("horizontal 4K 3840x2160", _gen("h4k.mp4", "3840x2160"),
+         (3840, 2160), 0.066, True),
+        ("celular guardado deitado (rotação 90)",
+         _rotated("vert_rot90.mp4", paths["v1080.mp4"]),
+         (1080, 1920), 0.040, False),
+    ]
+    for _label, _pth, _src, _dt, _heavy in _matrix:
+        if not _pth:
+            print(f"AVISO matriz {_label}: arquivo não gerado aqui")
+            continue
+        eng.stats_convert_ms.clear()
+        _plane0 = list(eng.stats_plane_converts)
+        _tile_sizes = set()
+        for i in range(2):
+            st.mosaic_frames[i] = None
+            t0 = time.perf_counter()
+            win._mosaic_load(i, _pth, play=True,
+                             delay_ms=20 + i * 250)
+            _ins = (time.perf_counter() - t0) * 1000
+        end = time.time() + 12
+        while time.time() < end and not all(
+                f is not None for f in st.mosaic_frames):
+            pump(80)
+            for f in st.mosaic_frames:
+                if f is not None:
+                    _tile_sizes.add((f.width(), f.height()))
+        _gaps = []
+        _last = [time.perf_counter()]
+        _gt = QTimer(win)
+        _gt.setInterval(10)
+        _gt.timeout.connect(
+            lambda: (_gaps.append(
+                (time.perf_counter() - _last[0]) * 1000),
+                _last.__setitem__(0, time.perf_counter())))
+        _f0 = list(eng.stats_frames_in)
+        _gt.start()
+        _end = time.time() + 2.0
+        while time.time() < _end:
+            app.processEvents()
+            time.sleep(0.002)
+            for f in st.mosaic_frames:
+                if f is not None:
+                    _tile_sizes.add((f.width(), f.height()))
+        _gt.stop()
+        _fps = [(eng.stats_frames_in[i] - _f0[i]) / 2.0
+                for i in range(2)]
+        _gs = sorted(_gaps)
+        _p95 = _gs[int(len(_gs) * 0.95)] if _gs else 0
+        print(f"INFO matriz {_label}: fps={_fps[0]:.0f}/{_fps[1]:.0f} "
+              f"convert med={median(eng.stats_convert_ms):.2f}ms "
+              f"gui med={median(_gaps):.1f} p95={_p95:.1f} "
+              f"min_dt={eng.lane_min_dt} src={eng.source_size}",
+              flush=True)
+        check(f"matriz {_label}: tiles prontos 426x720 estáveis",
+              all(f is not None and f.width() == 426
+                  and f.height() == 720 for f in st.mosaic_frames)
+              and _tile_sizes == {(426, 720)},
+              str(_tile_sizes))
+        check(f"matriz {_label}: ajuste travado na inserção",
+              eng.lane_min_dt == [_dt, _dt]
+              and eng.source_size == [_src, _src]
+              and eng.heavy == [_heavy, _heavy],
+              f"dt={eng.lane_min_dt} src={eng.source_size} "
+              f"heavy={eng.heavy}")
+        check(f"matriz {_label}: conversão leve por planos",
+              all(eng.stats_plane_converts[i] > _plane0[i]
+                  for i in range(2))
+              and median(eng.stats_convert_ms) < 12,
+              f"med={median(eng.stats_convert_ms):.2f}ms "
+              f"planos={eng.stats_plane_converts}")
+        check(f"matriz {_label}: GUI responsiva (p95 <120ms aqui)",
+              _p95 < 120 and _fps[0] > 8 and _fps[1] > 8,
+              f"p95={_p95:.1f}ms fps={_fps[0]:.0f}/{_fps[1]:.0f}")
+        win._mosaic_pause_all()
+        pump(150)
 else:
     print("AVISO ffmpeg indisponível — vídeos reais não testados aqui")
 
