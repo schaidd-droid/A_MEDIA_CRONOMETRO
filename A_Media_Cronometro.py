@@ -12,6 +12,7 @@ A Media Presenter — Cronômetro & Relógio (standalone completo)
 from __future__ import annotations
 
 import sys
+import math
 from datetime import datetime
 import time
 import json
@@ -797,6 +798,21 @@ MOSAIC_FRAME_TIER_MAX = (0.100, True)   # acima de 4K: ~10 fps + aviso
 CAP_FRAME_MAX_W = 1600           # teto da imagem entregue à cena
 CAP_FRAME_HEAVY_MAX_W = 1280     # fonte >1080p: teto menor
 CAP_FRAME_MIN_DT = 0.033         # ~30 fps por vídeo (pula, não enfileira)
+# v1.7.0: fundos abstratos animados do Monitor C (procedurais,
+# fundo preto, atrás da escrita). 7 padrões; o ciclo visual de
+# cada um é longo (equivalente a loop de 3-4 min) e o frame é
+# gerado a ~15 fps em 960x540 só com o fundo ligado.
+BG_C_PATTERNS = (
+    ("ondas", "1 · Ondas suaves"),
+    ("particulas", "2 · Partículas / estrelas"),
+    ("grade", "3 · Grade em perspectiva"),
+    ("circulos", "4 · Círculos concêntricos"),
+    ("aurora", "5 · Aurora / faixas"),
+    ("linhas", "6 · Linhas geométricas"),
+    ("pontos", "7 · Chuva de pontos"),
+)
+BG_C_FRAME_W, BG_C_FRAME_H = 960, 540
+BG_C_DT_MS = 66                  # ~15 fps, só com o fundo ligado
 
 # Versão do app (exibida no título da janela) — v1.1.0: log de erros em
 # arquivo e configurações da janela salvas em JSON (settings.json).
@@ -884,7 +900,24 @@ CAP_FRAME_MIN_DT = 0.033         # ~30 fps por vídeo (pula, não enfileira)
 # faixa exibida é sempre 426x720 — resolução estável, sem oscilar.
 # Volume/mudo agora é INDEPENDENTE por vídeo (Som 1/Som 2 debaixo
 # de cada um, nascendo mutado; trocar um vídeo remuta só ele).
-APP_VERSION = "1.6.4"
+# v1.7.0 (Windows, pedido do Alan 28/12/2026): (1) trio Telão/
+# Desligar tela/Blackout alinhado em coluna à DIREITA em cada
+# monitor (A: em cada linha de roteamento, blackout do A
+# sincronizado; B e C: trio próprio), blackout individual de
+# verdade por monitor (reprojetar não apaga mais o blackout de
+# B/C) e barra superior servindo o Monitor A, com ABRIR/FECHAR
+# SAÍDAS para o programa inteiro. (2) Mosaico do Monitor B com
+# FILA individual por insert de vídeo (um só em loop ou vários
+# em sequência+loop), troca de posição das 3 verticais (incl.
+# foto), vertical de foto com várias fotos passando de 1 a 10 s
+# ou uma estática, e desligar qualquer vertical (2 na tela ou 1
+# em tela cheia) — motor/thread/mailbox/redução por planos/fps
+# por pixels/áudio nascendo mutado mantidos, sem travar.
+# (3) Monitor C com 7 fundos abstratos animados estilo Resolume
+# (fundo preto, discretos atrás da escrita), gerados de forma
+# PROCEDURAL no programa: equivalem a loops de 3-4 min sem
+# pesar o .exe com 7 arquivos de vídeo.
+APP_VERSION = "1.7.0"
 
 
 def _app_data_dir():
@@ -2407,6 +2440,128 @@ def clamp_layer_norm(nx, ny, scale, ar, canvas_w=CANVAS_W, canvas_h=CANVAS_H):
 
 
 
+
+def _bg_c_abstract_frame(kind, t, w=BG_C_FRAME_W, h=BG_C_FRAME_H):
+    """Frame de um fundo abstrato do Monitor C (v1.7.0).
+
+    Fundo PRETO e traços discretos/escuros de propósito: é fundo
+    para dia/data/hora/texto, não pode competir com a escrita.
+    t = segundos desde que ligou; cada padrão evolui devagar e
+    fecha o ciclo em ~210 s (loop equivalente a 3-4 min) sem
+    nenhum arquivo de vídeo/GIF embutido. Determinístico (sem
+    random por frame): partículas/pontos usam hash do índice.
+    Custo: 1 frame 960x540 a ~15 fps, só com o fundo ligado.
+    """
+    img = QImage(w, h, QImage.Format_RGB32)
+    img.fill(QColor(0, 0, 0))
+    p = QPainter(img)
+    try:
+        p.setRenderHint(QPainter.Antialiasing, True)
+        tt = float(t or 0.0)
+        ph = (tt % 210.0) / 210.0 * 2.0 * math.pi  # ciclo ~3,5 min
+        kind = str(kind or "ondas")
+        if kind == "ondas":
+            for k in range(7):
+                col = QColor(20 + k * 8, 70 + k * 12, 110 + k * 14, 90)
+                p.setPen(QPen(col, 3))
+                y0 = h * (0.18 + 0.11 * k)
+                amp = h * 0.045
+                prev = None
+                for x in range(0, w + 16, 16):
+                    y = y0 + amp * math.sin(
+                        x / w * 4.2 * math.pi + ph * 3 + k * 0.9)
+                    if prev is not None:
+                        p.drawLine(prev[0], int(prev[1]), x, int(y))
+                    prev = (x, y)
+        elif kind == "particulas":
+            for i in range(200):
+                hx = ((i * 2654435761) % 10000) / 10000.0
+                hy = ((i * 40503) % 10000) / 10000.0
+                drift = (tt * (4 + (i % 5)) + i * 37) % (h + 40)
+                x = hx * w + 14 * math.sin(ph * 2 + i)
+                y = (hy * h + drift) % (h + 20) - 10
+                r = 1 + (i % 3)
+                tw = 0.45 + 0.55 * abs(math.sin(ph * 4 + i * 1.7))
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(140, 205, 255, int(175 * tw)))
+                p.drawEllipse(int(x), int(y), r * 3, r * 3)
+        elif kind == "grade":
+            horizon = int(h * 0.42)
+            p.setPen(QPen(QColor(30, 120, 160, 130), 2))
+            for i in range(-10, 11):
+                x_bot = w / 2 + i * w * 0.16
+                p.drawLine(int(w / 2 + i * 8), horizon, int(x_bot), h)
+            off = (tt * 26) % 44
+            for j in range(12):
+                y = horizon + int(((j * 44 + off) ** 1.35) / 22)
+                if y < h:
+                    p.drawLine(0, y, w, y)
+            p.setPen(QPen(QColor(90, 60, 160, 90), 2))
+            p.drawLine(0, horizon, w, horizon)
+        elif kind == "circulos":
+            cx, cy = w // 2, h // 2
+            for k in range(9):
+                r = int(((k * 58 + tt * 14) % 520))
+                if r < 8:
+                    continue
+                a = max(0, 130 - r // 4)
+                p.setPen(QPen(QColor(40, 150, 190, a), 3))
+                p.setBrush(Qt.NoBrush)
+                p.drawEllipse(cx - r, cy - int(r * 0.62),
+                              r * 2, int(r * 1.24))
+        elif kind == "aurora":
+            for k in range(5):
+                col = QColor(20 + k * 16, 130 - k * 10, 90 + k * 26, 46)
+                p.setPen(Qt.NoPen)
+                p.setBrush(col)
+                prev_top = []
+                for x in range(0, w + 24, 24):
+                    y = h * (0.22 + 0.10 * k) + h * 0.07 * math.sin(
+                        x / w * 3.0 * math.pi + ph * 2 + k * 1.3)
+                    prev_top.append((x, y))
+                path = QPainterPath()
+                path.moveTo(prev_top[0][0], prev_top[0][1])
+                for x, y in prev_top[1:]:
+                    path.lineTo(x, y)
+                for x, y in reversed(prev_top):
+                    path.lineTo(x, y + h * 0.16)
+                path.closeSubpath()
+                p.drawPath(path)
+        elif kind == "linhas":
+            pts = []
+            for i in range(16):
+                hx = ((i * 2246822519) % 10000) / 10000.0
+                hy = ((i * 3266489917) % 10000) / 10000.0
+                x = hx * w + 30 * math.sin(ph * 2 + i * 2.1)
+                y = hy * h + 24 * math.cos(ph * 2 + i * 1.6)
+                pts.append((x, y))
+            for i, (x1, y1) in enumerate(pts):
+                for x2, y2 in pts[i + 1:]:
+                    d = math.hypot(x1 - x2, y1 - y2)
+                    if d < w * 0.30:
+                        a = int(110 * (1 - d / (w * 0.30)))
+                        p.setPen(QPen(QColor(90, 160, 230, a), 2))
+                        p.drawLine(int(x1), int(y1), int(x2), int(y2))
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(170, 220, 255, 170))
+                p.drawEllipse(int(x1) - 3, int(y1) - 3, 6, 6)
+        else:  # pontos
+            cols = max(10, w // 46)
+            for c in range(cols):
+                speed = 22 + (c * 37) % 40
+                head = (tt * speed + c * 173) % (h + 260) - 130
+                for j in range(9):
+                    y = head - j * 26
+                    if 0 <= y < h:
+                        a = max(0, 150 - j * 17)
+                        p.setPen(Qt.NoPen)
+                        p.setBrush(QColor(60, 220, 170, a))
+                        p.drawEllipse(c * 46 + 18, int(y), 7, 7)
+    finally:
+        p.end()
+    return img
+
+
 def _mosaic_frame_limits(sw, sh):
     """(intervalo mínimo, pesado) pelo PESO REAL da fonte (v1.6.4).
 
@@ -2486,8 +2641,10 @@ def _mosaic_plane_specs():
     return _MOSAIC_PLANE_SPECS
 
 
-def _mosaic_convert_frame_planes(frame, fit):
+def _mosaic_convert_frame_planes(frame, fit, lane_w=MOSAIC_LANE_W):
     """Converte o frame para o tile da faixa SEM converter o cheio.
+    lane_w = largura atual da vertical (v1.7.0: 426 com 3
+    verticais, 639 com 2, 1278 com 1 em tela cheia).
 
     v1.6.4: reduz os planos YUV direto para o tamanho final da
     faixa (426x720 no crop; tamanho do encaixe no fit), com a
@@ -2522,15 +2679,15 @@ def _mosaic_convert_frame_planes(frame, fit):
         if (vp.x() or vp.y() or vp.width() != w or vp.height() != h):
             return None  # viewport recortado: caminho antigo decide
         disp_w, disp_h, rot = _mosaic_display_size(frame)
-        strip_ar = MOSAIC_LANE_W / float(MOSAIC_CANVAS_H)
+        strip_ar = lane_w / float(MOSAIC_CANVAS_H)
         if fit == "fit":
-            scale = min(MOSAIC_LANE_W / float(disp_w),
+            scale = min(lane_w / float(disp_w),
                         MOSAIC_CANVAS_H / float(disp_h))
             dest_w = max(2, int(disp_w * scale) & ~1)
             dest_h = max(2, int(disp_h * scale) & ~1)
             crop = QRect(0, 0, disp_w, disp_h)
         else:
-            dest_w, dest_h = MOSAIC_LANE_W, MOSAIC_CANVAS_H
+            dest_w, dest_h = lane_w, MOSAIC_CANVAS_H
             if disp_w / float(disp_h) > strip_ar:
                 cw = max(2, int(disp_h * strip_ar))
                 crop = QRect((disp_w - cw) // 2, 0, cw, disp_h)
@@ -2729,6 +2886,15 @@ class _MosaicEngine(QObject):
         self._lane_min_dt = [None, None]
         self.lane_min_dt = [MOSAIC_FRAME_MIN_DT, MOSAIC_FRAME_MIN_DT]
         self._lane_gen = [0, 0]  # geração por faixa (anti-canvas velho)
+        # v1.7.0: posição/visibilidade das 3 verticais. order =
+        # espaços (0/1 vídeos, 2 foto) da esquerda p/ direita;
+        # visible desligada sai da tela e as restantes dividem o
+        # canvas (2 -> 639px cada; 1 -> 1278px tela cheia), com o
+        # frame reconvertido na largura nova (sem distorcer).
+        self._order = [0, 1, 2]
+        self._visible = [True, True, True]
+        self._space_w = [MOSAIC_LANE_W] * MOSAIC_SPACES
+        self._last_frame = [None, None]  # p/ reconverter ao mudar layout
 
     # -- lado GUI/backend (thread-safe, custo ~microssegundos) --------
     def submit_frame(self, i, frame):
@@ -2778,7 +2944,54 @@ class _MosaicEngine(QObject):
         with self._lock:
             self._fit = "fit" if str(fit).lower() == "fit" else "crop"
             self._tile_dirty = [True, True, True]
+            # reconverte o último frame já no novo encaixe (vídeo
+            # pausado também atualiza, sem esperar frame novo)
+            for i in range(MOSAIC_LANES):
+                if self._last_frame[i] is not None:
+                    self._mailbox[i] = self._last_frame[i]
             self._dirty = True
+
+    def set_layout(self, order, visible):
+        """v1.7.0: ordem + quais verticais aparecem.
+
+        Retorna a largura (px no canvas) de cada espaço. Pelo
+        menos 1 vertical sempre visível. Quem muda de largura
+        tem o tile refeito do último frame (sem distorcer e sem
+        esperar o próximo frame — pausado também atualiza).
+        """
+        try:
+            order = [int(x) for x in (order or [])]
+        except Exception:
+            order = []
+        if sorted(order) != [0, 1, 2]:
+            order = [0, 1, 2]
+        visible = [bool(v) for v in (list(visible or []) + [True] * 3)[:3]]
+        if not any(visible):
+            visible[order[0]] = True
+        shown = [sp for sp in order if visible[sp]]
+        base = MOSAIC_CANVAS_W // len(shown)
+        rest = MOSAIC_CANVAS_W - base * len(shown)
+        widths = [MOSAIC_LANE_W] * MOSAIC_SPACES
+        for k, sp in enumerate(shown):
+            widths[sp] = base + (1 if k < rest else 0)
+        with self._lock:
+            self._order = order
+            self._visible = visible
+            for i in range(MOSAIC_LANES):
+                if widths[i] != self._space_w[i]:
+                    self._tiles[i] = None
+                    if self._last_frame[i] is not None:
+                        self._mailbox[i] = self._last_frame[i]
+                    self._tile_dirty[i] = True
+            self._space_w = widths
+            self._tile_dirty = [True, True, True]
+            self._dirty = True
+        return list(widths)
+
+    def layout(self):
+        with self._lock:
+            return (list(self._order), list(self._visible),
+                    list(self._space_w))
 
     def set_lane(self, i, has_video):
         with self._lock:
@@ -2787,6 +3000,7 @@ class _MosaicEngine(QObject):
             self._lane_has_video[i] = bool(has_video)
             # troca/remoção: frame e tile do vídeo anterior não vazam
             self._mailbox[i] = None
+            self._last_frame[i] = None
             self._tiles[i] = None
             self.heavy[i] = False
             self.source_size[i] = (0, 0)
@@ -2836,24 +3050,26 @@ class _MosaicEngine(QObject):
             pass
 
     def _convert_lane(self, i, frame):
-        """Converte+recorta/escala o frame para o tile 426x720 da faixa.
+        """Converte+recorta/escala o frame para o tile da faixa
+        (largura atual da vertical: 426/639/1278 x 720).
 
         v1.6.4: caminho leve por planos YUV primeiro (qualquer
         resolução/orientação, ~3 ms); formato sem caminho leve cai
         no toImage() antigo. A faixa é SEMPRE 426x720 (estável).
         """
         t0 = time.perf_counter()
-        img = _mosaic_convert_frame_planes(frame, self._fit)
+        lane_w = self._space_w[i]
+        img = _mosaic_convert_frame_planes(frame, self._fit, lane_w)
         if img is not None and not img.isNull():
             self.stats_plane_converts[i] += 1
-            if (self._fit != "fit" and img.width() == MOSAIC_LANE_W
+            if (self._fit != "fit" and img.width() == lane_w
                     and img.height() == MOSAIC_CANVAS_H):
                 self._tiles[i] = img   # já é o tile pronto
             else:
                 tile = self._tiles[i]
-                if (tile is None or tile.width() != MOSAIC_LANE_W
+                if (tile is None or tile.width() != lane_w
                         or tile.height() != MOSAIC_CANVAS_H):
-                    tile = QImage(MOSAIC_LANE_W, MOSAIC_CANVAS_H,
+                    tile = QImage(lane_w, MOSAIC_CANVAS_H,
                                   QImage.Format_RGB32)
                     self._tiles[i] = tile
                 tile.fill(QColor(8, 10, 16))
@@ -2861,7 +3077,7 @@ class _MosaicEngine(QObject):
                 try:
                     p.setRenderHint(QPainter.SmoothPixmapTransform, False)
                     p.drawImage(
-                        QRect((MOSAIC_LANE_W - img.width()) // 2,
+                        QRect((lane_w - img.width()) // 2,
                               (MOSAIC_CANVAS_H - img.height()) // 2,
                               img.width(), img.height()), img)
                 finally:
@@ -2876,9 +3092,9 @@ class _MosaicEngine(QObject):
         if img is None or img.isNull():
             return False
         tile = self._tiles[i]
-        if (tile is None or tile.width() != MOSAIC_LANE_W
+        if (tile is None or tile.width() != lane_w
                 or tile.height() != MOSAIC_CANVAS_H):
-            tile = QImage(MOSAIC_LANE_W, MOSAIC_CANVAS_H,
+            tile = QImage(lane_w, MOSAIC_CANVAS_H,
                           QImage.Format_RGB32)
             self._tiles[i] = tile
         if self._fit == "fit":
@@ -2888,14 +3104,14 @@ class _MosaicEngine(QObject):
             p.setRenderHint(QPainter.SmoothPixmapTransform, False)
             pw, ph = max(1, img.width()), max(1, img.height())
             if self._fit == "fit":
-                scale = min(MOSAIC_LANE_W / float(pw),
+                scale = min(lane_w / float(pw),
                             MOSAIC_CANVAS_H / float(ph))
                 dw = max(1, int(pw * scale))
                 dh = max(1, int(ph * scale))
-                p.drawImage(QRect((MOSAIC_LANE_W - dw) // 2,
+                p.drawImage(QRect((lane_w - dw) // 2,
                                   (MOSAIC_CANVAS_H - dh) // 2, dw, dh), img)
             else:
-                strip_ar = MOSAIC_LANE_W / float(MOSAIC_CANVAS_H)
+                strip_ar = lane_w / float(MOSAIC_CANVAS_H)
                 src_ar = pw / float(ph)
                 if src_ar > strip_ar:
                     sw = max(1, int(ph * strip_ar))
@@ -2903,7 +3119,7 @@ class _MosaicEngine(QObject):
                 else:
                     sh = max(1, int(pw / strip_ar))
                     src = QRect(0, (ph - sh) // 2, pw, sh)
-                p.drawImage(QRect(0, 0, MOSAIC_LANE_W, MOSAIC_CANVAS_H),
+                p.drawImage(QRect(0, 0, lane_w, MOSAIC_CANVAS_H),
                             img, src)
         finally:
             p.end()
@@ -2923,6 +3139,7 @@ class _MosaicEngine(QObject):
         t0 = time.perf_counter()
         for i, frame in enumerate(frames):
             if frame is not None:
+                self._last_frame[i] = frame
                 try:
                     if self._convert_lane(i, frame):
                         self._tile_dirty[i] = True
@@ -2939,18 +3156,28 @@ class _MosaicEngine(QObject):
         p = QPainter(canvas)
         try:
             p.setRenderHint(QPainter.SmoothPixmapTransform, False)
-            for i in range(MOSAIC_SPACES):
-                dest = QRect(i * MOSAIC_LANE_W, 0,
-                             MOSAIC_LANE_W, MOSAIC_CANVAS_H)
-                tile = self._tiles[i]
+            # v1.7.0: compõe na ordem escolhida, só as verticais
+            # ligadas, cada uma na sua largura (426/639/1278)
+            with self._lock:
+                order = list(self._order)
+                visible = list(self._visible)
+                widths = list(self._space_w)
+            x = 0
+            shown = [sp for sp in order if visible[sp]]
+            for pos, sp in enumerate(shown):
+                wdt = widths[sp]
+                if pos == len(shown) - 1:
+                    wdt = MOSAIC_CANVAS_W - x  # fecha exato no canvas
+                dest = QRect(x, 0, wdt, MOSAIC_CANVAS_H)
+                tile = self._tiles[sp]
                 if tile is not None and not tile.isNull():
                     p.drawImage(dest, tile)
                 else:
                     p.fillRect(dest, QColor(8, 10, 16))
-            for i in range(1, MOSAIC_SPACES):
-                p.fillRect(QRect(i * MOSAIC_LANE_W - 1, 0, 2,
-                                 MOSAIC_CANVAS_H),
-                           QColor(0, 0, 0, 160))
+                if pos > 0:
+                    p.fillRect(QRect(x - 1, 0, 2, MOSAIC_CANVAS_H),
+                               QColor(0, 0, 0, 160))
+                x += wdt
         finally:
             p.end()
         self.stats_compose_ms.append((time.perf_counter() - t0) * 1000)
@@ -3162,6 +3389,24 @@ class CaptureStage:
         self.mosaic_panel_error = ""
         self.mosaic_panel_base_renders = 0   # medições/testes do cache
         self.mosaic_panel_text_renders = 0
+        # --- v1.7.0: fila por insert, posição e ligar/desligar ---
+        # Cada insert de vídeo tem SUA fila: 1 vídeo em loop ou
+        # vários em sequência (com loop da fila ou uma vez só).
+        self.mosaic_queues = [[], []]        # caminhos por insert
+        self.mosaic_queue_index = [0, 0]     # item atual da fila
+        self.mosaic_queue_modes = ["one", "one"]  # one|queue_loop|queue_once
+        # ordem das 3 verticais na tela (0/1 vídeos, 2 foto) e
+        # quais estão ligadas: desligar 1 deixa 2 dividindo a
+        # tela; desligar 2 deixa 1 em tela cheia.
+        self.mosaic_order = [0, 1, 2]
+        self.mosaic_visible = [True, True, True]
+        self.mosaic_space_w = [MOSAIC_LANE_W] * MOSAIC_SPACES
+        # vertical de foto: várias fotos passando (1-10 s) ou 1
+        # estática; texto/fundo continuam por cima/atrás.
+        self.mosaic_panel_paths = []         # fotos da sequência
+        self.mosaic_panel_index = 0
+        self.mosaic_panel_interval = 5       # segundos (1..10)
+        self.mosaic_panel_playing = True     # passa sozinha se >1
         # fila de vídeo sobre
         self.vid_queue = []
         self.vid_queue_index = 0
@@ -4552,6 +4797,14 @@ class CronometroApp(QMainWindow):
         # imagem de fundo opcional do Painel C
         self.bg_image_c_path = None
         self.bg_image_c = None  # QImage
+        # v1.7.0: fundo abstrato animado do Monitor C (procedural,
+        # fundo preto, atrás da escrita; desligado = custo zero)
+        self.bg_c_anim_on = False
+        self.bg_c_anim_kind = BG_C_PATTERNS[0][0]
+        self.bg_c_anim_intensity = 55    # 10..100 (discrição)
+        self._bg_c_anim_frame = None     # QImage 960x540 cacheado
+        self._bg_c_anim_t0 = 0.0
+        self._bg_c_anim_timer = None     # criado no _build_ui/_wire
         self.outputs = {}
         self.weekday_outputs = {}
         # v1.6.3: telas desligadas individualmente pelo botão amarelo/
@@ -4560,6 +4813,7 @@ class CronometroApp(QMainWindow):
                             "cap": False, "weekday": False}
         self._screen_off_btns = {}
         self.weekday_blackout = False
+        self._cap_blackout = False  # blackout individual do B
         self.weekday_color = "#FFCC66"
         self.weekday_font_size = 120
         self.weekday_font_family = "Segoe UI"
@@ -4632,6 +4886,14 @@ class CronometroApp(QMainWindow):
         self._mosaic_repaint_timer.setSingleShot(True)
         self._mosaic_repaint_timer.setInterval(MOSAIC_REPAINT_DT_MS)
         self._mosaic_repaint_timer.timeout.connect(self._mosaic_do_repaint)
+        # v1.7.0: sequência de fotos da vertical 3 (1-10 s/foto);
+        # só anda com mosaico ligado, vertical visível e >1 foto
+        self._mosaic_panel_timer = QTimer(self)
+        self._mosaic_panel_timer.setInterval(1000)
+        self._mosaic_panel_timer.timeout.connect(
+            self._mosaic_panel_slideshow_tick)
+        self._mosaic_panel_timer.start()
+        self._mosaic_panel_cache = {}    # path -> QImage reduzida
         # posição/fonte/cor só do overlay sobre a captura (não mexe no telão crono)
         self.pos_crono_cap = (0.50, 0.42)
         self.pos_clock_cap = (0.50, 0.68)
@@ -4674,6 +4936,10 @@ class CronometroApp(QMainWindow):
         except Exception:
             pass
         self._wire()
+        try:
+            self._mosaic_refresh_ui()  # rótulos de posição/fila
+        except Exception:
+            pass
         self.atualizar_texto_cronometro()
         try:
             self._weekday_compose()
@@ -5269,6 +5535,17 @@ class CronometroApp(QMainWindow):
             "mostra o QR code e o endereço para abrir na mesma rede Wi-Fi"
         )
         self.btn_studio_blackout.setCheckable(True)
+        # v1.7.0: barra superior serve o MONITOR A (cronômetro);
+        # ABRIR/FECHAR SAÍDAS valem para o programa inteiro.
+        self.btn_studio_start.setToolTip("Iniciar o cronômetro (Monitor A)")
+        self.btn_studio_pause.setToolTip("Pausar o cronômetro (Monitor A)")
+        self.btn_studio_reset.setToolTip("Zerar o cronômetro (Monitor A)")
+        self.btn_studio_blackout.setToolTip(
+            "Blackout só do Monitor A (cronômetro/relógio) — "
+            "B e C têm o blackout próprio deles")
+        self.btn_studio_close_outputs.setToolTip(
+            "Fecha TODAS as saídas do programa (A, B e C); "
+            "o painel continua aberto e operável")
         for b in (self.btn_studio_start, self.btn_studio_pause, self.btn_studio_reset,
                   self.btn_studio_blackout, self.btn_studio_open_outputs,
                   self.btn_studio_close_outputs, self.btn_studio_remote):
@@ -5567,6 +5844,16 @@ class CronometroApp(QMainWindow):
         self.combo_both_mon = QComboBox()
         self._refill_monitors()
 
+        # v1.7.0: trio Telão/Desligar tela/Blackout alinhado em
+        # coluna à DIREITA em cada linha/monitor, mesmo tamanho.
+        # O blackout é do MONITOR A (os 3 botões, um por linha de
+        # roteamento, são o mesmo blackout sincronizado).
+        self.btn_blackout_crono = self._make_blackout_btn(
+            "Blackout do Monitor A (cronômetro/relógio)")
+        self.btn_blackout_clock = self._make_blackout_btn(
+            "Blackout do Monitor A (cronômetro/relógio)")
+        self.btn_blackout = self._make_blackout_btn(
+            "Blackout do Monitor A (cronômetro/relógio)")
         row_c = QHBoxLayout()
         row_c.addWidget(QLabel("Só cronômetro →"))
         row_c.addWidget(self.combo_crono_mon, 1)
@@ -5574,7 +5861,8 @@ class CronometroApp(QMainWindow):
         self.btn_off_crono = self._make_screen_off_btn(
             "crono", "tela só do cronômetro")
         row_c.addLayout(self._telao_btn_column(
-            self.btn_proj_crono, self.btn_off_crono))
+            self.btn_proj_crono, self.btn_off_crono,
+            self.btn_blackout_crono))
         route_box.addLayout(row_c)
 
         row_k = QHBoxLayout()
@@ -5584,7 +5872,8 @@ class CronometroApp(QMainWindow):
         self.btn_off_clock = self._make_screen_off_btn(
             "clock", "tela só do relógio")
         row_k.addLayout(self._telao_btn_column(
-            self.btn_proj_clock, self.btn_off_clock))
+            self.btn_proj_clock, self.btn_off_clock,
+            self.btn_blackout_clock))
         route_box.addLayout(row_k)
 
         row_b = QHBoxLayout()
@@ -5601,25 +5890,21 @@ class CronometroApp(QMainWindow):
         self.btn_off_both = self._make_screen_off_btn(
             "both", "tela do cronômetro + relógio juntos")
         row_b.addLayout(self._telao_btn_column(
-            self.btn_proj_both, self.btn_off_both))
+            self.btn_proj_both, self.btn_off_both, self.btn_blackout))
         route_box.addLayout(row_b)
 
         act = QHBoxLayout()
         self.btn_refresh_mon = QPushButton("Atualizar monitores")
-        self.btn_blackout = QPushButton("Blackout")
-        self.btn_blackout.setCheckable(True)
-        self.btn_blackout.setToolTip("Escurece projeção do cronômetro/relógio")
         self.btn_close = QPushButton("Fechar saídas")
+        self.btn_close.setToolTip(
+            "Fecha TODAS as saídas do programa (A, B e C)")
         self.btn_center = QPushButton("Centralizar PVW")
         self.btn_center.setToolTip("Centraliza textos no PVW (cronômetro / aviso / relógio)")
-        # v1.3.1 (responsivo): 2 linhas de 2 botões — numa só linha a fileira
-        # tinha ~450 px e cortava o painel de controles em janelas estreitas.
-        act.addWidget(self.btn_refresh_mon)
-        act.addWidget(self.btn_blackout)
+        act.addWidget(self.btn_refresh_mon, 1)
+        act.addWidget(self.btn_center, 1)
         route_box.addLayout(act)
         act2 = QHBoxLayout()
-        act2.addWidget(self.btn_close)
-        act2.addWidget(self.btn_center)
+        act2.addWidget(self.btn_close, 1)
         route_box.addLayout(act2)
         left.insertWidget(1, _route_host)  # topo dos controles, após o logo
         # Setup estilo vMix — salva/carrega cena completa com mídias
@@ -5850,6 +6135,10 @@ class CronometroApp(QMainWindow):
         self._mosaic_btns_mute = []
         self._mosaic_sliders_vol = []
         self._mosaic_lbls_vol = []
+        # v1.7.0: fila/posição/ligar-desligar por vertical
+        self._mosaic_combos_mode = []
+        self._mosaic_chks_visible = []   # 3 verticais (0,1,2)
+        self._mosaic_lbls_pos = []
         for _i in range(MOSAIC_LANES):
             _row = QHBoxLayout()
             _row.setSpacing(4)
@@ -5915,6 +6204,52 @@ class CronometroApp(QMainWindow):
                 lambda v, idx=_i: self._mosaic_volume_changed(idx, v))
             _btn_mute.toggled.connect(
                 lambda on, idx=_i: self._mosaic_mute_changed(idx, on))
+            # v1.7.0: FILA individual deste insert — um só em loop
+            # ou vários em sequência (+loop da fila ou uma vez)
+            _q_row = QHBoxLayout()
+            _q_row.setSpacing(4)
+            _btn_q_add = QPushButton("＋ Fila")
+            _btn_q_add.setToolTip(
+                f"Adicionar vários vídeos à fila do insert {_i + 1} "
+                "(tocam em sequência, só nesta vertical)")
+            _combo_mode = QComboBox()
+            _combo_mode.setToolTip(
+                f"Modo do insert {_i + 1}: um só em loop, fila em "
+                "sequência com loop, ou fila uma vez só")
+            _combo_mode.addItem("Um só (loop)", "one")
+            _combo_mode.addItem("Fila + loop", "queue_loop")
+            _combo_mode.addItem("Fila 1x", "queue_once")
+            _combo_mode.setMinimumWidth(0)
+            _combo_mode.setSizePolicy(
+                QSizePolicy.Expanding, QSizePolicy.Fixed)
+            _btn_q_prev = QPushButton("⏮")
+            _btn_q_prev.setFixedWidth(36)
+            _btn_q_prev.setToolTip(f"Vídeo anterior da fila {_i + 1}")
+            _btn_q_next = QPushButton("⏭")
+            _btn_q_next.setFixedWidth(36)
+            _btn_q_next.setToolTip(f"Próximo vídeo da fila {_i + 1}")
+            _btn_q_clear = QPushButton("✕ fila")
+            _btn_q_clear.setToolTip(
+                f"Limpar a fila do insert {_i + 1} "
+                "(mantém o vídeo atual)")
+            _q_row.addWidget(_btn_q_add)
+            _q_row.addWidget(_combo_mode, 1)
+            _q_row.addWidget(_btn_q_prev)
+            _q_row.addWidget(_btn_q_next)
+            _q_row.addWidget(_btn_q_clear)
+            left.addLayout(_q_row)
+            self._mosaic_combos_mode.append(_combo_mode)
+            _btn_q_add.clicked.connect(
+                lambda _=False, idx=_i: self._mosaic_queue_add(idx))
+            _combo_mode.currentIndexChanged.connect(
+                lambda _x, idx=_i: self._mosaic_queue_mode_changed(idx))
+            _btn_q_prev.clicked.connect(
+                lambda _=False, idx=_i: self._mosaic_queue_step(idx, -1))
+            _btn_q_next.clicked.connect(
+                lambda _=False, idx=_i: self._mosaic_queue_step(idx, 1))
+            _btn_q_clear.clicked.connect(
+                lambda _=False, idx=_i: self._mosaic_queue_clear(idx))
+            left.addLayout(self._mosaic_space_setup_row(_i))
         # --- v1.6.1: 3º espaço — foto/fundo + texto dinâmico ---
         _panel_row = QHBoxLayout()
         _panel_row.setSpacing(4)
@@ -5964,6 +6299,46 @@ class CronometroApp(QMainWindow):
         _panel_opt.addWidget(self.combo_mosaic_panel_fit, 1)
         _panel_opt.addWidget(self.combo_mosaic_panel_align, 1)
         left.addLayout(_panel_opt)
+        # v1.7.0: várias fotos passando (1-10 s) ou uma estática
+        _seq_row = QHBoxLayout()
+        _seq_row.setSpacing(4)
+        self.btn_mosaic_panel_pick_multi = QPushButton("Fotos… sequência")
+        self.btn_mosaic_panel_pick_multi.setToolTip(
+            "Escolher VÁRIAS fotos para a vertical 3 passar em "
+            "sequência (uma só = foto estática)")
+        self.spin_mosaic_panel_interval = QSpinBox()
+        self.spin_mosaic_panel_interval.setRange(1, 10)
+        self.spin_mosaic_panel_interval.setValue(5)
+        self.spin_mosaic_panel_interval.setSuffix(" s/foto")
+        self.spin_mosaic_panel_interval.setToolTip(
+            "Tempo de cada foto da sequência (1 a 10 segundos)")
+        self.btn_mosaic_panel_seq_play = QPushButton("⏸")
+        self.btn_mosaic_panel_seq_play.setFixedWidth(36)
+        self.btn_mosaic_panel_seq_play.setToolTip(
+            "Pausar/retomar a passagem automática das fotos")
+        self.btn_mosaic_panel_prev = QPushButton("⏮")
+        self.btn_mosaic_panel_prev.setFixedWidth(36)
+        self.btn_mosaic_panel_prev.setToolTip("Foto anterior")
+        self.btn_mosaic_panel_next = QPushButton("⏭")
+        self.btn_mosaic_panel_next.setFixedWidth(36)
+        self.btn_mosaic_panel_next.setToolTip("Próxima foto")
+        _seq_row.addWidget(self.btn_mosaic_panel_pick_multi, 1)
+        _seq_row.addWidget(self.spin_mosaic_panel_interval)
+        _seq_row.addWidget(self.btn_mosaic_panel_seq_play)
+        _seq_row.addWidget(self.btn_mosaic_panel_prev)
+        _seq_row.addWidget(self.btn_mosaic_panel_next)
+        left.addLayout(_seq_row)
+        left.addLayout(self._mosaic_space_setup_row(2))
+        self.btn_mosaic_panel_pick_multi.clicked.connect(
+            self._mosaic_panel_pick_multi)
+        self.spin_mosaic_panel_interval.valueChanged.connect(
+            self._mosaic_panel_interval_changed)
+        self.btn_mosaic_panel_seq_play.clicked.connect(
+            self._mosaic_panel_seq_toggle)
+        self.btn_mosaic_panel_prev.clicked.connect(
+            lambda: self._mosaic_panel_step(-1))
+        self.btn_mosaic_panel_next.clicked.connect(
+            lambda: self._mosaic_panel_step(1))
         self.edit_mosaic_panel_text = QTextEdit()
         self.edit_mosaic_panel_text.setPlaceholderText(
             "Texto do 3º espaço — escreva e muda na hora no telão…")
@@ -6010,9 +6385,9 @@ class CronometroApp(QMainWindow):
         self.btn_mosaic_panel_font_plus.clicked.connect(
             lambda: self._mosaic_panel_font_delta(4))
         mos_opt = QHBoxLayout()
-        self.chk_mosaic_loop = QCheckBox("Loop")
+        self.chk_mosaic_loop = QCheckBox("Loop (um só)")
         self.chk_mosaic_loop.setChecked(True)
-        self.chk_mosaic_loop.setToolTip("Os vídeos do mosaico repetem ao terminar")
+        self.chk_mosaic_loop.setToolTip("No modo Um só, o vídeo repete ao terminar (a fila tem o loop próprio dela)")
         self.combo_mosaic_fit = QComboBox()
         self.combo_mosaic_fit.setToolTip(
             "Encaixe na faixa vertical:\n"
@@ -6571,9 +6946,8 @@ class CronometroApp(QMainWindow):
         self.btn_proj_cap = QPushButton("→ Telão")
         self.btn_proj_cap.setMinimumHeight(30)
         self.btn_proj_cap.setMinimumWidth(90)
-        self.btn_cap_blackout = QPushButton("Blackout")
-        self.btn_cap_blackout.setCheckable(True)
-        self.btn_cap_blackout.setMinimumHeight(30)
+        self.btn_cap_blackout = self._make_blackout_btn(
+            "Blackout só do Monitor B (captura/mosaico)")
         self.btn_close_cap = QPushButton("Fechar")
         self.btn_close_cap.setMinimumHeight(30)
         self.btn_close_cap.setMinimumWidth(70)
@@ -6592,14 +6966,15 @@ class CronometroApp(QMainWindow):
         # só a tela da captura (amarelo claro -> vermelho acionado)
         self.btn_off_cap = self._make_screen_off_btn(
             "cap", "tela da captura (Monitor B)")
+        # v1.7.0: trio do Monitor B alinhado à direita (mesmo
+        # tamanho/coluna dos outros monitores); Fechar à esquerda
         pr2 = QHBoxLayout()
-        for b in (self.btn_proj_cap, self.btn_cap_blackout, self.btn_close_cap):
-            b.setMinimumWidth(0)
-            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        pr2.addLayout(self._telao_btn_column(
-            self.btn_proj_cap, self.btn_off_cap, expand=True), 1)
-        pr2.addWidget(self.btn_cap_blackout, 1, Qt.AlignTop)
+        self.btn_close_cap.setMinimumWidth(0)
+        self.btn_close_cap.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Fixed)
         pr2.addWidget(self.btn_close_cap, 1, Qt.AlignTop)
+        pr2.addLayout(self._telao_btn_column(
+            self.btn_proj_cap, self.btn_off_cap, self.btn_cap_blackout))
         right.addLayout(pr2)
 
         # Play/pause discreto do cronômetro SÓ da captura
@@ -6773,8 +7148,11 @@ class CronometroApp(QMainWindow):
         self.btn_proj_weekday = QPushButton("→ Telão")
         self.btn_off_weekday = self._make_screen_off_btn(
             "weekday", "tela do dia/data/hora (Monitor C)")
+        self.btn_weekday_blackout = self._make_blackout_btn(
+            "Blackout só do Monitor C (dia/data/hora)")
         wd_row.addLayout(self._telao_btn_column(
-            self.btn_proj_weekday, self.btn_off_weekday))
+            self.btn_proj_weekday, self.btn_off_weekday,
+            self.btn_weekday_blackout))
         left.addLayout(wd_row)
         wd_cfg = QGridLayout()
         self.spin_weekday_size = QSpinBox()
@@ -6795,9 +7173,6 @@ class CronometroApp(QMainWindow):
         self.chk_weekday_bold.setChecked(True)
         self.chk_weekday_italic = QCheckBox("Itálico")
         self.btn_weekday_close = QPushButton("Fechar")
-        self.btn_weekday_blackout = QPushButton("Blackout")
-        self.btn_weekday_blackout.setCheckable(True)
-        self.btn_weekday_blackout.setToolTip("Escurece só a projeção do dia/data/hora")
         wd_cfg.addWidget(QLabel("Tamanho dia"), 0, 0)
         wd_cfg.addWidget(self.spin_weekday_size, 0, 1)
         wd_cfg.addWidget(self.btn_weekday_color, 0, 2)
@@ -6916,8 +7291,7 @@ class CronometroApp(QMainWindow):
         wd_cfg.addWidget(self.spin_weekday_time_size, 5, 2, 1, 2)
         wd_cfg.addWidget(QLabel("Formato data"), 6, 0)
         wd_cfg.addWidget(self.combo_date_fmt, 6, 1, 1, 3)
-        wd_cfg.addWidget(self.btn_weekday_blackout, 7, 0, 1, 2)
-        wd_cfg.addWidget(self.btn_weekday_close, 7, 2, 1, 2)
+        wd_cfg.addWidget(self.btn_weekday_close, 7, 0, 1, 4)
         left.addLayout(wd_cfg)
 
         # ---- Texto livre no Painel C (igual ao texto da captura do Painel B) ----
@@ -6989,6 +7363,58 @@ class CronometroApp(QMainWindow):
         wd_txt_lay.addLayout(wt_row2)
         left.addWidget(wd_txt_box)
 
+        # v1.7.0: fundos abstratos animados do Monitor C (estilo
+        # Resolume, fundo preto, atrás da escrita, procedurais)
+        bgc_box = QFrame()
+        bgc_box.setObjectName("bgCAnimBox")
+        bgc_box.setStyleSheet(
+            "QFrame#bgCAnimBox{background:#0A1018; border:1px solid #2A4A68;"
+            " border-radius:8px;}")
+        bgc_lay = QVBoxLayout(bgc_box)
+        bgc_lay.setContentsMargins(8, 6, 8, 6)
+        bgc_lay.setSpacing(4)
+        bgc_top = QHBoxLayout()
+        self.chk_bg_c_anim = QCheckBox("Fundo animado abstrato (Monitor C)")
+        self.chk_bg_c_anim.setToolTip(
+            "7 fundos animados estilo Resolume, fundo preto e "
+            "discretos, atrás do dia/data/hora/texto.\n"
+            "Gerados no programa (loop longo, sem pesar): "
+            "desligado, custo zero.")
+        self.chk_bg_c_anim.setStyleSheet("color:#9AD0FF; font-weight:800;")
+        bgc_top.addWidget(self.chk_bg_c_anim, 1)
+        bgc_lay.addLayout(bgc_top)
+        bgc_row = QHBoxLayout()
+        bgc_row.setSpacing(4)
+        self.combo_bg_c_anim = QComboBox()
+        for _code, _label in BG_C_PATTERNS:
+            self.combo_bg_c_anim.addItem(_label, _code)
+        self.combo_bg_c_anim.setMinimumWidth(0)
+        self.combo_bg_c_anim.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.combo_bg_c_anim.setToolTip("Escolher o fundo animado")
+        bgc_row.addWidget(self.combo_bg_c_anim, 1)
+        bgc_lay.addLayout(bgc_row)
+        bgc_int = QHBoxLayout()
+        bgc_int.setSpacing(4)
+        bgc_int.addWidget(QLabel("Discrição"))
+        self.slider_bg_c_anim = QSlider(Qt.Horizontal)
+        self.slider_bg_c_anim.setRange(10, 100)
+        self.slider_bg_c_anim.setValue(55)
+        self.slider_bg_c_anim.setToolTip(
+            "Intensidade do fundo animado — menor = mais discreto, "
+            "para não atrapalhar a escrita")
+        self.lbl_bg_c_anim = QLabel("55%")
+        self.lbl_bg_c_anim.setFixedWidth(36)
+        bgc_int.addWidget(self.slider_bg_c_anim, 1)
+        bgc_int.addWidget(self.lbl_bg_c_anim)
+        bgc_lay.addLayout(bgc_int)
+        left.addWidget(bgc_box)
+        self.chk_bg_c_anim.toggled.connect(self._bg_c_anim_set_on)
+        self.combo_bg_c_anim.currentIndexChanged.connect(
+            self._bg_c_anim_kind_changed)
+        self.slider_bg_c_anim.valueChanged.connect(
+            self._bg_c_anim_intensity_changed)
+
         # v1.4.0: respiro dinâmico no fim dos controles — altura calculada
         # p/ a última seção (Monitor C) conseguir alinhar no topo ao clicar
         # no PVW C; sem ele a scrollbar acabava antes e a seção ficava embaixo.
@@ -7022,9 +7448,9 @@ class CronometroApp(QMainWindow):
             self._setup_pvw_click_navigation()
         except Exception as e:
             print("[pvw nav]", e)
-        # O controle de blackout original é criado durante a montagem da coluna esquerda.
-        self.btn_studio_blackout.toggled.connect(self.btn_blackout.setChecked)
-        self.btn_blackout.toggled.connect(self.btn_studio_blackout.setChecked)
+        # v1.7.0: BLACKOUT da barra superior = blackout do
+        # Monitor A; toggle_blackout sincroniza todos os botões.
+        self.btn_studio_blackout.toggled.connect(self.toggle_blackout)
 
         # v1.3.1: no Mac o mínimo é 640 px de largura para o 50% caber
         # em telas menores (ex.: 1280 px → janela de 640 px).
@@ -7530,7 +7956,9 @@ class CronometroApp(QMainWindow):
             self.combo_output_fill.currentIndexChanged.connect(self._on_output_fill_changed)
         except Exception:
             pass
-        self.btn_blackout.toggled.connect(self.toggle_blackout)
+        for _bb in (self.btn_blackout, self.btn_blackout_crono,
+                    self.btn_blackout_clock):
+            _bb.toggled.connect(self.toggle_blackout)
         self.btn_close.clicked.connect(self.close_all_outputs)
         for cb in (
             getattr(self, "combo_crono_mon", None),
@@ -8514,20 +8942,58 @@ class CronometroApp(QMainWindow):
             lambda _checked=False, k=key: self.toggle_screen_off(k))
         return btn
 
-    def _telao_btn_column(self, proj_btn, off_btn, expand=False):
-        """Coluna "→ Telão" com o botão de desligar logo debaixo."""
+    # v1.7.0: largura única da coluna do trio (Telão/Desligar/
+    # Blackout) — igual em todos os monitores, alinhada à direita
+    _TRIO_BTN_W = 152
+
+    def _make_blackout_btn(self, tooltip):
+        """Botão Blackout de UM monitor (individual, v1.7.0)."""
+        btn = QPushButton("Blackout")
+        btn.setCheckable(True)
+        btn.setMinimumHeight(30)
+        btn.setToolTip(tooltip + "\nAcionar de novo mostra a tela.")
+        return btn
+
+    def _telao_btn_column(self, proj_btn, off_btn, blackout_btn=None,
+                          expand=False):
+        """Coluna à direita: → Telão / Desligar tela / Blackout.
+
+        v1.7.0: os três alinhados em coluna, mesmo tamanho e
+        formato em todos os monitores (152px de largura).
+        """
         col = QVBoxLayout()
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(3)
-        if expand:
-            proj_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            off_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        else:
-            proj_btn.setMinimumWidth(136)
-            off_btn.setMinimumWidth(136)
-        col.addWidget(proj_btn)
-        col.addWidget(off_btn)
+        btns = [proj_btn, off_btn]
+        if blackout_btn is not None:
+            btns.append(blackout_btn)
+        for b in btns:
+            b.setFixedWidth(self._TRIO_BTN_W)
+            b.setMinimumHeight(30)
+            b.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        for b in btns:
+            col.addWidget(b)
         return col
+
+    def _blackout_btns_a(self):
+        """Os botões de blackout do Monitor A (sincronizados)."""
+        return [b for b in (getattr(self, "btn_blackout_crono", None),
+                            getattr(self, "btn_blackout_clock", None),
+                            getattr(self, "btn_blackout", None),
+                            getattr(self, "btn_studio_blackout", None))
+                if b is not None]
+
+    def _sync_blackout_btns(self, btns, on, main_text=True):
+        for b in btns:
+            try:
+                b.blockSignals(True)
+                b.setChecked(bool(on))
+                if main_text and b is not getattr(
+                        self, "btn_studio_blackout", None):
+                    b.setText("Mostrar" if on else "Blackout")
+                b.blockSignals(False)
+            except Exception:
+                pass
 
     def _set_screen_off_state(self, key, off):
         """Atualiza estado + cor/texto do botão, sem disparar clique.
@@ -8829,13 +9295,14 @@ class CronometroApp(QMainWindow):
                 pass
 
     def toggle_blackout(self, on):
+        """Blackout INDIVIDUAL do Monitor A (não mexe em B/C)."""
         self._blackout = bool(on)
         for w in self.outputs.values():
             try:
                 w.set_blackout(self._blackout)
             except Exception:
                 pass
-        self.btn_blackout.setText("Mostrar" if on else "Blackout")
+        self._sync_blackout_btns(self._blackout_btns_a(), on)
 
     def _moderator_screen_index(self):
         """Índice do monitor onde está a mesa de controle (moderador)."""
@@ -8914,6 +9381,79 @@ class CronometroApp(QMainWindow):
 
 
 
+
+    # ----- v1.7.0: fundo abstrato animado do Monitor C -----
+    def _bg_c_anim_ensure_timer(self):
+        if getattr(self, "_bg_c_anim_timer", None) is None:
+            timer = QTimer(self)
+            timer.setInterval(BG_C_DT_MS)  # ~15 fps
+            timer.timeout.connect(self._bg_c_anim_tick)
+            self._bg_c_anim_timer = timer
+        return self._bg_c_anim_timer
+
+    def _bg_c_anim_set_on(self, on):
+        self.bg_c_anim_on = bool(on)
+        timer = self._bg_c_anim_ensure_timer()
+        if self.bg_c_anim_on:
+            self._bg_c_anim_t0 = time.time()
+            self._bg_c_anim_frame = None
+            timer.start()
+            label = dict(BG_C_PATTERNS).get(self.bg_c_anim_kind, "")
+            self._set_pvw_status(
+                f"Monitor C: fundo animado ligado ({label})")
+        else:
+            timer.stop()
+            self._bg_c_anim_frame = None
+            self._set_pvw_status("Monitor C: fundo animado desligado")
+        self._bg_c_anim_repaint()
+
+    def _bg_c_anim_kind_changed(self, *_):
+        try:
+            kind = self.combo_bg_c_anim.currentData()
+        except Exception:
+            kind = None
+        if kind:
+            self.bg_c_anim_kind = str(kind)
+            self._bg_c_anim_t0 = time.time()
+            self._bg_c_anim_frame = None
+            if self.bg_c_anim_on:
+                self._bg_c_anim_repaint()
+
+    def _bg_c_anim_intensity_changed(self, v):
+        self.bg_c_anim_intensity = max(10, min(100, int(v)))
+        try:
+            self.lbl_bg_c_anim.setText(f"{self.bg_c_anim_intensity}%")
+        except Exception:
+            pass
+        if self.bg_c_anim_on:
+            self._bg_c_anim_repaint()
+
+    def _bg_c_anim_current_frame(self):
+        """Frame atual do fundo (gera 1x por ciclo do timer)."""
+        if self._bg_c_anim_frame is None:
+            t = max(0.0, time.time() - float(
+                getattr(self, "_bg_c_anim_t0", 0.0) or time.time()))
+            self._bg_c_anim_frame = _bg_c_abstract_frame(
+                self.bg_c_anim_kind, t)
+        return self._bg_c_anim_frame
+
+    def _bg_c_anim_tick(self):
+        if not self.bg_c_anim_on:
+            return
+        self._bg_c_anim_frame = None  # próximo paint gera o novo
+        self._bg_c_anim_repaint()
+
+    def _bg_c_anim_repaint(self):
+        try:
+            self.preview_compose.update()
+        except Exception:
+            pass
+        for w in list(getattr(self, "weekday_outputs", {}).values()):
+            try:
+                w.update()
+            except Exception:
+                pass
+
     def paint_weekday_scene(self, painter, w, h):
         """Dia / data / hora / texto livre em 1920×1080 — cada um com posição própria até as bordas."""
         try:
@@ -8949,6 +9489,23 @@ class CronometroApp(QMainWindow):
                     painter.drawImage(QRect(ox, oy, dw, dh), img_c)
         except Exception:
             pass
+        # v1.7.0: fundo abstrato animado (preto, discreto) atrás
+        # da escrita — por cima das cores/imagem, atrás dos textos
+        if getattr(self, "bg_c_anim_on", False):
+            try:
+                frame = self._bg_c_anim_current_frame()
+                if frame is not None and not frame.isNull():
+                    painter.fillRect(0, 0, w, h, QColor(0, 0, 0))
+                    painter.save()
+                    painter.setOpacity(max(0.10, min(1.0, int(
+                        getattr(self, "bg_c_anim_intensity", 55) or 55)
+                        / 100.0)))
+                    painter.setRenderHint(
+                        QPainter.SmoothPixmapTransform, False)
+                    painter.drawImage(QRect(0, 0, w, h), frame)
+                    painter.restore()
+            except Exception:
+                pass
         margin = 0  # permite extremidades
         family = getattr(self, "weekday_font_family", "Segoe UI")
         bold = bool(getattr(self, "weekday_bold", True))
@@ -10788,6 +11345,72 @@ class CronometroApp(QMainWindow):
         if stage.mosaic_panel_fit not in ("crop", "fit"):
             stage.mosaic_panel_fit = "crop"
         stage.mosaic_panel_text = str(stage.mosaic_panel_text or "")
+        # v1.7.0: fila/posição/visibilidade/fotos — padrão e
+        # validação (estado antigo não tem; degenerado corrige)
+        if not hasattr(stage, "mosaic_queues"):
+            stage.mosaic_queues = [
+                [stage.mosaic_paths[0]] if stage.mosaic_paths[0] else [],
+                [stage.mosaic_paths[1]] if stage.mosaic_paths[1] else []]
+        _qs = []
+        for _i in range(MOSAIC_LANES):
+            _q = []
+            try:
+                _raw = stage.mosaic_queues[_i]
+            except Exception:
+                _raw = []
+            for _x in (_raw or []):
+                if _x and str(_x) not in _q:
+                    _q.append(str(_x))
+            if stage.mosaic_paths[_i] and str(stage.mosaic_paths[_i]) not in _q:
+                _q.insert(0, str(stage.mosaic_paths[_i]))
+            _qs.append(_q)
+        stage.mosaic_queues = _qs
+        _fix("mosaic_queue_index", 0)
+        stage.mosaic_queue_index = [
+            max(0, min(max(0, len(stage.mosaic_queues[_i]) - 1),
+                       int(stage.mosaic_queue_index[_i] or 0)))
+            if stage.mosaic_queues[_i] else 0
+            for _i in range(MOSAIC_LANES)]
+        _fix("mosaic_queue_modes", "one")
+        stage.mosaic_queue_modes = [
+            m if m in ("one", "queue_loop", "queue_once") else "one"
+            for m in stage.mosaic_queue_modes]
+        _ord = getattr(stage, "mosaic_order", [0, 1, 2])
+        try:
+            _ord = [int(x) for x in _ord]
+        except Exception:
+            _ord = [0, 1, 2]
+        stage.mosaic_order = _ord if sorted(_ord) == [0, 1, 2] else [0, 1, 2]
+        _vis = [bool(v) for v in
+                (list(getattr(stage, "mosaic_visible", []) or [])
+                 + [True] * 3)[:3]]
+        if not any(_vis):
+            _vis[stage.mosaic_order[0]] = True
+        stage.mosaic_visible = _vis
+        if not hasattr(stage, "mosaic_space_w"):
+            stage.mosaic_space_w = [MOSAIC_LANE_W] * MOSAIC_SPACES
+        _pp = []
+        for _x in (getattr(stage, "mosaic_panel_paths", []) or []):
+            if _x and str(_x) not in _pp:
+                _pp.append(str(_x))
+        if (getattr(stage, "mosaic_panel_path", None)
+                and str(stage.mosaic_panel_path) not in _pp):
+            _pp.insert(0, str(stage.mosaic_panel_path))
+        stage.mosaic_panel_paths = _pp
+        try:
+            stage.mosaic_panel_index = max(
+                0, min(max(0, len(_pp) - 1),
+                       int(getattr(stage, "mosaic_panel_index", 0) or 0)))
+        except Exception:
+            stage.mosaic_panel_index = 0
+        try:
+            stage.mosaic_panel_interval = max(
+                1, min(10, int(getattr(
+                    stage, "mosaic_panel_interval", 5) or 5)))
+        except Exception:
+            stage.mosaic_panel_interval = 5
+        stage.mosaic_panel_playing = bool(
+            getattr(stage, "mosaic_panel_playing", True))
 
     def _mosaic_engine_ensure(self):
         """Cria (uma vez) o motor + thread própria do mosaico."""
@@ -10814,6 +11437,13 @@ class CronometroApp(QMainWindow):
             self._mosaic_panel_render_text()
         if self.capture.mosaic_panel_tile is not None:
             engine.set_static_tile(self.capture.mosaic_panel_tile)
+        # v1.7.0: ordem/visibilidade salvas valem desde o início
+        try:
+            widths = engine.set_layout(self.capture.mosaic_order,
+                                       self.capture.mosaic_visible)
+            self.capture.mosaic_space_w = list(widths)
+        except Exception:
+            pass
         thread.start()
         return engine
 
@@ -10935,20 +11565,34 @@ class CronometroApp(QMainWindow):
         frames = list(getattr(stage, "mosaic_frames", [None] * 2) or [None] * 2)
         paths = list(getattr(stage, "mosaic_paths", [None] * 2) or [None] * 2)
         errors = list(getattr(stage, "mosaic_errors", [""] * 2) or [""] * 2)
-        strip_w = w / float(MOSAIC_SPACES)
-        # 3º espaço sem canvas ainda: desenha o tile cacheado direto
-        if canvas is None or canvas.isNull():
+        # v1.7.0: posição/largura de cada vertical conforme a
+        # ordem e quais estão ligadas (426/639/1278 no canvas)
+        order = list(getattr(stage, "mosaic_order", [0, 1, 2]) or [0, 1, 2])
+        visible = list(getattr(stage, "mosaic_visible",
+                               [True, True, True]) or [True, True, True])
+        widths = list(getattr(stage, "mosaic_space_w",
+                              [MOSAIC_LANE_W] * 3) or [MOSAIC_LANE_W] * 3)
+        rects = {}
+        _x = 0.0
+        shown = [sp for sp in order if visible[sp]]
+        for pos, sp in enumerate(shown):
+            _wdt = w - _x if pos == len(shown) - 1 else \
+                widths[sp] / float(MOSAIC_CANVAS_W) * w
+            rects[sp] = QRect(int(round(_x)), 0,
+                              max(1, int(round(_wdt))), h)
+            _x += _wdt
+        # espaço de foto sem canvas ainda: tile cacheado direto
+        if (canvas is None or canvas.isNull()) and 2 in rects:
             _pt = getattr(stage, "mosaic_panel_tile", None)
             if _pt is not None and not _pt.isNull():
-                _x0 = int(round(2 * strip_w))
-                painter.drawImage(QRect(_x0, 0, w - _x0, h), _pt)
+                painter.drawImage(rects[2], _pt)
         for i in range(MOSAIC_LANES):
+            if i not in rects:
+                continue  # vertical desligada: sem aviso
             img = frames[i] if i < len(frames) else None
             if img is not None and not img.isNull():
                 continue
-            x0 = int(round(i * strip_w))
-            x1 = int(round((i + 1) * strip_w))
-            dest = QRect(x0, 0, max(1, x1 - x0), h)
+            dest = rects[i]
             err = str(errors[i] or "") if i < len(errors) else ""
             if err:
                 msg = f"Vídeo {i + 1}\n{err}"
@@ -10969,10 +11613,19 @@ class CronometroApp(QMainWindow):
     # pronto vai ao motor (set_static_tile) e é só copiado no canvas
     # quando ele compõe — zero redesenho por frame, sem travar.
 
+    def _mosaic_panel_width(self):
+        """Largura atual da vertical de foto (426/639/1278)."""
+        try:
+            return max(64, int(self.capture.mosaic_space_w[2]))
+        except Exception:
+            return MOSAIC_LANE_W
+
     def _mosaic_panel_render_base(self):
-        """Renderiza fundo+foto do 3º espaço (cache; 1x por mudança)."""
+        """Renderiza fundo+foto do espaço de foto (cache; 1x/mudança,
+        na largura atual da vertical)."""
         stage = self.capture
-        tile = QImage(MOSAIC_LANE_W, MOSAIC_CANVAS_H, QImage.Format_RGB32)
+        lane_w = self._mosaic_panel_width()
+        tile = QImage(lane_w, MOSAIC_CANVAS_H, QImage.Format_RGB32)
         bg = QColor(getattr(stage, "mosaic_panel_bg", QColor(16, 24, 48)))
         tile.fill(bg if bg.isValid() else QColor(16, 24, 48))
         img = getattr(stage, "mosaic_panel_image", None)
@@ -10983,15 +11636,15 @@ class CronometroApp(QMainWindow):
                 # foto é estática: suavização aqui é 1x, não por frame
                 p.setRenderHint(QPainter.SmoothPixmapTransform, True)
                 if getattr(stage, "mosaic_panel_fit", "crop") == "fit":
-                    scale = min(MOSAIC_LANE_W / float(pw),
+                    scale = min(lane_w / float(pw),
                                 MOSAIC_CANVAS_H / float(ph))
                     dw = max(1, int(pw * scale))
                     dh = max(1, int(ph * scale))
-                    p.drawImage(QRect((MOSAIC_LANE_W - dw) // 2,
+                    p.drawImage(QRect((lane_w - dw) // 2,
                                       (MOSAIC_CANVAS_H - dh) // 2, dw, dh),
                                 img)
                 else:  # crop central, sem distorcer
-                    strip_ar = MOSAIC_LANE_W / float(MOSAIC_CANVAS_H)
+                    strip_ar = lane_w / float(MOSAIC_CANVAS_H)
                     src_ar = pw / float(ph)
                     if src_ar > strip_ar:
                         sw = max(1, int(ph * strip_ar))
@@ -10999,7 +11652,7 @@ class CronometroApp(QMainWindow):
                     else:
                         sh = max(1, int(pw / strip_ar))
                         src = QRect(0, (ph - sh) // 2, pw, sh)
-                    p.drawImage(QRect(0, 0, MOSAIC_LANE_W, MOSAIC_CANVAS_H),
+                    p.drawImage(QRect(0, 0, lane_w, MOSAIC_CANVAS_H),
                                 img, src)
             finally:
                 p.end()
@@ -11011,6 +11664,7 @@ class CronometroApp(QMainWindow):
     def _mosaic_panel_render_text(self):
         """Tile final = cópia da base cacheada + texto (1x por mudança)."""
         stage = self.capture
+        lane_w = self._mosaic_panel_width()
         base = getattr(stage, "mosaic_panel_base", None)
         if base is None or base.isNull():
             base = self._mosaic_panel_render_base()
@@ -11021,15 +11675,16 @@ class CronometroApp(QMainWindow):
             try:
                 p.setRenderHint(QPainter.Antialiasing, True)
                 p.setRenderHint(QPainter.TextAntialiasing, True)
-                size = max(16, min(180, int(
-                    getattr(stage, "mosaic_panel_font", 54) or 54)))
+                size = max(16, min(260, int(
+                    (getattr(stage, "mosaic_panel_font", 54) or 54)
+                    * min(1.7, lane_w / float(MOSAIC_LANE_W)))))
                 font = QFont("Segoe UI", size, QFont.Bold)
                 font.setPixelSize(size)
                 p.setFont(font)
                 align = {"top": Qt.AlignTop, "bottom": Qt.AlignBottom}.get(
                     getattr(stage, "mosaic_panel_align", "middle"),
                     Qt.AlignVCenter)
-                rect = QRect(24, 28, MOSAIC_LANE_W - 48,
+                rect = QRect(24, 28, lane_w - 48,
                              MOSAIC_CANVAS_H - 56)
                 flags = (Qt.AlignHCenter | align | Qt.TextWordWrap)
                 # sombra leve p/ ler sobre foto clara ou escura
@@ -11073,7 +11728,7 @@ class CronometroApp(QMainWindow):
         if path:
             self._mosaic_panel_load(path)
 
-    def _mosaic_panel_load(self, path):
+    def _mosaic_panel_load(self, path, from_sequence=False):
         """Carrega a foto já reduzida (decodifica pequeno, 1x só)."""
         stage = self.capture
         try:
@@ -11081,7 +11736,12 @@ class CronometroApp(QMainWindow):
         except Exception:
             path = str(path)
         img = None
+        cache = getattr(self, "_mosaic_panel_cache", None)
+        if cache is not None and path in cache:
+            img = cache[path]
         try:
+            if img is not None and not img.isNull():
+                raise RuntimeError("cache")
             reader = QImageReader(path)
             reader.setAutoTransform(True)
             size = reader.size()
@@ -11094,6 +11754,8 @@ class CronometroApp(QMainWindow):
                         max(1, int(size.width() * scale)),
                         max(1, int(size.height() * scale))))
             img = reader.read()
+        except RuntimeError:
+            pass  # veio do cache
         except Exception:
             img = None
         if img is None or img.isNull():
@@ -11106,8 +11768,17 @@ class CronometroApp(QMainWindow):
         stage.mosaic_panel_path = path
         stage.mosaic_panel_image = img
         stage.mosaic_panel_error = ""
+        if cache is not None:
+            if len(cache) > 24:
+                cache.clear()
+            cache[path] = img
+        if not from_sequence:
+            # Foto… (uma só): vira foto estática, sequência de 1
+            stage.mosaic_panel_paths = [path]
+            stage.mosaic_panel_index = 0
+        self._mosaic_panel_elapsed = 0
         self._mosaic_panel_changed(base=True)
-        self._set_pvw_status(f"Mosaico 3º espaço: foto {Path(path).name}")
+        self._set_pvw_status(f"Mosaico foto: {Path(path).name}")
         return True
 
     def _mosaic_panel_clear(self):
@@ -11115,6 +11786,8 @@ class CronometroApp(QMainWindow):
         stage.mosaic_panel_path = None
         stage.mosaic_panel_image = None
         stage.mosaic_panel_error = ""
+        stage.mosaic_panel_paths = []
+        stage.mosaic_panel_index = 0
         self._mosaic_panel_changed(base=True)
 
     def _mosaic_panel_pick_bg(self):
@@ -11175,6 +11848,284 @@ class CronometroApp(QMainWindow):
         self.capture.mosaic_panel_align = align
         self._mosaic_panel_changed(base=False)
 
+
+    def _mosaic_space_setup_row(self, space):
+        """Linha de setup de UMA vertical: posição ◀ ▶ + ligada.
+
+        v1.7.0: trocar a vertical de lugar (incl. a de foto) e
+        desligar qualquer uma — 2 na tela ou 1 em tela cheia.
+        """
+        names = {0: "Vídeo 1", 1: "Vídeo 2", 2: "Foto/texto"}
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        lbl = QLabel(f"Vertical {names[space]}")
+        lbl.setStyleSheet("color:#8FB8D8; font-size:11px; font-weight:800;")
+        btn_left = QPushButton("◀")
+        btn_left.setFixedWidth(36)
+        btn_left.setToolTip(f"Mover a vertical {names[space]} para a esquerda")
+        btn_right = QPushButton("▶")
+        btn_right.setFixedWidth(36)
+        btn_right.setToolTip(f"Mover a vertical {names[space]} para a direita")
+        lbl_pos = QLabel("")
+        lbl_pos.setStyleSheet("color:#B0C8D8; font-size:11px;")
+        chk = QCheckBox("Ligada na tela")
+        chk.setChecked(True)
+        chk.setToolTip(
+            "Desligar esta vertical: as outras dividem a tela "
+            "(2 verticais = metade cada; 1 = tela cheia)")
+        row.addWidget(lbl)
+        row.addWidget(btn_left)
+        row.addWidget(btn_right)
+        row.addWidget(lbl_pos, 1)
+        row.addWidget(chk)
+        # listas indexadas pelo espaço (0,1,2) — a linha do 3º
+        # espaço é criada depois das dos vídeos, na ordem certa
+        while len(self._mosaic_chks_visible) <= space:
+            self._mosaic_chks_visible.append(None)
+            self._mosaic_lbls_pos.append(None)
+        self._mosaic_chks_visible[space] = chk
+        self._mosaic_lbls_pos[space] = lbl_pos
+        btn_left.clicked.connect(
+            lambda _=False, sp=space: self._mosaic_move_space(sp, -1))
+        btn_right.clicked.connect(
+            lambda _=False, sp=space: self._mosaic_move_space(sp, 1))
+        chk.toggled.connect(
+            lambda on, sp=space: self._mosaic_set_visible(sp, on))
+        return row
+
+    def _mosaic_apply_layout(self):
+        """Aplica ordem/visibilidade no motor + tile da foto.
+
+        A largura de cada vertical muda (426/639/1278): o motor
+        reconverte os vídeos do último frame e a foto é
+        re-renderizada 1x na largura nova — sem distorcer e sem
+        travar (nada disso roda por frame).
+        """
+        stage = self.capture
+        self._mosaic_normalize_state()
+        eng = self._mosaic_engine_ensure()
+        widths = eng.set_layout(stage.mosaic_order, stage.mosaic_visible)
+        stage.mosaic_space_w = list(widths)
+        # foto/texto na largura nova (cache, 1 render)
+        self._mosaic_panel_render_base()
+        self._mosaic_panel_render_text()
+        if stage.mosaic_on:
+            self._mosaic_request_repaint()
+        self._mosaic_refresh_ui()
+        shown = [sp for sp in stage.mosaic_order
+                 if stage.mosaic_visible[sp]]
+        names = {0: "Vídeo 1", 1: "Vídeo 2", 2: "Foto/texto"}
+        self._set_pvw_status(
+            "Mosaico: " + " | ".join(names[sp] for sp in shown)
+            + (" (tela cheia)" if len(shown) == 1 else ""))
+
+    def _mosaic_move_space(self, space, delta):
+        stage = self.capture
+        order = list(stage.mosaic_order)
+        try:
+            pos = order.index(space)
+        except ValueError:
+            return
+        new = pos + int(delta)
+        if new < 0 or new >= len(order):
+            return
+        order[pos], order[new] = order[new], order[pos]
+        stage.mosaic_order = order
+        self._mosaic_apply_layout()
+
+    def _mosaic_set_visible(self, space, on):
+        stage = self.capture
+        visible = list(stage.mosaic_visible)
+        visible[space] = bool(on)
+        if not any(visible):
+            # pelo menos 1 vertical na tela: desfaz e avisa
+            visible[space] = True
+            try:
+                chk = self._mosaic_chks_visible[space]
+                chk.blockSignals(True)
+                chk.setChecked(True)
+                chk.blockSignals(False)
+            except Exception:
+                pass
+            self._set_pvw_status(
+                "Mosaico: pelo menos 1 vertical precisa ficar ligada")
+            return
+        stage.mosaic_visible = visible
+        self._mosaic_apply_layout()
+
+    # ----- v1.7.0: fila individual de cada insert de vídeo -----
+    def _mosaic_queue_add(self, i):
+        try:
+            start = str(Path.home())
+            cur = self.capture.mosaic_paths[i]
+            if cur:
+                start = str(Path(str(cur)).parent)
+            paths, _ = QFileDialog.getOpenFileNames(
+                self, f"Vídeos da fila do insert {i + 1}", start,
+                "Vídeos (*.mp4 *.mov *.mkv *.webm *.avi *.m4v);;"
+                "Todos (*.*)")
+        except Exception:
+            paths = []
+        if paths:
+            self._mosaic_queue_add_paths(i, paths)
+
+    def _mosaic_queue_add_paths(self, i, paths):
+        """Acrescenta à fila do insert i (sem bloquear a GUI)."""
+        stage = self.capture
+        added = 0
+        for path in paths or []:
+            try:
+                path = str(Path(str(path)).resolve())
+            except Exception:
+                path = str(path)
+            if Path(path).is_file() and path not in stage.mosaic_queues[i]:
+                stage.mosaic_queues[i].append(path)
+                added += 1
+        if not added:
+            self._mosaic_refresh_ui()
+            return 0
+        if len(stage.mosaic_queues[i]) > 1 and \
+                stage.mosaic_queue_modes[i] == "one":
+            stage.mosaic_queue_modes[i] = "queue_loop"
+        if not stage.mosaic_paths[i]:
+            stage.mosaic_queue_index[i] = 0
+            self._mosaic_load(i, stage.mosaic_queues[i][0], play=True)
+        self._mosaic_apply_loop()
+        self._mosaic_refresh_ui()
+        self._set_pvw_status(
+            f"Mosaico insert {i + 1}: fila com "
+            f"{len(stage.mosaic_queues[i])} vídeo(s)")
+        return added
+
+    def _mosaic_queue_mode_changed(self, i):
+        try:
+            mode = self._mosaic_combos_mode[i].currentData() or "one"
+        except Exception:
+            mode = "one"
+        self.capture.mosaic_queue_modes[i] = mode
+        self._mosaic_apply_loop()
+        self._mosaic_refresh_ui()
+
+    def _mosaic_queue_step(self, i, delta):
+        stage = self.capture
+        queue = stage.mosaic_queues[i]
+        if len(queue) < 2:
+            self._set_pvw_status(
+                f"Mosaico insert {i + 1}: fila com "
+                f"{len(queue)} vídeo(s) — use ＋ Fila para adicionar")
+            return
+        idx = (stage.mosaic_queue_index[i] + int(delta)) % len(queue)
+        stage.mosaic_queue_index[i] = idx
+        # trocar dentro da fila mantém o som ajustado da vertical
+        self._mosaic_load(i, queue[idx], play=True, keep_audio=True)
+
+    def _mosaic_queue_clear(self, i):
+        stage = self.capture
+        cur = stage.mosaic_paths[i]
+        stage.mosaic_queues[i] = [cur] if cur else []
+        stage.mosaic_queue_index[i] = 0
+        stage.mosaic_queue_modes[i] = "one"
+        self._mosaic_apply_loop()
+        self._mosaic_refresh_ui()
+
+    def _mosaic_queue_advance(self, i):
+        """Fim de um vídeo da fila: próximo em sequência."""
+        stage = self.capture
+        queue = stage.mosaic_queues[i]
+        mode = stage.mosaic_queue_modes[i]
+        if mode == "one" or len(queue) < 2:
+            return False
+        idx = stage.mosaic_queue_index[i] + 1
+        if idx >= len(queue):
+            if mode != "queue_loop":
+                return False  # fila 1x: para no último
+            idx = 0
+        stage.mosaic_queue_index[i] = idx
+        self._mosaic_load(i, queue[idx], play=True, delay_ms=30,
+                          keep_audio=True)
+        return True
+
+    # ----- v1.7.0: sequência de fotos da vertical 3 -----
+    def _mosaic_panel_pick_multi(self):
+        try:
+            start = str(Path.home())
+            cur = getattr(self.capture, "mosaic_panel_path", None)
+            if cur:
+                start = str(Path(str(cur)).parent)
+            paths, _ = QFileDialog.getOpenFileNames(
+                self, "Fotos da sequência da vertical 3", start,
+                "Imagens (*.png *.jpg *.jpeg *.bmp *.webp *.gif);;"
+                "Todos (*.*)")
+        except Exception:
+            paths = []
+        if paths:
+            self._mosaic_panel_set_paths(paths)
+
+    def _mosaic_panel_set_paths(self, paths):
+        stage = self.capture
+        clean = []
+        for path in paths or []:
+            try:
+                path = str(Path(str(path)).resolve())
+            except Exception:
+                path = str(path)
+            if Path(path).is_file() and path not in clean:
+                clean.append(path)
+        if not clean:
+            return False
+        stage.mosaic_panel_paths = clean
+        stage.mosaic_panel_index = 0
+        stage.mosaic_panel_playing = True
+        ok = self._mosaic_panel_load(clean[0], from_sequence=True)
+        self._set_pvw_status(
+            f"Mosaico foto: {len(clean)} foto(s) em sequência "
+            f"({stage.mosaic_panel_interval}s cada)"
+            if len(clean) > 1 else "Mosaico foto: 1 foto estática")
+        self._mosaic_refresh_ui()
+        return ok
+
+    def _mosaic_panel_interval_changed(self, v):
+        self.capture.mosaic_panel_interval = max(1, min(10, int(v)))
+
+    def _mosaic_panel_seq_toggle(self):
+        stage = self.capture
+        stage.mosaic_panel_playing = not bool(
+            stage.mosaic_panel_playing)
+        self._mosaic_refresh_ui()
+
+    def _mosaic_panel_step(self, delta):
+        stage = self.capture
+        paths = stage.mosaic_panel_paths
+        if len(paths) < 2:
+            return
+        idx = (stage.mosaic_panel_index + int(delta)) % len(paths)
+        stage.mosaic_panel_index = idx
+        self._mosaic_panel_load(paths[idx], from_sequence=True)
+        self._mosaic_refresh_ui()
+
+    def _mosaic_panel_slideshow_tick(self):
+        """1x/s: avança a foto quando o intervalo vence.
+
+        Só com mosaico ligado, vertical visível, sequência
+        tocando e >1 foto — desligado/pausado, custo zero.
+        A foto nova é decodificada reduzida e cacheada (1x).
+        """
+        try:
+            stage = self.capture
+            if not (stage.mosaic_on and stage.mosaic_visible[2]
+                    and stage.mosaic_panel_playing
+                    and len(stage.mosaic_panel_paths) > 1):
+                self._mosaic_panel_elapsed = 0
+                return
+            self._mosaic_panel_elapsed = int(
+                getattr(self, "_mosaic_panel_elapsed", 0) or 0) + 1
+            if self._mosaic_panel_elapsed >= max(
+                    1, int(stage.mosaic_panel_interval or 5)):
+                self._mosaic_panel_elapsed = 0
+                self._mosaic_panel_step(1)
+        except Exception:
+            pass
+
     def _mosaic_refresh_ui(self):
         """Atualiza rótulos/botões do mosaico conforme o estado real."""
         stage = self.capture
@@ -11192,6 +12143,41 @@ class CronometroApp(QMainWindow):
                 lbl.setToolTip(str(path or ""))
                 self._mosaic_btns_play[i].setText(
                     "⏸" if stage.mosaic_playing[i] else "▶")
+                # v1.7.0: posição na fila + modo + ligada/posição
+                _q = stage.mosaic_queues[i]
+                if path and len(_q) > 1:
+                    lbl.setText(
+                        f"{i + 1}: {Path(str(path)).name} "
+                        f"({stage.mosaic_queue_index[i] + 1}/{len(_q)})")
+                try:
+                    _combo = self._mosaic_combos_mode[i]
+                    _mode = stage.mosaic_queue_modes[i]
+                    if _combo.currentData() != _mode:
+                        _combo.blockSignals(True)
+                        for _j in range(_combo.count()):
+                            if _combo.itemData(_j) == _mode:
+                                _combo.setCurrentIndex(_j)
+                                break
+                        _combo.blockSignals(False)
+                except Exception:
+                    pass
+            for _sp in range(MOSAIC_SPACES):
+                try:
+                    _chk = self._mosaic_chks_visible[_sp]
+                    if _chk is not None and \
+                            _chk.isChecked() != stage.mosaic_visible[_sp]:
+                        _chk.blockSignals(True)
+                        _chk.setChecked(stage.mosaic_visible[_sp])
+                        _chk.blockSignals(False)
+                    _pos = stage.mosaic_order.index(_sp) + 1
+                    _lbl_pos = self._mosaic_lbls_pos[_sp]
+                    if _lbl_pos is not None:
+                        _lbl_pos.setText(
+                            f"posição {_pos}"
+                            + ("" if stage.mosaic_visible[_sp]
+                               else " · desligada"))
+                except Exception:
+                    pass
             # v1.6.1: 3º espaço
             if hasattr(self, "_mosaic_panel_lbl"):
                 _pp = getattr(stage, "mosaic_panel_path", None)
@@ -11199,8 +12185,11 @@ class CronometroApp(QMainWindow):
                 if _pe:
                     self._mosaic_panel_lbl.setText(f"3: erro — {_pe}")
                 elif _pp:
+                    _np = len(stage.mosaic_panel_paths)
                     self._mosaic_panel_lbl.setText(
-                        f"3: {Path(str(_pp)).name}")
+                        f"3: {Path(str(_pp)).name}"
+                        + (f" ({stage.mosaic_panel_index + 1}/{_np})"
+                           if _np > 1 else ""))
                 else:
                     self._mosaic_panel_lbl.setText("3: (foto/fundo/texto)")
                 self._mosaic_panel_lbl.setToolTip(str(_pp or ""))
@@ -11218,6 +12207,17 @@ class CronometroApp(QMainWindow):
                     " font-weight:800; border:1px solid #5A7A90;")
                 self.lbl_mosaic_panel_font.setText(
                     str(int(getattr(stage, "mosaic_panel_font", 54))))
+                try:
+                    self.btn_mosaic_panel_seq_play.setText(
+                        "⏸" if stage.mosaic_panel_playing else "▶")
+                    if self.spin_mosaic_panel_interval.value() != \
+                            stage.mosaic_panel_interval:
+                        self.spin_mosaic_panel_interval.blockSignals(True)
+                        self.spin_mosaic_panel_interval.setValue(
+                            stage.mosaic_panel_interval)
+                        self.spin_mosaic_panel_interval.blockSignals(False)
+                except Exception:
+                    pass
                 _txt = str(getattr(stage, "mosaic_panel_text", "") or "")
                 if self.edit_mosaic_panel_text.toPlainText() != _txt:
                     self.edit_mosaic_panel_text.blockSignals(True)
@@ -11368,7 +12368,8 @@ class CronometroApp(QMainWindow):
         if path:
             self._mosaic_load(i, path, play=True)
 
-    def _mosaic_load(self, i, path, play=False, delay_ms=20):
+    def _mosaic_load(self, i, path, play=False, delay_ms=20,
+                     keep_audio=False):
         """Agenda a abertura do vídeo da faixa i SEM bloquear a interface.
 
         Validar é instantâneo; criar player/abrir o arquivo vai para
@@ -11399,13 +12400,23 @@ class CronometroApp(QMainWindow):
             return False
         self._mosaic_stop_player(i, destroy=True)
         stage.mosaic_paths[i] = path
+        # v1.7.0: sincroniza com a fila deste insert — vídeo de
+        # fora da fila (Escolher…) vira a fila de um só
+        if path in stage.mosaic_queues[i]:
+            stage.mosaic_queue_index[i] = \
+                stage.mosaic_queues[i].index(path)
+        else:
+            stage.mosaic_queues[i] = [path]
+            stage.mosaic_queue_index[i] = 0
+            stage.mosaic_queue_modes[i] = "one"
         stage.mosaic_frames[i] = None
         stage.mosaic_errors[i] = ""
         stage.mosaic_heavy[i] = False
         self._mosaic_heavy_warned[i] = False
         stage.mosaic_playing[i] = bool(play)
         self._mosaic_engine_set_lane(i, True)
-        self._mosaic_force_muted(i)  # este vídeo nasce mutado (só ele)
+        if not keep_audio:
+            self._mosaic_force_muted(i)  # nasce mutado (só ele)
         self._mosaic_load_seq[i] += 1
         seq = self._mosaic_load_seq[i]
         self._set_pvw_status(f"Mosaico vídeo {i + 1}: carregando {Path(path).name}…")
@@ -11507,6 +12518,9 @@ class CronometroApp(QMainWindow):
     def _mosaic_clear(self, i):
         self._mosaic_stop_player(i, destroy=True)
         self.capture.mosaic_paths[i] = None
+        self.capture.mosaic_queues[i] = []
+        self.capture.mosaic_queue_index[i] = 0
+        self.capture.mosaic_queue_modes[i] = "one"
         self.capture.mosaic_frames[i] = None
         self.capture.mosaic_errors[i] = ""
         self.capture.mosaic_heavy[i] = False
@@ -11577,13 +12591,19 @@ class CronometroApp(QMainWindow):
                 pass
 
     def _mosaic_apply_loop(self):
-        loop = bool(getattr(self.capture, "mosaic_loop", True))
-        for player in self._mosaic_players:
+        """Loop por insert (v1.7.0): Um só repete o vídeo (se o
+        Loop estiver marcado); fila toca cada vídeo 1x e avança
+        em sequência no fim (loop da fila volta ao primeiro)."""
+        stage = self.capture
+        for i, player in enumerate(self._mosaic_players):
             if player is None:
                 continue
+            infinite = (
+                stage.mosaic_queue_modes[i] == "one"
+                and bool(getattr(stage, "mosaic_loop", True)))
             try:
                 player.setLoops(
-                    QMediaPlayer.Loops.Infinite if loop
+                    QMediaPlayer.Loops.Infinite if infinite
                     else QMediaPlayer.Loops.Once)
             except Exception:
                 pass  # fim de mídia tratado em _mosaic_on_status
@@ -11613,7 +12633,11 @@ class CronometroApp(QMainWindow):
             player = self._mosaic_players[i]
             if player is None:
                 return
-            if bool(getattr(self.capture, "mosaic_loop", True)):
+            # v1.7.0: fila avança em sequência (loop volta ao 1º)
+            if self._mosaic_queue_advance(i):
+                return
+            if (self.capture.mosaic_queue_modes[i] == "one"
+                    and bool(getattr(self.capture, "mosaic_loop", True))):
                 player.setPosition(0)
                 player.play()
                 self.capture.mosaic_playing[i] = True
@@ -14089,10 +15113,7 @@ class CronometroApp(QMainWindow):
                 w = CaptureOutput(self)
                 # respeita o blackout da captura se ele estiver acionado
                 # (religar a tela não desfaz o blackout sem o operador pedir)
-                try:
-                    w.set_blackout(bool(self.btn_cap_blackout.isChecked()))
-                except Exception:
-                    w.set_blackout(False)
+                w.set_blackout(bool(getattr(self, "_cap_blackout", False)))
                 # garante paint ativo
                 try:
                     w._timer.start()
@@ -14112,17 +15133,21 @@ class CronometroApp(QMainWindow):
             self._set_pvw_status("Falha ao abrir telão da captura")
 
     def toggle_cap_blackout(self, on):
+        """Blackout INDIVIDUAL do Monitor B (não mexe em A/C)."""
+        self._cap_blackout = bool(on)
         for w in self.capture_outputs.values():
             try:
                 w.set_blackout(bool(on))
             except Exception:
                 pass
-        try:
-            self.btn_cap_blackout.setText("Mostrar" if on else "Blackout")
-        except Exception:
-            pass
+        self._sync_blackout_btns(
+            [getattr(self, "btn_cap_blackout", None)], on)
 
     def close_capture_outputs(self):
+        # v1.7.0: fechar/reprojetar NÃO apaga o blackout do B
+        # (antes apagava: project_capture chamava isto e o
+        # blackout acionado sumia sem o operador pedir). Quem
+        # reseta blackout é o FECHAR SAÍDAS (programa inteiro).
         for w in list(self.capture_outputs.values()):
             try:
                 w.close()
@@ -14130,13 +15155,6 @@ class CronometroApp(QMainWindow):
                 pass
         self.capture_outputs.clear()
         self._set_screen_off_state("cap", False)
-        try:
-            self.btn_cap_blackout.blockSignals(True)
-            self.btn_cap_blackout.setChecked(False)
-            self.btn_cap_blackout.setText("Blackout")
-            self.btn_cap_blackout.blockSignals(False)
-        except Exception:
-            pass
         try:
             self._clear_proj_btn(getattr(self, "btn_proj_cap", None))
         except Exception:
@@ -14259,21 +15277,12 @@ class CronometroApp(QMainWindow):
             pass
         # estados de blackout voltam ao normal (fechar ≠ blackout)
         self._blackout = False
-        for attr in ("btn_blackout", "btn_weekday_blackout", "btn_cap_blackout"):
-            btn = getattr(self, attr, None)
-            if btn is None:
-                continue
-            try:
-                btn.blockSignals(True)
-                btn.setChecked(False)
-                btn.setText("Blackout")
-                btn.blockSignals(False)
-            except Exception:
-                pass
-        try:
-            self.weekday_blackout = False
-        except Exception:
-            pass
+        self._cap_blackout = False
+        self.weekday_blackout = False
+        self._sync_blackout_btns(self._blackout_btns_a(), False)
+        self._sync_blackout_btns(
+            [getattr(self, "btn_weekday_blackout", None),
+             getattr(self, "btn_cap_blackout", None)], False)
         try:
             self._clear_all_proj_btns()
         except Exception:
@@ -15414,16 +16423,15 @@ class CronometroApp(QMainWindow):
         self._mark_proj_btn_active(getattr(self, "btn_proj_weekday", None))
 
     def toggle_weekday_blackout(self, on):
+        """Blackout INDIVIDUAL do Monitor C (não mexe em A/B)."""
         self.weekday_blackout = bool(on)
         for w in self.weekday_outputs.values():
             try:
                 w.set_blackout(self.weekday_blackout)
             except Exception:
                 pass
-        try:
-            self.btn_weekday_blackout.setText("Mostrar" if on else "Blackout")
-        except Exception:
-            pass
+        self._sync_blackout_btns(
+            [getattr(self, "btn_weekday_blackout", None)], on)
 
     def close_weekday(self):
         for w in list(self.weekday_outputs.values()):
@@ -15433,14 +16441,8 @@ class CronometroApp(QMainWindow):
                 pass
         self.weekday_outputs.clear()
         self._set_screen_off_state("weekday", False)
-        try:
-            self.btn_weekday_blackout.blockSignals(True)
-            self.btn_weekday_blackout.setChecked(False)
-            self.btn_weekday_blackout.setText("Blackout")
-            self.btn_weekday_blackout.blockSignals(False)
-            self.weekday_blackout = False
-        except Exception:
-            pass
+        # v1.7.0: blackout do C preservado ao fechar/reprojetar
+        # (só o FECHAR SAÍDAS reseta os blackouts)
         try:
             self._clear_proj_btn(getattr(self, "btn_proj_weekday", None))
         except Exception:
@@ -15889,6 +16891,12 @@ class CronometroApp(QMainWindow):
             "bg_split_c": float(getattr(self, "bg_split_c", 0.72) or 0.72),
             "bg_dual_c": bool(getattr(self, "bg_dual_c", False)),
             "bg_image_c_path": _path(getattr(self, "bg_image_c_path", None)),
+            # v1.7.0: fundo animado do Monitor C
+            "bg_c_anim_on": bool(getattr(self, "bg_c_anim_on", False)),
+            "bg_c_anim_kind": str(getattr(
+                self, "bg_c_anim_kind", BG_C_PATTERNS[0][0])),
+            "bg_c_anim_intensity": int(getattr(
+                self, "bg_c_anim_intensity", 55) or 55),
         }
         try:
             cap = getattr(self, "capture", None)
@@ -15911,6 +16919,31 @@ class CronometroApp(QMainWindow):
                 state["vid2_shape"] = str(getattr(cap, "vid2_shape", "full") or "full")
                 state["overlay_crono"] = bool(getattr(cap, "overlay_crono", True))
                 state["overlay_clock"] = bool(getattr(cap, "overlay_clock", False))
+                # v1.7.0: mosaico — filas, ordem, ligadas, fotos
+                state["mosaic_on"] = bool(getattr(cap, "mosaic_on", False))
+                state["mosaic_queues"] = [
+                    [_path(x) for x in list(q or [])]
+                    for q in (getattr(cap, "mosaic_queues", [[], []])
+                              or [[], []])]
+                state["mosaic_queue_index"] = list(
+                    getattr(cap, "mosaic_queue_index", [0, 0]) or [0, 0])
+                state["mosaic_queue_modes"] = list(
+                    getattr(cap, "mosaic_queue_modes",
+                            ["one", "one"]) or ["one", "one"])
+                state["mosaic_order"] = list(
+                    getattr(cap, "mosaic_order", [0, 1, 2]) or [0, 1, 2])
+                state["mosaic_visible"] = list(
+                    getattr(cap, "mosaic_visible",
+                            [True, True, True]) or [True, True, True])
+                state["mosaic_panel_paths"] = [
+                    _path(x) for x in list(
+                        getattr(cap, "mosaic_panel_paths", []) or [])]
+                state["mosaic_panel_index"] = int(
+                    getattr(cap, "mosaic_panel_index", 0) or 0)
+                state["mosaic_panel_interval"] = int(
+                    getattr(cap, "mosaic_panel_interval", 5) or 5)
+                state["mosaic_panel_text"] = str(
+                    getattr(cap, "mosaic_panel_text", "") or "")
         except Exception:
             pass
         try:
@@ -16193,6 +17226,89 @@ class CronometroApp(QMainWindow):
                             img = img.scaled(1920, 1080, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
                         self.bg_image_c = img
                         self.bg_image_c_path = p_c
+            except Exception:
+                pass
+            # v1.7.0: fundo animado do C + mosaico (filas/ordem/
+            # ligadas/fotos) — validados, sem travar a abertura
+            try:
+                _kind = str(data.get("bg_c_anim_kind") or "")
+                if _kind in dict(BG_C_PATTERNS):
+                    self.bg_c_anim_kind = _kind
+                    if hasattr(self, "combo_bg_c_anim"):
+                        for _j in range(self.combo_bg_c_anim.count()):
+                            if self.combo_bg_c_anim.itemData(_j) == _kind:
+                                self.combo_bg_c_anim.blockSignals(True)
+                                self.combo_bg_c_anim.setCurrentIndex(_j)
+                                self.combo_bg_c_anim.blockSignals(False)
+                                break
+                self.bg_c_anim_intensity = max(10, min(100, int(
+                    data.get("bg_c_anim_intensity", 55) or 55)))
+                if hasattr(self, "slider_bg_c_anim"):
+                    self.slider_bg_c_anim.blockSignals(True)
+                    self.slider_bg_c_anim.setValue(
+                        self.bg_c_anim_intensity)
+                    self.slider_bg_c_anim.blockSignals(False)
+                    self.lbl_bg_c_anim.setText(
+                        f"{self.bg_c_anim_intensity}%")
+                if bool(data.get("bg_c_anim_on")):
+                    if hasattr(self, "chk_bg_c_anim"):
+                        self.chk_bg_c_anim.setChecked(True)
+                    else:
+                        self._bg_c_anim_set_on(True)
+            except Exception:
+                pass
+            try:
+                _cap = self.capture
+                _qs = data.get("mosaic_queues")
+                if isinstance(_qs, list):
+                    _cap.mosaic_queues = [
+                        [str(x) for x in list(q or [])
+                         if x and Path(str(x)).is_file()]
+                        for q in (_qs + [[], []])[:2]]
+                _cap.mosaic_queue_index = list(
+                    data.get("mosaic_queue_index") or [0, 0])
+                _cap.mosaic_queue_modes = list(
+                    data.get("mosaic_queue_modes") or ["one", "one"])
+                if data.get("mosaic_order") is not None:
+                    _cap.mosaic_order = list(data.get("mosaic_order"))
+                if data.get("mosaic_visible") is not None:
+                    _cap.mosaic_visible = list(
+                        data.get("mosaic_visible"))
+                _pp = [str(x) for x in list(
+                    data.get("mosaic_panel_paths") or [])
+                    if x and Path(str(x)).is_file()]
+                if _pp:
+                    _cap.mosaic_panel_paths = _pp
+                    _cap.mosaic_panel_index = max(0, min(
+                        len(_pp) - 1,
+                        int(data.get("mosaic_panel_index", 0) or 0)))
+                _cap.mosaic_panel_interval = max(1, min(10, int(
+                    data.get("mosaic_panel_interval", 5) or 5)))
+                if data.get("mosaic_panel_text") is not None:
+                    _cap.mosaic_panel_text = str(
+                        data.get("mosaic_panel_text") or "")
+                self._mosaic_normalize_state()
+                # carrega o item atual de cada fila (escalonado,
+                # mutado) e a foto atual, sem bloquear a abertura
+                for _i in range(MOSAIC_LANES):
+                    _q = _cap.mosaic_queues[_i]
+                    if _q:
+                        _idx = _cap.mosaic_queue_index[_i]
+                        QTimer.singleShot(
+                            300 + _i * 300,
+                            lambda idx=_i, pth=_q[_idx]:
+                                self._mosaic_load(idx, pth, play=False))
+                if _cap.mosaic_panel_paths:
+                    QTimer.singleShot(
+                        900, lambda: self._mosaic_panel_load(
+                            _cap.mosaic_panel_paths[
+                                _cap.mosaic_panel_index],
+                            from_sequence=True))
+                QTimer.singleShot(1000, self._mosaic_apply_layout)
+                if bool(data.get("mosaic_on")) and hasattr(
+                        self, "chk_mosaic"):
+                    QTimer.singleShot(
+                        1100, lambda: self.chk_mosaic.setChecked(True))
             except Exception:
                 pass
 

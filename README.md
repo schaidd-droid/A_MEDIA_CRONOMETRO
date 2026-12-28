@@ -15,6 +15,42 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Novidade da v1.7.0 (sobre a v1.6.4) — entrega Windows
+
+Pedido do Alan (28/12/2026), em três partes:
+
+1. **Trio alinhado à direita em cada monitor:** em todos os
+   controles, **→ Telão / ⏻ Desligar esta tela / Blackout** ficam
+   em coluna alinhada sempre do lado direito, mesmo tamanho e
+   formato (152px), cada monitor com o seu trio no seu lugar
+   (Monitor A: um trio em cada linha de roteamento, com o mesmo
+   blackout do A sincronizado). **Cada monitor tem seu blackout
+   individual** funcionando — e reprojetar não apaga mais o
+   blackout acionado de B/C. A barra superior (INICIAR/PAUSAR/
+   ZERAR/BLACKOUT) serve o **Monitor A**; **ABRIR SAÍDAS** abre
+   A+B+C e **FECHAR SAÍDAS** fecha A+B+C (resetando blackouts e
+   botões de desligar), sem fechar o painel.
+2. **Mosaico do Monitor B com setups:** cada insert de vídeo tem
+   **fila individual** (＋ Fila: um só em loop, ou vários em
+   sequência com loop da fila ou uma vez só; ⏮/⏭ e ✕ fila). As
+   3 verticais **trocam de posição** com ◀ ▶ (incluindo a de
+   foto) e qualquer uma pode ser **desligada** ("Ligada na
+   tela"): 2 na tela dividem metade/metade (639px) e 1 sozinha
+   fica em **tela cheia** (1278px), sem distorcer. A vertical de
+   foto aceita **várias fotos em sequência** (Fotos… sequência,
+   1 a 10 s/foto, ⏸/⏮/⏭) ou **uma estática**, com fundo/texto
+   dinâmico como antes. Sem repetir os travamentos: motor em
+   thread própria, mailbox sem fila, redução por planos YUV,
+   teto de fps por pixels, inserção não-bloqueante, foto
+   cacheada e áudio de cada vídeo nascendo mutado.
+3. **Monitor C com fundos abstratos:** 7 fundos animados estilo
+   Resolume (ondas, partículas, grade, círculos, aurora, linhas,
+   chuva de pontos), **fundo preto e discretos** atrás do
+   dia/data/hora/texto, com controle de discrição. São gerados
+   de forma **procedural** no programa (ciclo visual de ~3,5 min,
+   equivalente a loops de 3-4 min) para não pesar o executável
+   com 7 arquivos de vídeo; desligado, custo zero.
+
 ## Novidade da v1.6.4 (sobre a v1.6.3)
 
 Alan testou e relatou: **"os videos quando inseridos na vertical
