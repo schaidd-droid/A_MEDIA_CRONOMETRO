@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Testes v1.7.0 (Windows): trio Telão/Desligar/Blackout alinhado
+"""Testes v1.7.1 (Windows): trio Telão/Desligar/Blackout alinhado
 à direita por monitor + blackout individual; mosaico com fila por
 insert, troca de posição, desligar vertical (2/tela cheia) e
-sequência de fotos 1-10s; 7 fundos abstratos do Monitor C.
+sequência de fotos 1-10s; 12 fundos abstratos do Monitor C.
 
 Rodar: QT_QPA_PLATFORM=offscreen python test_v170.py
 """
@@ -17,7 +17,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("HOME", "/tmp/amedia-test-home")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtCore import QPoint, Qt, QTimer  # noqa: E402
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QColor, QImage, QPainter  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
@@ -42,7 +43,7 @@ def pump(ms=300):
         QTest.qWait(10)
 
 
-check("versão é 1.7.0", C.APP_VERSION == "1.7.0", C.APP_VERSION)
+check("versão é 1.7.1", C.APP_VERSION == "1.7.1", C.APP_VERSION)
 win = C.CronometroApp()
 win.resize(1440, 900)
 win.show()
@@ -157,7 +158,7 @@ os.makedirs(tmp, exist_ok=True)
 ffmpeg = shutil.which("ffmpeg")
 
 
-def gen_video(name, color, dur=1.2, size="360x640"):
+def gen_video(name, color, dur=8.0, size="360x640"):
     path = os.path.join(tmp, name)
     if not ffmpeg:
         return None
@@ -333,7 +334,7 @@ if v_red and v_blue:
           and st.mosaic_paths[0] is not None)
 
 # ---------- 3) fundos abstratos do Monitor C ----------
-check("7 fundos abstratos", len(C.BG_C_PATTERNS) == 7)
+check("12 fundos abstratos", len(C.BG_C_PATTERNS) == 12)
 for code, _label in C.BG_C_PATTERNS:
     f1 = C._bg_c_abstract_frame(code, 5.0)
     f2 = C._bg_c_abstract_frame(code, 40.0)
@@ -394,9 +395,19 @@ win.chk_mosaic.setChecked(False)
 pump(200)
 win._mosaic_engine_stop()
 check("thread do motor para limpa", win._mosaic_thread is None)
+for _timer in win.findChildren(QTimer):
+    _timer.stop()
+win._cap_engine_stop()
+win._remote_stop()
+win._force_quit = True
+win.close()
+pump(300)
 
 print(flush=True)
 if fails:
     print(f"{len(fails)} FALHA(S): {fails}", flush=True)
-    sys.exit(1)
+    os._exit(1)
 print("TODOS OK", flush=True)
+# teardown do Qt headless (threads do backend de mídia) aborta
+# na saída mesmo com tudo OK; os checks já foram impressos.
+os._exit(0)

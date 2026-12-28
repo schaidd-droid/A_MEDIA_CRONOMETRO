@@ -15,6 +15,26 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Novidade da v1.7.1 (sobre a v1.7.0) — entrega Windows
+
+Alan testou a v1.7.0: escolhendo dois vídeos na vertical do
+Monitor B, eles **não tocavam em sequência nem entravam em
+loop**. Causa real encontrada: o tratamento de fim de vídeo
+fazia `int(status)` no enum do PySide6 (erro engolido), então o
+fim nunca avançava a sequência. Corrigido, com rede de
+segurança por posição/duração e proteção contra sinal velho do
+vídeo anterior. Nomes claros nos controles: **＋ Vários
+vídeos**, **Somente um vídeo em loop**, **Dois vídeos em loop
+na sequência** (vira **Vários vídeos...** com 3+) e **Vários
+vídeos uma vez (sem loop)**.
+
+**Monitor C:** agora são **12 fundos abstratos mais coloridos**
+(ondas, partículas, grade neon, círculos, aurora, linhas,
+chuva de pontos, espiral, triângulos, bolhas, faixas
+diagonais e caleidoscópio), fundo preto atrás da escrita, com
+**velocidade do movimento ajustável** (50-300%, padrão 160%) e
+botões de **cor individual do dia, da data e do relógio**.
+
 ## Novidade da v1.7.0 (sobre a v1.6.4) — entrega Windows
 
 Pedido do Alan (28/12/2026), em três partes:

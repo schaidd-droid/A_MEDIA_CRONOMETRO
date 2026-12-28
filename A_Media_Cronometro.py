@@ -798,18 +798,23 @@ MOSAIC_FRAME_TIER_MAX = (0.100, True)   # acima de 4K: ~10 fps + aviso
 CAP_FRAME_MAX_W = 1600           # teto da imagem entregue à cena
 CAP_FRAME_HEAVY_MAX_W = 1280     # fonte >1080p: teto menor
 CAP_FRAME_MIN_DT = 0.033         # ~30 fps por vídeo (pula, não enfileira)
-# v1.7.0: fundos abstratos animados do Monitor C (procedurais,
-# fundo preto, atrás da escrita). 7 padrões; o ciclo visual de
+# v1.7.0/v1.7.1: fundos abstratos animados do Monitor C
+# (procedurais, fundo preto, atrás da escrita). 12 padrões coloridos; o ciclo visual de
 # cada um é longo (equivalente a loop de 3-4 min) e o frame é
 # gerado a ~15 fps em 960x540 só com o fundo ligado.
 BG_C_PATTERNS = (
-    ("ondas", "1 · Ondas suaves"),
-    ("particulas", "2 · Partículas / estrelas"),
-    ("grade", "3 · Grade em perspectiva"),
-    ("circulos", "4 · Círculos concêntricos"),
-    ("aurora", "5 · Aurora / faixas"),
-    ("linhas", "6 · Linhas geométricas"),
-    ("pontos", "7 · Chuva de pontos"),
+    ("ondas", "1 · Ondas coloridas"),
+    ("particulas", "2 · Partículas / estrelas coloridas"),
+    ("grade", "3 · Grade neon em perspectiva"),
+    ("circulos", "4 · Círculos concêntricos coloridos"),
+    ("aurora", "5 · Aurora colorida / faixas"),
+    ("linhas", "6 · Linhas geométricas coloridas"),
+    ("pontos", "7 · Chuva de pontos coloridos"),
+    ("espiral", "8 · Espiral colorida"),
+    ("triangulos", "9 · Triângulos flutuantes"),
+    ("bolhas", "10 · Bolhas coloridas subindo"),
+    ("diagonais", "11 · Faixas diagonais neon"),
+    ("caleidoscopio", "12 · Caleidoscópio"),
 )
 BG_C_FRAME_W, BG_C_FRAME_H = 960, 540
 BG_C_DT_MS = 66                  # ~15 fps, só com o fundo ligado
@@ -917,7 +922,17 @@ BG_C_DT_MS = 66                  # ~15 fps, só com o fundo ligado
 # (fundo preto, discretos atrás da escrita), gerados de forma
 # PROCEDURAL no programa: equivalem a loops de 3-4 min sem
 # pesar o .exe com 7 arquivos de vídeo.
-APP_VERSION = "1.7.0"
+# v1.7.1 (Windows): Alan testou a v1.7.0 e 2 vídeos na vertical
+# não tocavam em sequência nem entravam em loop. Causa real:
+# _mosaic_on_status fazia int(status) no enum MediaStatus do
+# PySide6 (TypeError, engolido pelo except) — o EndOfMedia nunca
+# avançava a fila. Corrigido (comparação de enum + rede de
+# segurança por posição/duração) e nomes claros nos botões:
+# "Somente um vídeo em loop" / "Dois/Vários vídeos em loop na
+# sequência". Monitor C: 12 fundos mais coloridos, velocidade
+# do movimento ajustável (padrão mais rápido) e botões de cor
+# individual do dia, da data e do relógio.
+APP_VERSION = "1.7.1"
 
 
 def _app_data_dir():
@@ -2454,6 +2469,14 @@ def _bg_c_abstract_frame(kind, t, w=BG_C_FRAME_W, h=BG_C_FRAME_H):
     """
     img = QImage(w, h, QImage.Format_RGB32)
     img.fill(QColor(0, 0, 0))
+
+    def _col(hue, alpha=150, sat=0.88, val=0.98):
+        # v1.7.1: paleta viva girando devagar (mais cores), mas
+        # sempre sobre preto e com alpha discreto p/ a escrita.
+        c = QColor.fromHsvF((float(hue) + float(t or 0.0) * 0.008) % 1.0,
+                            sat, val)
+        c.setAlpha(max(0, min(255, int(alpha))))
+        return c
     p = QPainter(img)
     try:
         p.setRenderHint(QPainter.Antialiasing, True)
@@ -2462,7 +2485,7 @@ def _bg_c_abstract_frame(kind, t, w=BG_C_FRAME_W, h=BG_C_FRAME_H):
         kind = str(kind or "ondas")
         if kind == "ondas":
             for k in range(7):
-                col = QColor(20 + k * 8, 70 + k * 12, 110 + k * 14, 90)
+                col = _col(k / 7.0, 120)
                 p.setPen(QPen(col, 3))
                 y0 = h * (0.18 + 0.11 * k)
                 amp = h * 0.045
@@ -2483,20 +2506,21 @@ def _bg_c_abstract_frame(kind, t, w=BG_C_FRAME_W, h=BG_C_FRAME_H):
                 r = 1 + (i % 3)
                 tw = 0.45 + 0.55 * abs(math.sin(ph * 4 + i * 1.7))
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor(140, 205, 255, int(175 * tw)))
+                p.setBrush(_col((i % 12) / 12.0, int(200 * tw)))
                 p.drawEllipse(int(x), int(y), r * 3, r * 3)
         elif kind == "grade":
             horizon = int(h * 0.42)
-            p.setPen(QPen(QColor(30, 120, 160, 130), 2))
             for i in range(-10, 11):
+                p.setPen(QPen(_col((i + 10) / 21.0, 150), 2))
                 x_bot = w / 2 + i * w * 0.16
                 p.drawLine(int(w / 2 + i * 8), horizon, int(x_bot), h)
             off = (tt * 26) % 44
             for j in range(12):
                 y = horizon + int(((j * 44 + off) ** 1.35) / 22)
                 if y < h:
+                    p.setPen(QPen(_col(j / 12.0, 150), 2))
                     p.drawLine(0, y, w, y)
-            p.setPen(QPen(QColor(90, 60, 160, 90), 2))
+            p.setPen(QPen(_col(0.83, 170), 3))
             p.drawLine(0, horizon, w, horizon)
         elif kind == "circulos":
             cx, cy = w // 2, h // 2
@@ -2505,13 +2529,13 @@ def _bg_c_abstract_frame(kind, t, w=BG_C_FRAME_W, h=BG_C_FRAME_H):
                 if r < 8:
                     continue
                 a = max(0, 130 - r // 4)
-                p.setPen(QPen(QColor(40, 150, 190, a), 3))
+                p.setPen(QPen(_col(k / 9.0, a + 40), 3))
                 p.setBrush(Qt.NoBrush)
                 p.drawEllipse(cx - r, cy - int(r * 0.62),
                               r * 2, int(r * 1.24))
         elif kind == "aurora":
             for k in range(5):
-                col = QColor(20 + k * 16, 130 - k * 10, 90 + k * 26, 46)
+                col = _col(k / 5.0, 38, 0.85, 0.72)
                 p.setPen(Qt.NoPen)
                 p.setBrush(col)
                 prev_top = []
@@ -2540,11 +2564,77 @@ def _bg_c_abstract_frame(kind, t, w=BG_C_FRAME_W, h=BG_C_FRAME_H):
                     d = math.hypot(x1 - x2, y1 - y2)
                     if d < w * 0.30:
                         a = int(110 * (1 - d / (w * 0.30)))
-                        p.setPen(QPen(QColor(90, 160, 230, a), 2))
+                        p.setPen(QPen(_col((i % 10) / 10.0, a + 30), 2))
                         p.drawLine(int(x1), int(y1), int(x2), int(y2))
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor(170, 220, 255, 170))
+                p.setBrush(_col((i % 10) / 10.0, 205))
                 p.drawEllipse(int(x1) - 3, int(y1) - 3, 6, 6)
+        elif kind == "espiral":
+            cx, cy = w / 2.0, h / 2.0
+            for arm in range(3):
+                prev = None
+                for j in range(90):
+                    ang = j * 0.16 + ph * 3 + arm * 2.094
+                    r = j * (min(w, h) * 0.0062)
+                    x = cx + r * math.cos(ang) * 1.45
+                    y = cy + r * math.sin(ang) * 0.82
+                    if prev is not None:
+                        p.setPen(QPen(_col(arm / 3.0 + j / 220.0, 150), 3))
+                        p.drawLine(int(prev[0]), int(prev[1]), int(x), int(y))
+                    prev = (x, y)
+        elif kind == "triangulos":
+            for i in range(26):
+                hx = ((i * 2246822519) % 10000) / 10000.0
+                hy = ((i * 3266489917) % 10000) / 10000.0
+                x = hx * w + 26 * math.sin(ph * 2 + i * 1.9)
+                y = (hy * h - tt * (9 + (i % 5) * 4)) % (h + 90) - 45
+                sz = 16 + (i % 5) * 11
+                ang = ph * 2 + i
+                pts = []
+                for k in range(3):
+                    a = ang + k * 2.094
+                    pts.append((x + sz * math.cos(a), y + sz * math.sin(a)))
+                p.setPen(QPen(_col(i / 13.0, 165), 3))
+                p.setBrush(_col(i / 13.0, 34))
+                path = QPainterPath()
+                path.moveTo(pts[0][0], pts[0][1])
+                path.lineTo(pts[1][0], pts[1][1])
+                path.lineTo(pts[2][0], pts[2][1])
+                path.closeSubpath()
+                p.drawPath(path)
+        elif kind == "bolhas":
+            for i in range(46):
+                hx = ((i * 2654435761) % 10000) / 10000.0
+                r = 7 + (i % 7) * 6
+                x = hx * w + 18 * math.sin(ph * 2 + i * 1.4)
+                y = h + r - ((tt * (16 + (i % 6) * 7) + i * 83)
+                             % (h + 2 * r + 40))
+                p.setPen(QPen(_col(i / 11.0, 175), 3))
+                p.setBrush(_col(i / 11.0, 30))
+                p.drawEllipse(int(x - r), int(y - r), r * 2, r * 2)
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(255, 255, 255, 90))
+                p.drawEllipse(int(x - r * 0.45), int(y - r * 0.55), 6, 6)
+        elif kind == "diagonais":
+            off = (tt * 90) % 150
+            for k in range(-8, 18):
+                x = k * 92 + off
+                p.setPen(QPen(_col(k / 14.0, 105), 15))
+                p.drawLine(int(x), h, int(x + h * 0.55), 0)
+                p.setPen(QPen(_col(k / 14.0 + 0.5, 150), 3))
+                p.drawLine(int(x + 24), h, int(x + 24 + h * 0.55), 0)
+        elif kind == "caleidoscopio":
+            cx, cy = w / 2.0, h / 2.0
+            for seg in range(12):
+                base = seg * math.pi / 6.0 + ph * 1.5
+                for j in range(5):
+                    r = 42 + j * 58 + 16 * math.sin(ph * 3 + j + seg)
+                    x = cx + r * math.cos(base) * 1.5
+                    y = cy + r * math.sin(base) * 0.85
+                    sz = 13 + j * 7
+                    p.setPen(QPen(_col(seg / 12.0 + j / 20.0, 170), 3))
+                    p.setBrush(_col(seg / 12.0 + j / 20.0, 40))
+                    p.drawEllipse(int(x - sz), int(y - sz), sz * 2, sz * 2)
         else:  # pontos
             cols = max(10, w // 46)
             for c in range(cols):
@@ -2555,7 +2645,7 @@ def _bg_c_abstract_frame(kind, t, w=BG_C_FRAME_W, h=BG_C_FRAME_H):
                     if 0 <= y < h:
                         a = max(0, 150 - j * 17)
                         p.setPen(Qt.NoPen)
-                        p.setBrush(QColor(60, 220, 170, a))
+                        p.setBrush(_col((c % 10) / 10.0, a + 35))
                         p.drawEllipse(c * 46 + 18, int(y), 7, 7)
     finally:
         p.end()
@@ -4802,8 +4892,11 @@ class CronometroApp(QMainWindow):
         self.bg_c_anim_on = False
         self.bg_c_anim_kind = BG_C_PATTERNS[0][0]
         self.bg_c_anim_intensity = 55    # 10..100 (discrição)
+        self.bg_c_anim_speed = 160       # v1.7.1: 50..300% do movimento
         self._bg_c_anim_frame = None     # QImage 960x540 cacheado
         self._bg_c_anim_t0 = 0.0
+        self._bg_c_anim_accum = 0.0      # tempo visual acumulado
+        self._bg_c_anim_last = 0.0
         self._bg_c_anim_timer = None     # criado no _build_ui/_wire
         self.outputs = {}
         self.weekday_outputs = {}
@@ -4814,7 +4907,9 @@ class CronometroApp(QMainWindow):
         self._screen_off_btns = {}
         self.weekday_blackout = False
         self._cap_blackout = False  # blackout individual do B
-        self.weekday_color = "#FFCC66"
+        self.weekday_color = "#FFCC66"        # cor do DIA
+        self.weekday_date_color = "#FFCC66"   # v1.7.1: cor da DATA
+        self.weekday_time_color = "#FFCC66"   # v1.7.1: cor do RELÓGIO
         self.weekday_font_size = 120
         self.weekday_font_family = "Segoe UI"
         self.weekday_bold = True
@@ -4877,6 +4972,7 @@ class CronometroApp(QMainWindow):
         self._mosaic_sinks = [None, None]
         self._mosaic_audios = [None, None]
         self._mosaic_load_seq = [0, 0]  # cancela abertura pendente
+        self._mosaic_end_guard = [None, None]  # v1.7.1 anti-duplo-fim
         self._mosaic_engine = None
         self._mosaic_thread = None
         self._mosaic_heavy_warned = [False, False]
@@ -6208,17 +6304,20 @@ class CronometroApp(QMainWindow):
             # ou vários em sequência (+loop da fila ou uma vez)
             _q_row = QHBoxLayout()
             _q_row.setSpacing(4)
-            _btn_q_add = QPushButton("＋ Fila")
+            _btn_q_add = QPushButton("＋ Vários vídeos")
             _btn_q_add.setToolTip(
-                f"Adicionar vários vídeos à fila do insert {_i + 1} "
-                "(tocam em sequência, só nesta vertical)")
+                f"Escolher 2 ou mais vídeos para a vertical {_i + 1}: "
+                "eles tocam um depois do outro, em sequência, e "
+                "repetem em loop (só nesta vertical)")
             _combo_mode = QComboBox()
             _combo_mode.setToolTip(
-                f"Modo do insert {_i + 1}: um só em loop, fila em "
-                "sequência com loop, ou fila uma vez só")
-            _combo_mode.addItem("Um só (loop)", "one")
-            _combo_mode.addItem("Fila + loop", "queue_loop")
-            _combo_mode.addItem("Fila 1x", "queue_once")
+                f"Como os vídeos da vertical {_i + 1} tocam: somente "
+                "um vídeo repetindo, ou vários em sequência com loop")
+            _combo_mode.addItem("Somente um vídeo em loop", "one")
+            _combo_mode.addItem(
+                "Vários vídeos em loop na sequência", "queue_loop")
+            _combo_mode.addItem(
+                "Vários vídeos uma vez (sem loop)", "queue_once")
             _combo_mode.setMinimumWidth(0)
             _combo_mode.setSizePolicy(
                 QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -6228,10 +6327,10 @@ class CronometroApp(QMainWindow):
             _btn_q_next = QPushButton("⏭")
             _btn_q_next.setFixedWidth(36)
             _btn_q_next.setToolTip(f"Próximo vídeo da fila {_i + 1}")
-            _btn_q_clear = QPushButton("✕ fila")
+            _btn_q_clear = QPushButton("✕ sequência")
             _btn_q_clear.setToolTip(
-                f"Limpar a fila do insert {_i + 1} "
-                "(mantém o vídeo atual)")
+                f"Voltar a somente um vídeo em loop na vertical "
+                f"{_i + 1} (mantém o vídeo atual)")
             _q_row.addWidget(_btn_q_add)
             _q_row.addWidget(_combo_mode, 1)
             _q_row.addWidget(_btn_q_prev)
@@ -6385,9 +6484,9 @@ class CronometroApp(QMainWindow):
         self.btn_mosaic_panel_font_plus.clicked.connect(
             lambda: self._mosaic_panel_font_delta(4))
         mos_opt = QHBoxLayout()
-        self.chk_mosaic_loop = QCheckBox("Loop (um só)")
+        self.chk_mosaic_loop = QCheckBox("Repetir somente um vídeo (loop)")
         self.chk_mosaic_loop.setChecked(True)
-        self.chk_mosaic_loop.setToolTip("No modo Um só, o vídeo repete ao terminar (a fila tem o loop próprio dela)")
+        self.chk_mosaic_loop.setToolTip("No modo Somente um vídeo, ele repete ao terminar (a sequência tem o loop próprio dela)")
         self.combo_mosaic_fit = QComboBox()
         self.combo_mosaic_fit.setToolTip(
             "Encaixe na faixa vertical:\n"
@@ -7160,7 +7259,7 @@ class CronometroApp(QMainWindow):
         self.spin_weekday_size.setValue(self.weekday_font_size)
         self.spin_weekday_size.setMinimumWidth(88)
         self.spin_weekday_size.setSuffix(" px")
-        self.btn_weekday_color = QPushButton("Cor")
+        self.btn_weekday_color = QPushButton("Cor do dia")
         self.btn_weekday_color.setStyleSheet(
             f"background:{self.weekday_color}; color:#000; font-weight:700;"
         )
@@ -7291,7 +7390,27 @@ class CronometroApp(QMainWindow):
         wd_cfg.addWidget(self.spin_weekday_time_size, 5, 2, 1, 2)
         wd_cfg.addWidget(QLabel("Formato data"), 6, 0)
         wd_cfg.addWidget(self.combo_date_fmt, 6, 1, 1, 3)
-        wd_cfg.addWidget(self.btn_weekday_close, 7, 0, 1, 4)
+        # v1.7.1: cor individual da data e do relógio (a do dia
+        # é o botão "Cor do dia" da primeira linha)
+        self.btn_weekday_date_color = QPushButton("Cor da data")
+        self.btn_weekday_date_color.setToolTip(
+            "Escolher a cor só da DATA do Monitor C")
+        self.btn_weekday_date_color.setStyleSheet(
+            f"background:{self.weekday_date_color}; color:#000; "
+            "font-weight:800;")
+        self.btn_weekday_time_color = QPushButton("Cor do relógio")
+        self.btn_weekday_time_color.setToolTip(
+            "Escolher a cor só do RELÓGIO (hora) do Monitor C")
+        self.btn_weekday_time_color.setStyleSheet(
+            f"background:{self.weekday_time_color}; color:#000; "
+            "font-weight:800;")
+        self.btn_weekday_date_color.clicked.connect(
+            lambda: self._pick_weekday_part_color("date"))
+        self.btn_weekday_time_color.clicked.connect(
+            lambda: self._pick_weekday_part_color("time"))
+        wd_cfg.addWidget(self.btn_weekday_date_color, 7, 0, 1, 2)
+        wd_cfg.addWidget(self.btn_weekday_time_color, 7, 2, 1, 2)
+        wd_cfg.addWidget(self.btn_weekday_close, 8, 0, 1, 4)
         left.addLayout(wd_cfg)
 
         # ---- Texto livre no Painel C (igual ao texto da captura do Painel B) ----
@@ -7376,7 +7495,7 @@ class CronometroApp(QMainWindow):
         bgc_top = QHBoxLayout()
         self.chk_bg_c_anim = QCheckBox("Fundo animado abstrato (Monitor C)")
         self.chk_bg_c_anim.setToolTip(
-            "7 fundos animados estilo Resolume, fundo preto e "
+            "12 fundos animados estilo Resolume, fundo preto e "
             "discretos, atrás do dia/data/hora/texto.\n"
             "Gerados no programa (loop longo, sem pesar): "
             "desligado, custo zero.")
@@ -7408,12 +7527,29 @@ class CronometroApp(QMainWindow):
         bgc_int.addWidget(self.slider_bg_c_anim, 1)
         bgc_int.addWidget(self.lbl_bg_c_anim)
         bgc_lay.addLayout(bgc_int)
+        # v1.7.1: velocidade do movimento do fundo
+        bgc_spd = QHBoxLayout()
+        bgc_spd.setSpacing(4)
+        bgc_spd.addWidget(QLabel("Velocidade"))
+        self.slider_bg_c_anim_speed = QSlider(Qt.Horizontal)
+        self.slider_bg_c_anim_speed.setRange(50, 300)
+        self.slider_bg_c_anim_speed.setValue(160)
+        self.slider_bg_c_anim_speed.setToolTip(
+            "Velocidade do movimento do fundo animado "
+            "(50% = metade, 300% = 3x mais rápido)")
+        self.lbl_bg_c_anim_speed = QLabel("160%")
+        self.lbl_bg_c_anim_speed.setFixedWidth(40)
+        bgc_spd.addWidget(self.slider_bg_c_anim_speed, 1)
+        bgc_spd.addWidget(self.lbl_bg_c_anim_speed)
+        bgc_lay.addLayout(bgc_spd)
         left.addWidget(bgc_box)
         self.chk_bg_c_anim.toggled.connect(self._bg_c_anim_set_on)
         self.combo_bg_c_anim.currentIndexChanged.connect(
             self._bg_c_anim_kind_changed)
         self.slider_bg_c_anim.valueChanged.connect(
             self._bg_c_anim_intensity_changed)
+        self.slider_bg_c_anim_speed.valueChanged.connect(
+            self._bg_c_anim_speed_changed)
 
         # v1.4.0: respiro dinâmico no fim dos controles — altura calculada
         # p/ a última seção (Monitor C) conseguir alinhar no topo ao clicar
@@ -9396,6 +9532,8 @@ class CronometroApp(QMainWindow):
         timer = self._bg_c_anim_ensure_timer()
         if self.bg_c_anim_on:
             self._bg_c_anim_t0 = time.time()
+            self._bg_c_anim_accum = 0.0
+            self._bg_c_anim_last = time.monotonic()
             self._bg_c_anim_frame = None
             timer.start()
             label = dict(BG_C_PATTERNS).get(self.bg_c_anim_kind, "")
@@ -9414,7 +9552,6 @@ class CronometroApp(QMainWindow):
             kind = None
         if kind:
             self.bg_c_anim_kind = str(kind)
-            self._bg_c_anim_t0 = time.time()
             self._bg_c_anim_frame = None
             if self.bg_c_anim_on:
                 self._bg_c_anim_repaint()
@@ -9428,13 +9565,37 @@ class CronometroApp(QMainWindow):
         if self.bg_c_anim_on:
             self._bg_c_anim_repaint()
 
+    def _bg_c_anim_speed_changed(self, v):
+        self.bg_c_anim_speed = max(50, min(300, int(v)))
+        try:
+            self.lbl_bg_c_anim_speed.setText(f"{self.bg_c_anim_speed}%")
+        except Exception:
+            pass
+        if self.bg_c_anim_on:
+            self._bg_c_anim_frame = None
+            self._bg_c_anim_repaint()
+
+    def _bg_c_anim_time(self):
+        """Tempo visual do fundo, já com a velocidade aplicada.
+
+        Acumula pelo relógio real x velocidade: mudar o slider
+        acelera/desacelera sem pular o desenho.
+        """
+        now = time.monotonic()
+        last = float(getattr(self, "_bg_c_anim_last", 0.0) or now)
+        self._bg_c_anim_last = now
+        speed = max(50, min(300, int(
+            getattr(self, "bg_c_anim_speed", 160) or 160))) / 100.0
+        self._bg_c_anim_accum = float(
+            getattr(self, "_bg_c_anim_accum", 0.0) or 0.0) \
+            + max(0.0, now - last) * speed
+        return self._bg_c_anim_accum
+
     def _bg_c_anim_current_frame(self):
         """Frame atual do fundo (gera 1x por ciclo do timer)."""
         if self._bg_c_anim_frame is None:
-            t = max(0.0, time.time() - float(
-                getattr(self, "_bg_c_anim_t0", 0.0) or time.time()))
             self._bg_c_anim_frame = _bg_c_abstract_frame(
-                self.bg_c_anim_kind, t)
+                self.bg_c_anim_kind, self._bg_c_anim_time())
         return self._bg_c_anim_frame
 
     def _bg_c_anim_tick(self):
@@ -11961,7 +12122,7 @@ class CronometroApp(QMainWindow):
             if cur:
                 start = str(Path(str(cur)).parent)
             paths, _ = QFileDialog.getOpenFileNames(
-                self, f"Vídeos da fila do insert {i + 1}", start,
+                self, f"Vários vídeos em sequência — vertical {i + 1}", start,
                 "Vídeos (*.mp4 *.mov *.mkv *.webm *.avi *.m4v);;"
                 "Todos (*.*)")
         except Exception:
@@ -11990,11 +12151,21 @@ class CronometroApp(QMainWindow):
         if not stage.mosaic_paths[i]:
             stage.mosaic_queue_index[i] = 0
             self._mosaic_load(i, stage.mosaic_queues[i][0], play=True)
+        elif stage.mosaic_paths[i] in stage.mosaic_queues[i]:
+            stage.mosaic_queue_index[i] = stage.mosaic_queues[i].index(
+                stage.mosaic_paths[i])
+            if not stage.mosaic_playing[i]:
+                # escolheu a sequência: já começa a tocar em ordem
+                self._mosaic_load(
+                    i, stage.mosaic_paths[i], play=True, keep_audio=True)
         self._mosaic_apply_loop()
         self._mosaic_refresh_ui()
+        _n = len(stage.mosaic_queues[i])
         self._set_pvw_status(
-            f"Mosaico insert {i + 1}: fila com "
-            f"{len(stage.mosaic_queues[i])} vídeo(s)")
+            f"Vertical {i + 1}: "
+            + ("dois vídeos em loop na sequência" if _n == 2 else
+               f"{_n} vídeos em loop na sequência" if _n > 2 else
+               "somente um vídeo em loop"))
         return added
 
     def _mosaic_queue_mode_changed(self, i):
@@ -12011,8 +12182,8 @@ class CronometroApp(QMainWindow):
         queue = stage.mosaic_queues[i]
         if len(queue) < 2:
             self._set_pvw_status(
-                f"Mosaico insert {i + 1}: fila com "
-                f"{len(queue)} vídeo(s) — use ＋ Fila para adicionar")
+                f"Vertical {i + 1}: somente um vídeo — use "
+                "＋ Vários vídeos para tocar em sequência")
             return
         idx = (stage.mosaic_queue_index[i] + int(delta)) % len(queue)
         stage.mosaic_queue_index[i] = idx
@@ -12151,6 +12322,11 @@ class CronometroApp(QMainWindow):
                         f"({stage.mosaic_queue_index[i] + 1}/{len(_q)})")
                 try:
                     _combo = self._mosaic_combos_mode[i]
+                    # v1.7.1: nome pela quantidade real da sequência
+                    _combo.setItemText(
+                        1, "Dois vídeos em loop na sequência"
+                        if len(_q) == 2 else
+                        "Vários vídeos em loop na sequência")
                     _mode = stage.mosaic_queue_modes[i]
                     if _combo.currentData() != _mode:
                         _combo.blockSignals(True)
@@ -12452,12 +12628,24 @@ class CronometroApp(QMainWindow):
                 Qt.ConnectionType.DirectConnection)
             try:
                 player.errorOccurred.connect(
-                    lambda *a, idx=i: self._mosaic_on_error(idx))
+                    lambda *a, idx=i, pl=player:
+                        self._mosaic_on_error(idx)
+                        if self._mosaic_players[idx] is pl else None)
             except Exception:
                 pass
             try:
                 player.mediaStatusChanged.connect(
-                    lambda status, idx=i: self._mosaic_on_status(idx, status))
+                    lambda status, idx=i, pl=player:
+                        self._mosaic_on_status(idx, status, pl))
+            except Exception:
+                pass
+            try:
+                # v1.7.1 rede de segurança: se o EndOfMedia não
+                # disparar (backend Windows), a posição no fim
+                # avança a sequência do mesmo jeito.
+                player.positionChanged.connect(
+                    lambda pos, idx=i, pl=player:
+                        self._mosaic_on_position(idx, pos, pl))
             except Exception:
                 pass
             self._mosaic_players[i] = player
@@ -12625,28 +12813,72 @@ class CronometroApp(QMainWindow):
             pass
         self._mosaic_refresh_ui()
 
-    def _mosaic_on_status(self, i, status):
+    def _mosaic_on_status(self, i, status, player=None):
+        # v1.7.1 CORREÇÃO: comparar o enum direto. A v1.7.0 fazia
+        # int(status), que levanta TypeError no PySide6 e era
+        # engolido pelo except — o fim do vídeo nunca avançava a
+        # sequência nem entrava em loop (relato do Alan).
         try:
-            end = int(getattr(QMediaPlayer.MediaStatus, "EndOfMedia", -1))
-            if int(status) != end:
+            end = getattr(QMediaPlayer.MediaStatus, "EndOfMedia", None)
+            if status != end:
                 return
+            if player is not None and self._mosaic_players[i] is not player:
+                return  # sinal velho do vídeo anterior: ignora
+            self._mosaic_handle_end(i)
+        except Exception as e:
+            log_error("mosaic-end", e)
+        self._mosaic_refresh_ui()
+
+    def _mosaic_on_position(self, i, pos, player=None):
+        """Rede de segurança do fim: posição encostou na duração."""
+        try:
+            stage = self.capture
+            if not stage.mosaic_playing[i]:
+                return
+            if player is not None and self._mosaic_players[i] is not player:
+                return  # posição do vídeo anterior: ignora
             player = self._mosaic_players[i]
             if player is None:
                 return
-            # v1.7.0: fila avança em sequência (loop volta ao 1º)
-            if self._mosaic_queue_advance(i):
-                return
-            if (self.capture.mosaic_queue_modes[i] == "one"
-                    and bool(getattr(self.capture, "mosaic_loop", True))):
-                player.setPosition(0)
-                player.play()
-                self.capture.mosaic_playing[i] = True
-            else:
-                self.capture.mosaic_playing[i] = False
-                player.pause()
+            dur = int(player.duration() or 0)
+            if dur >= 800 and int(pos or 0) >= dur - 160:
+                self._mosaic_handle_end(i)
+                self._mosaic_refresh_ui()
         except Exception:
             pass
-        self._mosaic_refresh_ui()
+
+    def _mosaic_handle_end(self, i):
+        """Fim de um vídeo: próximo da sequência / loop / para."""
+        stage = self.capture
+        player = self._mosaic_players[i]
+        if player is None:
+            return False
+        # anti-duplo: EndOfMedia + posição podem chegar juntos
+        key = (stage.mosaic_paths[i], stage.mosaic_queue_index[i],
+               stage.mosaic_queue_modes[i])
+        now = time.time()
+        guard = self._mosaic_end_guard[i]
+        if guard is not None and guard[0] == key and now - guard[1] < 1.2:
+            return False
+        self._mosaic_end_guard[i] = (key, now)
+        if self._mosaic_queue_advance(i):
+            return True
+        if (stage.mosaic_queue_modes[i] == "one"
+                and bool(getattr(stage, "mosaic_loop", True))):
+            try:
+                player.setPosition(0)
+                player.play()
+            except Exception:
+                self._mosaic_load(i, stage.mosaic_paths[i],
+                                  play=True, keep_audio=True)
+            stage.mosaic_playing[i] = True
+            return True
+        stage.mosaic_playing[i] = False
+        try:
+            player.pause()
+        except Exception:
+            pass
+        return False
 
 
     def _slide_to_canvas(self, pix):
@@ -16391,23 +16623,50 @@ class CronometroApp(QMainWindow):
         except Exception:
             pass
 
+    def _set_weekday_part_color(self, part, color_name):
+        """Cor individual: part = day | date | time (v1.7.1)."""
+        col = QColor(str(color_name or ""))
+        if not col.isValid():
+            return False
+        name = col.name()
+        attr = {"day": "weekday_color", "date": "weekday_date_color",
+                "time": "weekday_time_color"}[part]
+        btn_attr = {"day": "btn_weekday_color",
+                    "date": "btn_weekday_date_color",
+                    "time": "btn_weekday_time_color"}[part]
+        setattr(self, attr, name)
+        fg = "#000" if col.lightness() > 140 else "#FFF"
+        try:
+            getattr(self, btn_attr).setStyleSheet(
+                f"background:{name}; color:{fg}; font-weight:800;")
+        except Exception:
+            pass
+        self._weekday_style()
+        try:
+            self.preview_compose.update()
+            for w in self.weekday_outputs.values():
+                w.update()
+        except Exception:
+            pass
+        return True
+
+    def _pick_weekday_part_color(self, part):
+        titles = {"day": "Cor do dia da semana",
+                  "date": "Cor da data", "time": "Cor do relógio"}
+        cur = {"day": self.weekday_color,
+               "date": getattr(self, "weekday_date_color", "#FFCC66"),
+               "time": getattr(self, "weekday_time_color", "#FFCC66")}[part]
+        col = QColorDialog.getColor(QColor(cur), self, titles[part])
+        if col.isValid():
+            self._set_weekday_part_color(part, col.name())
+
     def cycle_weekday_color(self):
         self._color_idx_weekday = (self._color_idx_weekday + 1) % len(self.COLORS)
-        self.weekday_color = self.COLORS[self._color_idx_weekday]
-        self.btn_weekday_color.setStyleSheet(
-            f"background:{self.weekday_color}; color:#000; font-weight:700;"
-        )
-        self._weekday_style()
+        self._set_weekday_part_color(
+            "day", self.COLORS[self._color_idx_weekday])
 
     def pick_weekday_color(self):
-        col = QColorDialog.getColor(QColor(self.weekday_color), self, "Cor do dia")
-        if not col.isValid():
-            return
-        self.weekday_color = col.name()
-        self.btn_weekday_color.setStyleSheet(
-            f"background:{self.weekday_color}; color:#000; font-weight:700;"
-        )
-        self._weekday_style()
+        self._pick_weekday_part_color("day")
 
     def project_weekday(self):
         self._set_screen_off_state("weekday", False)
@@ -16861,6 +17120,10 @@ class CronometroApp(QMainWindow):
             "cap_fill_mode": str(getattr(self, "cap_fill_mode", "fill") or "fill"),
             "cap_volume": int(getattr(self, "cap_volume", 80) or 80),
             "weekday_color": str(getattr(self, "weekday_color", "#FFCC66")),
+            "weekday_date_color": str(getattr(
+                self, "weekday_date_color", "#FFCC66")),
+            "weekday_time_color": str(getattr(
+                self, "weekday_time_color", "#FFCC66")),
             "weekday_font_size": int(getattr(self, "weekday_font_size", 120) or 120),
             "weekday_font_family": str(getattr(self, "weekday_font_family", "Segoe UI")),
             "pos_weekday": list(getattr(self, "pos_weekday", (0.5, 0.42))),
@@ -16897,6 +17160,8 @@ class CronometroApp(QMainWindow):
                 self, "bg_c_anim_kind", BG_C_PATTERNS[0][0])),
             "bg_c_anim_intensity": int(getattr(
                 self, "bg_c_anim_intensity", 55) or 55),
+            "bg_c_anim_speed": int(getattr(
+                self, "bg_c_anim_speed", 160) or 160),
         }
         try:
             cap = getattr(self, "capture", None)
@@ -17028,6 +17293,19 @@ class CronometroApp(QMainWindow):
             self.cap_fill_mode = str(data.get("cap_fill_mode", "fill") or "fill")
             self.cap_volume = int(data.get("cap_volume", 80) or 80)
             self.weekday_color = str(data.get("weekday_color", self.weekday_color))
+            self.weekday_date_color = str(data.get(
+                "weekday_date_color",
+                getattr(self, "weekday_date_color", self.weekday_color)))
+            self.weekday_time_color = str(data.get(
+                "weekday_time_color",
+                getattr(self, "weekday_time_color", self.weekday_color)))
+            for _part, _val in (("day", self.weekday_color),
+                                ("date", self.weekday_date_color),
+                                ("time", self.weekday_time_color)):
+                try:
+                    self._set_weekday_part_color(_part, _val)
+                except Exception:
+                    pass
             self.weekday_font_size = int(data.get("weekday_font_size", self.weekday_font_size) or self.weekday_font_size)
             self.pos_weekday = _tup(data.get("pos_weekday"), self.pos_weekday)
             self.pos_weekday_date = _tup(data.get("pos_weekday_date"), getattr(self, "pos_weekday_date", (0.5, 0.58)))
@@ -17250,6 +17528,15 @@ class CronometroApp(QMainWindow):
                     self.slider_bg_c_anim.blockSignals(False)
                     self.lbl_bg_c_anim.setText(
                         f"{self.bg_c_anim_intensity}%")
+                self.bg_c_anim_speed = max(50, min(300, int(
+                    data.get("bg_c_anim_speed", 160) or 160)))
+                if hasattr(self, "slider_bg_c_anim_speed"):
+                    self.slider_bg_c_anim_speed.blockSignals(True)
+                    self.slider_bg_c_anim_speed.setValue(
+                        self.bg_c_anim_speed)
+                    self.slider_bg_c_anim_speed.blockSignals(False)
+                    self.lbl_bg_c_anim_speed.setText(
+                        f"{self.bg_c_anim_speed}%")
                 if bool(data.get("bg_c_anim_on")):
                     if hasattr(self, "chk_bg_c_anim"):
                         self.chk_bg_c_anim.setChecked(True)
