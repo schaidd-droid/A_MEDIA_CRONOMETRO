@@ -15,6 +15,32 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Novidade da v1.7.2 (sobre a v1.7.1) — entrega Windows
+
+Alan testou a v1.7.1: vídeos verticais fluem, mas **repetir em
+sequência/loop ainda não funcionava**; **câmera e vídeo da
+captura travando/lentos**; dígitos do cronômetro do Monitor B
+espalhados; botões de cor do Monitor C não encontrados.
+
+- **Sequência/loop de verdade:** nunca mais loop nativo do
+  backend Windows (ele reiniciava sozinho sem avisar o fim e a
+  posição pulava o limiar). Agora quem repete/avança é o
+  programa, com watchdog de 100 ms lendo posição/duração/
+  estado de cada vertical (fim, posição no fim, posição que
+  voltou, player parado no fim). Provado com vídeos reais
+  curtos tocando até o fim: 1º → 2º → volta ao 1º.
+- **Câmera e vídeo da captura leves:** câmera saiu da thread
+  da interface (convertia frame cheio + cópia a cada frame) e
+  entrou no motor da captura (mailbox, redução por planos,
+  teto de fps por pixels), igual ao mosaico; vídeo da captura
+  idem. Composição da captura a ~30x/s também só com câmera.
+- **Dígitos do Monitor B** no mesmo tamanho/visual do
+  cronômetro principal, centrados (play foi para a linha de
+  cores/zoom).
+- **Cores do Monitor C visíveis:** "Cor do dia da semana",
+  "Cor da data" e "Cor do relógio" juntos, grandes, logo no
+  topo da seção (antes espalhados/escondidos no grid).
+
 ## Novidade da v1.7.1 (sobre a v1.7.0) — entrega Windows
 
 Alan testou a v1.7.0: escolhendo dois vídeos na vertical do

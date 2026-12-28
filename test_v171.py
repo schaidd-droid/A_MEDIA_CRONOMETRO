@@ -44,7 +44,7 @@ def pump(ms=300):
         QTest.qWait(10)
 
 
-check("versão é 1.7.1", C.APP_VERSION == "1.7.1", C.APP_VERSION)
+check("versão é 1.7.2", C.APP_VERSION == "1.7.2", C.APP_VERSION)
 win = C.CronometroApp()
 win.resize(1440, 900)
 win.show()
@@ -212,7 +212,7 @@ win.slider_bg_c_anim_speed.setValue(160)
 
 # ---------- cor individual dia / data / relógio ----------
 check("botões de cor individual existem",
-      win.btn_weekday_color.text() == "Cor do dia"
+      win.btn_weekday_color.text() == "Cor do dia da semana"
       and win.btn_weekday_date_color.text() == "Cor da data"
       and win.btn_weekday_time_color.text() == "Cor do relógio")
 win._set_weekday_part_color("day", "#FF0000")

@@ -932,7 +932,27 @@ BG_C_DT_MS = 66                  # ~15 fps, só com o fundo ligado
 # sequência". Monitor C: 12 fundos mais coloridos, velocidade
 # do movimento ajustável (padrão mais rápido) e botões de cor
 # individual do dia, da data e do relógio.
-APP_VERSION = "1.7.1"
+# v1.7.2 (Windows): Alan testou a v1.7.1 — verticais fluem, mas
+# sequência/loop ainda não repetia; câmera e vídeo da captura
+# travando/lentos; dígitos do cronômetro do Monitor B
+# espalhados; botões de cor do C não encontrados.
+# Sequência: o loop NATIVO infinito (setLoops) do backend
+# Windows nunca dispara EndOfMedia e a posição salta do fim
+# para o início entre notificações, pulando o limiar da rede
+# de segurança — agora NUNCA há loop nativo no mosaico
+# (sempre Once) e um watchdog de 100 ms lê posição/duração/
+# estado de cada vertical e avança/repete por conta própria
+# (fim, posição no fim, posição que voltou = wrap, ou player
+# parado no fim). Câmera: saiu da thread da interface
+# (QueuedConnection + toImage cheio + cópia a cada frame) e
+# entrou no motor da captura (slot 0, mailbox, redução por
+# planos YUV, teto de fps); vídeo da captura idem (planos
+# reduzidos direto, sem toImage em resolução cheia).
+# Dígitos do B: mesmo tamanho/visual do principal, centrados.
+# Cores do C: os 3 botões juntos e grandes logo no topo da
+# seção (antes: dia na 1ª linha, data/relógio enterrados na
+# linha 7 do grid, fora da vista).
+APP_VERSION = "1.7.2"
 
 
 def _app_data_dir():
@@ -2731,7 +2751,8 @@ def _mosaic_plane_specs():
     return _MOSAIC_PLANE_SPECS
 
 
-def _mosaic_convert_frame_planes(frame, fit, lane_w=MOSAIC_LANE_W):
+def _mosaic_convert_frame_planes(frame, fit, lane_w=MOSAIC_LANE_W,
+                                 lane_h=MOSAIC_CANVAS_H):
     """Converte o frame para o tile da faixa SEM converter o cheio.
     lane_w = largura atual da vertical (v1.7.0: 426 com 3
     verticais, 639 com 2, 1278 com 1 em tela cheia).
@@ -2769,15 +2790,19 @@ def _mosaic_convert_frame_planes(frame, fit, lane_w=MOSAIC_LANE_W):
         if (vp.x() or vp.y() or vp.width() != w or vp.height() != h):
             return None  # viewport recortado: caminho antigo decide
         disp_w, disp_h, rot = _mosaic_display_size(frame)
-        strip_ar = lane_w / float(MOSAIC_CANVAS_H)
-        if fit == "fit":
+        strip_ar = lane_w / float(lane_h)
+        if fit in ("fit", "box"):
+            # "box" (v1.7.2, captura/câmera): encaixa inteiro na
+            # caixa lane_w x lane_h, sem cortar nada.
             scale = min(lane_w / float(disp_w),
-                        MOSAIC_CANVAS_H / float(disp_h))
+                        lane_h / float(disp_h))
+            if fit == "box":
+                scale = min(1.0, scale)  # captura: nunca amplia
             dest_w = max(2, int(disp_w * scale) & ~1)
             dest_h = max(2, int(disp_h * scale) & ~1)
             crop = QRect(0, 0, disp_w, disp_h)
         else:
-            dest_w, dest_h = lane_w, MOSAIC_CANVAS_H
+            dest_w, dest_h = lane_w, lane_h
             if disp_w / float(disp_h) > strip_ar:
                 cw = max(2, int(disp_h * strip_ar))
                 crop = QRect((disp_w - cw) // 2, 0, cw, disp_h)
@@ -3294,19 +3319,20 @@ class _CapFrameEngine(QObject):
     """
 
     frame_ready = Signal(int, object, int, int, int)  # slot,img,gen,sw,sh
+    SLOTS = (0, 1, 2)  # v1.7.2: 0=câmera, 1=fundo, 2=vídeo sobre/fila
 
     def __init__(self):
         super().__init__()
         self._lock = threading.Lock()
-        self._mailbox = {1: None, 2: None}
-        self._last_accept_t = {1: 0.0, 2: 0.0}
-        self._gen = {1: 0, 2: 0}
+        self._mailbox = {k: None for k in self.SLOTS}
+        self._last_accept_t = {k: 0.0 for k in self.SLOTS}
+        self._gen = {k: 0 for k in self.SLOTS}
         self._dirty = False
         self._timer = None
         self.stats_convert_ms = []
-        self.stats_frames_in = {1: 0, 2: 0}
-        self.stats_frames_dropped = {1: 0, 2: 0}
-        self.source_size = {1: (0, 0), 2: (0, 0)}
+        self.stats_frames_in = {k: 0 for k in self.SLOTS}
+        self.stats_frames_dropped = {k: 0 for k in self.SLOTS}
+        self.source_size = {k: (0, 0) for k in self.SLOTS}
 
     def submit_frame(self, slot, frame):
         """Thread do backend: guarda o frame mais novo; custo ~µs."""
@@ -3318,13 +3344,15 @@ class _CapFrameEngine(QObject):
                 sw, sh = int(sz.width()), int(sz.height())
             except Exception:
                 sw = sh = 0
-            biggest = max(sw, sh)
-            if biggest > 2560:
-                min_dt = 0.066      # 4K: ~15 fps
-            elif biggest > 1920:
-                min_dt = 0.050      # >1080p: ~20 fps
+            # teto por PIXELS TOTAIS (vertical pesa igual):
+            # <=1080p ~30fps, >1080p ~20fps, 4K ~15fps
+            px = sw * sh
+            if px > 4_000_000:
+                min_dt = 0.066
+            elif px > 2_200_000:
+                min_dt = 0.050
             else:
-                min_dt = CAP_FRAME_MIN_DT   # ~30 fps
+                min_dt = CAP_FRAME_MIN_DT
             now = time.time()
             with self._lock:
                 if now - self._last_accept_t[slot] < min_dt:
@@ -3373,21 +3401,34 @@ class _CapFrameEngine(QObject):
                 return
             frames = dict(self._mailbox)
             gens = dict(self._gen)
-            self._mailbox = {1: None, 2: None}
+            self._mailbox = {k: None for k in self.SLOTS}
             self._dirty = False
         for slot, frame in frames.items():
             if frame is None:
                 continue
             t0 = time.perf_counter()
             try:
-                img = frame.toImage()
-                if img is None or img.isNull():
-                    continue
-                sw, sh = img.width(), img.height()
-                max_w = (CAP_FRAME_HEAVY_MAX_W if max(sw, sh) > 1920
+                disp_w, disp_h, _rot = _mosaic_display_size(frame)
+                sw, sh = disp_w, disp_h
+                heavy = (sw * sh) > 2_200_000
+                max_w = (CAP_FRAME_HEAVY_MAX_W if heavy
                          else CAP_FRAME_MAX_W)
-                if sw > max_w:
-                    img = img.scaledToWidth(max_w, Qt.FastTransformation)
+                max_h = int(max_w * 9 / 16) if sw >= sh else max_w
+                # v1.7.2: reduz os PLANOS YUV direto ao tamanho
+                # final (como o mosaico) — sem toImage() do frame
+                # inteiro, que era o peso da câmera/vídeo da
+                # captura. Formato não suportado cai no caminho
+                # antigo (toImage + escala), ainda fora da GUI.
+                img = _mosaic_convert_frame_planes(
+                    frame, "box", max_w, max_h)
+                if img is None or img.isNull():
+                    img = frame.toImage()
+                    if img is None or img.isNull():
+                        continue
+                    sw, sh = img.width(), img.height()
+                    if sw > max_w:
+                        img = img.scaledToWidth(
+                            max_w, Qt.FastTransformation)
                 if img.format() not in (
                         QImage.Format_RGB32, QImage.Format_ARGB32,
                         QImage.Format_RGB888,
@@ -4972,7 +5013,16 @@ class CronometroApp(QMainWindow):
         self._mosaic_sinks = [None, None]
         self._mosaic_audios = [None, None]
         self._mosaic_load_seq = [0, 0]  # cancela abertura pendente
-        self._mosaic_end_guard = [None, None]  # v1.7.1 anti-duplo-fim
+        self._mosaic_end_guard = [None, None]  # anti-duplo-fim
+        # v1.7.2: watchdog da sequência/loop (100 ms): posição
+        # anterior + início de cada vertical, para detectar fim
+        # mesmo quando o backend não avisa (ver _mosaic_watchdog)
+        self._mosaic_prev_pos = [0, 0]
+        self._mosaic_started_t = [0.0, 0.0]
+        self._mosaic_watch_timer = QTimer(self)
+        self._mosaic_watch_timer.setInterval(100)
+        self._mosaic_watch_timer.timeout.connect(self._mosaic_watchdog)
+        self._mosaic_watch_timer.start()
         self._mosaic_engine = None
         self._mosaic_thread = None
         self._mosaic_heavy_warned = [False, False]
@@ -5011,7 +5061,7 @@ class CronometroApp(QMainWindow):
         # duração + estado de carregamento do vídeo sobre/fila
         self._cap_engine = None
         self._cap_thread = None
-        self._cap_gen = {1: 0, 2: 0}
+        self._cap_gen = {0: 0, 1: 0, 2: 0}
         self._dur_probe_queue = []
         self._dur_probe_current = None
         self._dur_probe_player = None
@@ -7132,22 +7182,27 @@ class CronometroApp(QMainWindow):
         self.dig_cap_seg_uni = DigitoCronometro(1, self, seconds_attr="total_seconds_cap")
         for d in (self.dig_cap_min_dez, self.dig_cap_min_uni, self.dig_cap_seg_dez, self.dig_cap_seg_uni):
             try:
-                d.applySize(77, 90, 58)
+                # v1.7.2: MESMO tamanho/visual do cronômetro
+                # principal (antes teto menor = espalhado/menor)
+                d.applySize(104, 120, 77)
             except Exception:
-                d.setFixedSize(77, 90)
+                d.setFixedSize(104, 120)
             d.setToolTip("Cima: +  ·  Baixo: −  ·  Scroll do mouse: ± neste dígito")
         self._sep_cap_colon = QLabel(":")
         self._sep_cap_colon.setAlignment(Qt.AlignCenter)
-        self._sep_cap_colon.setFixedSize(24, 90)
+        self._sep_cap_colon.setFixedSize(32, 120)
         self._sep_cap_colon.setStyleSheet(
-            "color:#00FFCC; font-family:Consolas,'Courier New'; font-size:58px; font-weight:900;"
+            "color:#00FFCC; font-family:Consolas,'Courier New'; font-size:77px; font-weight:900;"
         )
         dig_cap_row = QHBoxLayout()
-        dig_cap_row.setSpacing(2)
-        dig_cap_row.setContentsMargins(0, 0, 0, 0)
+        dig_cap_row.setSpacing(3)
+        dig_cap_row.setContentsMargins(0, 2, 0, 2)
+        dig_cap_row.setAlignment(Qt.AlignCenter)
+        dig_cap_row.addStretch(1)
         for w in (self.dig_cap_min_dez, self.dig_cap_min_uni, self._sep_cap_colon,
                   self.dig_cap_seg_dez, self.dig_cap_seg_uni):
             dig_cap_row.addWidget(w)
+        dig_cap_row.addStretch(1)
         dig_cap_wrap = QWidget()
         dig_cap_wrap.setLayout(dig_cap_row)
         dig_cap_wrap.setToolTip("Ajuste cada dígito: clique cima/baixo ou scroll do mouse")
@@ -7215,11 +7270,11 @@ class CronometroApp(QMainWindow):
         # e cortava os controles em janelas estreitas.
         crow = QHBoxLayout()
         crow.setSpacing(4)
-        crow.addWidget(self.btn_cap_play)
-        crow.addWidget(dig_cap_wrap)
+        crow.addWidget(dig_cap_wrap, 1)
         right.addLayout(crow)
         crow2 = QHBoxLayout()
         crow2.setSpacing(4)
+        crow2.addWidget(self.btn_cap_play)
         for w in (self.btn_color_crono_cap, self.btn_color_clock_cap,
                   self.btn_cap_zoom_out, self.btn_cap_zoom_in, self.btn_cap_reset_media):
             try:
@@ -7253,18 +7308,35 @@ class CronometroApp(QMainWindow):
             self.btn_proj_weekday, self.btn_off_weekday,
             self.btn_weekday_blackout))
         left.addLayout(wd_row)
+        # v1.7.2: cores individuais do Monitor C JUNTAS e
+        # grandes, logo no topo da seção — o Alan não achou os
+        # botões (dia na 1ª linha do grid, data/relógio na
+        # linha 7, fora da vista). Um botão para cada escrita:
+        _lbl_cores_c = QLabel("Cores da escrita do Monitor C:")
+        _lbl_cores_c.setStyleSheet(
+            "color:#9AE8B0; font-weight:800; font-size:12px;")
+        left.addWidget(_lbl_cores_c)
+        self._row_cores_c = QHBoxLayout()
+        self._row_cores_c.setSpacing(4)
+        left.addLayout(self._row_cores_c)
         wd_cfg = QGridLayout()
         self.spin_weekday_size = QSpinBox()
         self.spin_weekday_size.setRange(24, 900)
         self.spin_weekday_size.setValue(self.weekday_font_size)
         self.spin_weekday_size.setMinimumWidth(88)
         self.spin_weekday_size.setSuffix(" px")
-        self.btn_weekday_color = QPushButton("Cor do dia")
+        self.btn_weekday_color = QPushButton("Cor do dia da semana")
+        self.btn_weekday_color.setFixedHeight(38)
+        self.btn_weekday_color.setToolTip(
+            "Escolher a cor só do DIA DA SEMANA do Monitor C")
         self.btn_weekday_color.setStyleSheet(
             f"background:{self.weekday_color}; color:#000; font-weight:700;"
         )
         self.btn_weekday_pick = QPushButton("…")
         self.btn_weekday_pick.setFixedWidth(32)
+        self.btn_weekday_pick.setFixedHeight(38)
+        self.btn_weekday_pick.setToolTip(
+            "Girar cores prontas do dia da semana")
         self.combo_weekday_font = QComboBox()
         for fam in ("Segoe UI", "Arial", "Consolas", "Tahoma", "Georgia", "Verdana", "Impact", "Comic Sans MS"):
             self.combo_weekday_font.addItem(fam)
@@ -7274,8 +7346,8 @@ class CronometroApp(QMainWindow):
         self.btn_weekday_close = QPushButton("Fechar")
         wd_cfg.addWidget(QLabel("Tamanho dia"), 0, 0)
         wd_cfg.addWidget(self.spin_weekday_size, 0, 1)
-        wd_cfg.addWidget(self.btn_weekday_color, 0, 2)
-        wd_cfg.addWidget(self.btn_weekday_pick, 0, 3)
+        self._row_cores_c.addWidget(self.btn_weekday_color, 1)
+        self._row_cores_c.addWidget(self.btn_weekday_pick)
         wd_cfg.addWidget(self.combo_weekday_font, 1, 0, 1, 2)
         wd_cfg.addWidget(self.chk_weekday_bold, 1, 2)
         wd_cfg.addWidget(self.chk_weekday_italic, 1, 3)
@@ -7393,12 +7465,14 @@ class CronometroApp(QMainWindow):
         # v1.7.1: cor individual da data e do relógio (a do dia
         # é o botão "Cor do dia" da primeira linha)
         self.btn_weekday_date_color = QPushButton("Cor da data")
+        self.btn_weekday_date_color.setFixedHeight(38)
         self.btn_weekday_date_color.setToolTip(
             "Escolher a cor só da DATA do Monitor C")
         self.btn_weekday_date_color.setStyleSheet(
             f"background:{self.weekday_date_color}; color:#000; "
             "font-weight:800;")
         self.btn_weekday_time_color = QPushButton("Cor do relógio")
+        self.btn_weekday_time_color.setFixedHeight(38)
         self.btn_weekday_time_color.setToolTip(
             "Escolher a cor só do RELÓGIO (hora) do Monitor C")
         self.btn_weekday_time_color.setStyleSheet(
@@ -7408,8 +7482,9 @@ class CronometroApp(QMainWindow):
             lambda: self._pick_weekday_part_color("date"))
         self.btn_weekday_time_color.clicked.connect(
             lambda: self._pick_weekday_part_color("time"))
-        wd_cfg.addWidget(self.btn_weekday_date_color, 7, 0, 1, 2)
-        wd_cfg.addWidget(self.btn_weekday_time_color, 7, 2, 1, 2)
+        # v1.7.2: junto do "Cor do dia da semana", no topo
+        self._row_cores_c.addWidget(self.btn_weekday_date_color, 1)
+        self._row_cores_c.addWidget(self.btn_weekday_time_color, 1)
         wd_cfg.addWidget(self.btn_weekday_close, 8, 0, 1, 4)
         left.addLayout(wd_cfg)
 
@@ -8143,8 +8218,11 @@ class CronometroApp(QMainWindow):
         self.btn_proj_weekday.clicked.connect(self.project_weekday)
         self.btn_weekday_close.clicked.connect(self.close_weekday)
         self.btn_weekday_blackout.toggled.connect(self.toggle_weekday_blackout)
-        self.btn_weekday_color.clicked.connect(self.cycle_weekday_color)
-        self.btn_weekday_pick.clicked.connect(self.pick_weekday_color)
+        # v1.7.2: os 3 botões de cor abrem a paleta do mesmo
+        # jeito; o "…" gira cores prontas do dia
+        self.btn_weekday_color.clicked.connect(
+            lambda: self._pick_weekday_part_color("day"))
+        self.btn_weekday_pick.clicked.connect(self.cycle_weekday_color)
         self.spin_weekday_size.valueChanged.connect(self._weekday_style)
         self.combo_weekday_font.currentTextChanged.connect(self._weekday_style)
         self.chk_weekday_bold.toggled.connect(self._weekday_style)
@@ -10259,14 +10337,27 @@ class CronometroApp(QMainWindow):
                 self._attach_capture_audio_input()
             except Exception as e:
                 print("[cam audio]", e)
-            # Queued = mais estável no Windows com várias placas
+            # v1.7.2: câmera pelo MOTOR da captura (slot 0).
+            # Antes: QueuedConnection entregava cada frame na
+            # thread da interface, que fazia toImage() em
+            # resolução cheia + escala + cópia a ~30-40 fps —
+            # era o travamento da captura. Agora o callback
+            # (DirectConnection, thread do backend) só guarda o
+            # frame na mailbox; conversão/redução por planos e
+            # teto de fps rodam na thread do motor, igual ao
+            # mosaico. Sem motor, cai no caminho antigo.
+            self._cap_engine_ensure()
+            self._cap_engine_bump(0)
+            self._cam_frame_cb = (
+                lambda frame: self._ingest_video_frame(frame, 0))
             try:
                 self._cam_sink.videoFrameChanged.connect(
-                    self._on_cam_frame, Qt.ConnectionType.QueuedConnection
-                )
+                    self._cam_frame_cb,
+                    Qt.ConnectionType.DirectConnection)
             except Exception:
                 try:
-                    self._cam_sink.videoFrameChanged.connect(self._on_cam_frame)
+                    self._cam_sink.videoFrameChanged.connect(
+                        self._on_cam_frame)
                 except Exception:
                     pass
             # log de erros da câmera (mostra o erro real na barra de status)
@@ -10361,16 +10452,18 @@ class CronometroApp(QMainWindow):
                         self._cam_session.setVideoSink(self._cam_sink)
                     except Exception:
                         pass
+                    _cb = getattr(self, "_cam_frame_cb", None) \
+                        or self._on_cam_frame
                     try:
-                        self._cam_sink.videoFrameChanged.disconnect(self._on_cam_frame)
+                        self._cam_sink.videoFrameChanged.disconnect(_cb)
                     except Exception:
                         pass
                     try:
                         self._cam_sink.videoFrameChanged.connect(
-                            self._on_cam_frame, Qt.ConnectionType.QueuedConnection
+                            _cb, Qt.ConnectionType.DirectConnection
                         )
                     except Exception:
-                        self._cam_sink.videoFrameChanged.connect(self._on_cam_frame)
+                        self._cam_sink.videoFrameChanged.connect(_cb)
             except Exception:
                 pass
             self._cam_busy = False
@@ -10443,7 +10536,13 @@ class CronometroApp(QMainWindow):
             pass
         try:
             if self._cam_sink is not None:
-                self._cam_sink.videoFrameChanged.disconnect(self._on_cam_frame)
+                self._cam_sink.videoFrameChanged.disconnect(
+                    getattr(self, "_cam_frame_cb", None)
+                    or self._on_cam_frame)
+        except Exception:
+            pass
+        try:
+            self._cap_engine_bump(0)  # frame velho não vaza
         except Exception:
             pass
         try:
@@ -11130,7 +11229,10 @@ class CronometroApp(QMainWindow):
             # (antes até ~60x/s em 1920x1080 com suavização = peso)
             vid_playing = bool(
                 getattr(self.capture, "vid2_playing", False)
-                or getattr(self.capture, "bg_playing", False))
+                or getattr(self.capture, "bg_playing", False)
+                # v1.7.2: câmera ligada também compõe a ~30x/s
+                # (antes só ela compunha 1080p até ~60x/s na GUI)
+                or getattr(self.capture, "camera_on", False))
             ttl = 0.033 if (mosaic_on or vid_playing) else 0.016
             if not mosaic_on and load >= 4.0:
                 ttl = 0.050
@@ -11163,7 +11265,7 @@ class CronometroApp(QMainWindow):
             ip = QPainter(img)
             try:
                 ip.setRenderHint(QPainter.SmoothPixmapTransform,
-                                 load < 3.5 and not mosaic_on
+                                 load < 3.0 and not mosaic_on
                                  and not vid_playing)
                 ip.setRenderHint(QPainter.Antialiasing, load < 3.0)
                 if mosaic_on:
@@ -11285,7 +11387,18 @@ class CronometroApp(QMainWindow):
                 return  # frame do vídeo anterior, já trocado/removido
             if img is None or img.isNull():
                 return
-            if slot == 1:
+            if slot == 0:
+                # v1.7.2: frame da câmera convertido no motor
+                self.capture.camera_frame = img
+                self.capture.camera_on = True
+                self.capture.show_camera = True
+                self._last_cam_frame_t = time.time()
+                self._last_cam_image_t = time.time()
+                try:
+                    self._cap_composite_t = 0.0
+                except Exception:
+                    pass
+            elif slot == 1:
                 self.capture.video_frame = img
                 self.capture.show_image = True
                 if getattr(self, "_bg_loading", False):
@@ -12212,8 +12325,11 @@ class CronometroApp(QMainWindow):
                 return False  # fila 1x: para no último
             idx = 0
         stage.mosaic_queue_index[i] = idx
-        self._mosaic_load(i, queue[idx], play=True, delay_ms=30,
-                          keep_audio=True)
+        # sem delay e mantendo o último frame na tela até o
+        # próximo abrir: a troca não pisca preto (pré-carga
+        # visual; abrir outro decoder em paralelo pesava mais)
+        self._mosaic_load(i, queue[idx], play=True, delay_ms=0,
+                          keep_audio=True, keep_frame=True)
         return True
 
     # ----- v1.7.0: sequência de fotos da vertical 3 -----
@@ -12545,7 +12661,7 @@ class CronometroApp(QMainWindow):
             self._mosaic_load(i, path, play=True)
 
     def _mosaic_load(self, i, path, play=False, delay_ms=20,
-                     keep_audio=False):
+                     keep_audio=False, keep_frame=False):
         """Agenda a abertura do vídeo da faixa i SEM bloquear a interface.
 
         Validar é instantâneo; criar player/abrir o arquivo vai para
@@ -12585,11 +12701,14 @@ class CronometroApp(QMainWindow):
             stage.mosaic_queues[i] = [path]
             stage.mosaic_queue_index[i] = 0
             stage.mosaic_queue_modes[i] = "one"
-        stage.mosaic_frames[i] = None
+        if not keep_frame:
+            stage.mosaic_frames[i] = None
         stage.mosaic_errors[i] = ""
         stage.mosaic_heavy[i] = False
         self._mosaic_heavy_warned[i] = False
         stage.mosaic_playing[i] = bool(play)
+        self._mosaic_prev_pos[i] = 0
+        self._mosaic_end_guard[i] = None
         self._mosaic_engine_set_lane(i, True)
         if not keep_audio:
             self._mosaic_force_muted(i)  # nasce mutado (só ele)
@@ -12649,6 +12768,8 @@ class CronometroApp(QMainWindow):
             except Exception:
                 pass
             self._mosaic_players[i] = player
+            self._mosaic_prev_pos[i] = 0
+            self._mosaic_started_t[i] = time.time()
             self._mosaic_sinks[i] = sink
             self._mosaic_audios[i] = audio
             self._mosaic_apply_audio()   # mutado (force_muted no load)
@@ -12779,22 +12900,27 @@ class CronometroApp(QMainWindow):
                 pass
 
     def _mosaic_apply_loop(self):
-        """Loop por insert (v1.7.0): Um só repete o vídeo (se o
-        Loop estiver marcado); fila toca cada vídeo 1x e avança
-        em sequência no fim (loop da fila volta ao primeiro)."""
-        stage = self.capture
-        for i, player in enumerate(self._mosaic_players):
+        """v1.7.2: NUNCA loop nativo no mosaico — sempre Once.
+
+        Causa do relato do Alan (sequência/loop não repetia no
+        Windows): com setLoops(Infinite) o backend Media
+        Foundation reinicia o vídeo sozinho, NUNCA dispara
+        EndOfMedia, e a posição salta do fim para o início entre
+        duas notificações — pulando o limiar (dur-160) da rede
+        de segurança. Pior: trocar para a fila com o vídeo já
+        tocando chamava setLoops(Once) num player que já estava
+        em loop nativo, e o backend nem sempre aceita a troca
+        em reprodução. Agora quem repete/avança é o programa:
+        fim de mídia + watchdog de posição (_mosaic_watchdog),
+        nos dois modos (um só em loop e vários em sequência).
+        """
+        for player in self._mosaic_players:
             if player is None:
                 continue
-            infinite = (
-                stage.mosaic_queue_modes[i] == "one"
-                and bool(getattr(stage, "mosaic_loop", True)))
             try:
-                player.setLoops(
-                    QMediaPlayer.Loops.Infinite if infinite
-                    else QMediaPlayer.Loops.Once)
+                player.setLoops(QMediaPlayer.Loops.Once)
             except Exception:
-                pass  # fim de mídia tratado em _mosaic_on_status
+                pass
 
     def _mosaic_on_error(self, i):
         try:
@@ -12830,7 +12956,7 @@ class CronometroApp(QMainWindow):
         self._mosaic_refresh_ui()
 
     def _mosaic_on_position(self, i, pos, player=None):
-        """Rede de segurança do fim: posição encostou na duração."""
+        """Rede de segurança do fim (posição/duração/wrap)."""
         try:
             stage = self.capture
             if not stage.mosaic_playing[i]:
@@ -12841,9 +12967,64 @@ class CronometroApp(QMainWindow):
             if player is None:
                 return
             dur = int(player.duration() or 0)
-            if dur >= 800 and int(pos or 0) >= dur - 160:
+            pos = int(pos or 0)
+            prev = int(self._mosaic_prev_pos[i] or 0)
+            self._mosaic_prev_pos[i] = pos
+            if dur < 800:
+                return
+            # fim próximo (300 ms escondem a abertura do próximo)
+            # OU posição voltou (wrap: backend reiniciou sozinho)
+            if pos >= dur - 300 or (prev > dur - 1500
+                                    and pos < prev - 800):
                 self._mosaic_handle_end(i)
                 self._mosaic_refresh_ui()
+        except Exception:
+            pass
+
+    def _mosaic_watchdog(self):
+        """v1.7.2: vigia o fim de cada vertical a cada 100 ms.
+
+        Não depende de o backend avisar: lê posição/duração/
+        estado direto do player. Detecta (a) posição no fim,
+        (b) posição que voltou ao início (wrap de loop nativo
+        residual), (c) player parado com a posição no fim.
+        Custo: 2 leituras baratas por tick, só com vídeo
+        tocando; parado/desligado, retorna na hora.
+        """
+        try:
+            stage = self.capture
+            if not getattr(stage, "mosaic_on", False):
+                return
+            now = time.time()
+            for i in range(MOSAIC_LANES):
+                player = self._mosaic_players[i]
+                if player is None or not stage.mosaic_playing[i]:
+                    continue
+                if now - float(self._mosaic_started_t[i] or 0) < 0.6:
+                    continue  # acabou de abrir: duração instável
+                try:
+                    dur = int(player.duration() or 0)
+                    pos = int(player.position() or 0)
+                except Exception:
+                    continue
+                if dur < 800:
+                    continue
+                prev = int(self._mosaic_prev_pos[i] or 0)
+                self._mosaic_prev_pos[i] = pos
+                ended = pos >= dur - 300
+                wrapped = prev > dur - 1500 and pos < prev - 800
+                stopped_at_end = False
+                if not ended and not wrapped:
+                    try:
+                        stopped = (
+                            player.playbackState()
+                            == QMediaPlayer.PlaybackState.StoppedState)
+                    except Exception:
+                        stopped = False
+                    stopped_at_end = stopped and pos >= dur - 800
+                if ended or wrapped or stopped_at_end:
+                    if self._mosaic_handle_end(i):
+                        self._mosaic_refresh_ui()
         except Exception:
             pass
 
@@ -12858,13 +13039,15 @@ class CronometroApp(QMainWindow):
                stage.mosaic_queue_modes[i])
         now = time.time()
         guard = self._mosaic_end_guard[i]
-        if guard is not None and guard[0] == key and now - guard[1] < 1.2:
+        if guard is not None and guard[0] == key and now - guard[1] < 0.45:
             return False
         self._mosaic_end_guard[i] = (key, now)
         if self._mosaic_queue_advance(i):
             return True
         if (stage.mosaic_queue_modes[i] == "one"
                 and bool(getattr(stage, "mosaic_loop", True))):
+            self._mosaic_prev_pos[i] = 0
+            self._mosaic_started_t[i] = time.time()
             try:
                 player.setPosition(0)
                 player.play()
@@ -16920,13 +17103,11 @@ class CronometroApp(QMainWindow):
                     self.lbl_hour_h.setFixedSize(sep_w, dh)
             except Exception:
                 pass
-            # dígitos da captura: mesma lógica, na linha com o botão ▶
+            # dígitos da captura (Monitor B): v1.7.2 MESMO
+            # tamanho do principal (dw/dh/fs idênticos), linha
+            # própria centrada como a do Monitor A
             try:
-                cap_budget = max(160, avail - 60)
-                dwc = int((cap_budget - 15) / 4.67)
-                dwc = max(48, min(77, dwc))
-                dhc = dwc + 13
-                fsc = int(dwc * 0.75)
+                dwc, dhc, fsc = dw, dh, fs
                 for dig in (
                     getattr(self, "dig_cap_min_dez", None),
                     getattr(self, "dig_cap_min_uni", None),
@@ -16941,7 +17122,12 @@ class CronometroApp(QMainWindow):
                         dig.setFixedSize(dwc, dhc)
                 sep_cap = getattr(self, "_sep_cap_colon", None)
                 if sep_cap is not None:
-                    sep_cap.setFixedSize(max(10, dwc // 3), dhc)
+                    sep_cap.setFixedSize(sep_w, dhc)
+                    col_cap = getattr(
+                        self, "color_crono_cap", "#00FFCC") or "#00FFCC"
+                    sep_cap.setStyleSheet(
+                        f"color:{col_cap}; font: bold "
+                        f"{max(24, int(fsc * 0.9))}px Consolas;")
             except Exception:
                 pass
             # modo compacto: spins/combos mais estreitos + rótulo da timeline
