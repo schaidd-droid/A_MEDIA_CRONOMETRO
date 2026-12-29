@@ -15,6 +15,35 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Novidade da v1.8.0 (sobre a v1.7.4) — entrega Windows
+
+**Motor GPU do Monitor B, estilo vMix/OBS** (Alan autorizou a
+mudança de arquitetura: fluidez ainda picotada em produção máxima
+e resolução degradada pelo modo adaptativo).
+
+- PVW e telão apresentam a cena em **OpenGL 3.3**: os planos YUV
+  dos vídeos/câmera (NV12, YUV420P/422P, P010/10-bit, YUYV/UYVY)
+  viram **texturas** e o shader faz conversão de cor (BT.601/709/
+  2020, faixa limitada/cheia), crop/fit, rotação de celular,
+  formas (círculo/quadrado/vertical) e a composição das camadas.
+  Sem conversão YUV->RGB, sem escala e sem composto QImage na CPU.
+- **Sem queda adaptativa de resolução** no motor GPU: nitidez
+  cheia sempre. O mesmo motor escala com a placa — Iris Xe
+  integrada no notebook atual ou RTX dedicada num PC robusto,
+  sem configuração.
+- Todas as funções do Monitor B preservadas: mosaico com
+  sequências/loop/troca de posição/desligar vertical/foto em
+  sequência/texto, câmera, vídeo de fundo, vídeo sobre, fila,
+  overlays de cronômetro/relógio/texto, blackout, desligar tela
+  e roteamento.
+- **Reserva automática:** o motor CPU anterior continua inteiro.
+  Se o contexto/shader falhar, a apresentação parar ou a tela
+  ficar preta com vídeo claro (watchdog de luminância), volta
+  sozinho ao motor CPU e avisa. Caixa **Motor GPU** nos controles
+  do Monitor B liga/desliga (preferência salva); diagnóstico
+  mostra motor GPU/CPU, fps e p95.
+- Prova final é no notebook/telão do Alan (headless não tem GL).
+
 ## Novidade da v1.7.4 (sobre a v1.7.3) — entrega Windows
 
 **Produção máxima no Monitor B** (Alan: vários vídeos verticais

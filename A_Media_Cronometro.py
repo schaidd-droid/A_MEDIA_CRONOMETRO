@@ -11,6 +11,7 @@ A Media Presenter — Cronômetro & Relógio (standalone completo)
 
 from __future__ import annotations
 
+import os
 import sys
 import math
 from datetime import datetime
@@ -729,6 +730,21 @@ from PySide6.QtWidgets import (
     QSizePolicy, QMessageBox, QDialog, QScrollArea, QSplitter, QFileDialog, QSlider, QTextEdit,
     QProgressBar, QMenu,
 )
+# v1.8.0: motor GPU do Monitor B (OpenGL 3.3, texturas YUV + shader).
+# Import opcional: sem QtOpenGL o programa segue 100% no motor CPU.
+try:
+    from PySide6.QtOpenGLWidgets import QOpenGLWidget
+    from PySide6.QtOpenGL import (
+        QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture,
+        QOpenGLPixelTransferOptions,
+    )
+    from PySide6.QtGui import QSurfaceFormat, QMatrix3x3
+    GPU_WIDGET_OK = True
+except Exception:
+    QOpenGLWidget = QWidget
+    QOpenGLShader = QOpenGLShaderProgram = QOpenGLTexture = None
+    QOpenGLPixelTransferOptions = QSurfaceFormat = QMatrix3x3 = None
+    GPU_WIDGET_OK = False
 
 try:
     from PySide6.QtMultimedia import (
@@ -1000,7 +1016,22 @@ BG_C_DT_MS = 66                  # ~15 fps, só com o fundo ligado
 # cai p/ 75% e depois 50% (fluidez primeiro, como pedido) e
 # volta sozinho quando folgar. Diagnóstico mostra fps, p95,
 # descartes e o nível do modo produção.
-APP_VERSION = "1.7.4"
+# v1.8.0 (Windows): MOTOR GPU do Monitor B, estilo vMix/OBS.
+# Alan: fluidez ainda picotada em produção máxima e resolução
+# degradada pelo adaptativo. Agora PVW e telão são superfícies
+# OpenGL 3.3: os planos YUV do QVideoSink (NV12/YUV420P/422P/
+# P010/10-bit/YUYV/UYVY/RGB) viram texturas e o shader faz
+# conversão de cor, crop/fit, rotação de celular, formas e a
+# composição das camadas — sem conversão YUV->RGB, sem escala
+# nem composto QImage na CPU, e sem queda adaptativa de
+# resolução. Escala com a placa (Iris Xe integrada ou RTX
+# dedicada, mesmo motor). O motor CPU atual continua inteiro
+# como RESERVA AUTOMÁTICA: se o contexto/shader falhar, se não
+# apresentar frames ou se a leitura de luminância mostrar
+# preto com fonte clara, volta sozinho ao caminho anterior e
+# avisa no diagnóstico (motor GPU/CPU, fps e p95). Desligável
+# na caixa "Motor GPU" e por A_MEDIA_GPU=0.
+APP_VERSION = "1.8.0"
 
 
 def _app_data_dir():
@@ -1512,6 +1543,8 @@ class OutputDisplay(QWidget):
         self.setWindowTitle(f"Saída — {role}")
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setStyleSheet("background:#000;")
+        self._gpu_widget = None
+        _gpu_attach(self, controller, "output")
         self._blackout = False
         self._timer = QTimer(self)
         self._timer.setInterval(50)
@@ -3958,6 +3991,887 @@ class CaptureStage:
         self.vid_queue_mode = "one"     # one | seq | loop
 
 
+# ---------------------------------------------------------------------------
+# v1.8.0: MOTOR GPU do Monitor B (OpenGL 3.3, estilo vMix/OBS)
+# ---------------------------------------------------------------------------
+# PVW e telão ganham uma superfície OpenGL filha (por cima do widget
+# atual, transparente ao mouse): os planos YUV do QVideoSink viram
+# texturas e o shader faz conversão de cor, crop/fit, rotação de
+# celular, formas (círculo/quadrado/vertical) e a composição das
+# camadas. Sem conversão YUV->RGB, sem escala e sem composto QImage
+# na CPU; sem queda adaptativa de resolução. O mesmo motor usa a
+# placa que estiver na máquina (Iris Xe integrada ou RTX dedicada).
+# O motor CPU anterior continua inteiro como reserva automática:
+# qualquer falha de contexto/shader/apresentação/luminância esconde
+# a superfície GPU e o caminho antigo assume na hora.
+
+def _gpu_env_override():
+    """A_MEDIA_GPU=0 força CPU; =1 força tentar GPU; None = padrão."""
+    try:
+        v = str(os.environ.get("A_MEDIA_GPU", "") or "").strip().lower()
+    except Exception:
+        return None
+    if v in ("0", "off", "no", "false", "cpu"):
+        return False
+    if v in ("1", "on", "yes", "true", "gpu"):
+        return True
+    return None
+
+
+def _gpu_default_enabled():
+    """Padrão: GPU no Windows (pedido do Alan); Mac/Linux seguem CPU."""
+    ov = _gpu_env_override()
+    if ov is not None:
+        return bool(ov and GPU_WIDGET_OK)
+    return bool(GPU_WIDGET_OK and sys.platform == "win32")
+
+
+def _gpu_yuv_rows(space_name, range_name, w, h):
+    """Matriz YUV->RGB (linhas) + offset, BT.601/709/2020, faixa
+    limitada/cheia. rgb = rows · (yuv - offset)."""
+    name = str(space_name or "").lower()
+    if "2020" in name:
+        kr, kb = 0.2627, 0.0593
+    elif "601" in name:
+        kr, kb = 0.299, 0.114
+    elif "709" in name:
+        kr, kb = 0.2126, 0.0722
+    else:  # sem metadado: HD=709, SD=601 (prática dos players)
+        kr, kb = (0.2126, 0.0722) if max(w, h) >= 1280 else (0.299, 0.114)
+    full = "full" in str(range_name or "").lower()
+    sy = 1.0 if full else 255.0 / 219.0
+    sc = 1.0 if full else 255.0 / 224.0
+    oy = 0.0 if full else 16.0 / 255.0
+    oc = 128.0 / 255.0
+    kg = 1.0 - kr - kb
+    r_cr = 2.0 * (1.0 - kr)
+    b_cb = 2.0 * (1.0 - kb)
+    g_cb = -2.0 * (1.0 - kb) * kb / kg
+    g_cr = -2.0 * (1.0 - kr) * kr / kg
+    rows = (
+        (sy, 0.0, sc * r_cr),
+        (sy, sc * g_cb, sc * g_cr),
+        (sy, sc * b_cb, 0.0),
+    )
+    return rows, (oy, oc, oc)
+
+
+# modo shader -> planos: (sub_x, sub_y, bytes/componente, componentes)
+_GPU_PLANE_TABLE = {
+    "Format_NV12": (1, [(1, 1, 1, 1), (2, 2, 1, 2)]),
+    "Format_NV21": (1, [(1, 1, 1, 1), (2, 2, 1, 2)]),  # UV trocado
+    "Format_YUV420P": (2, [(1, 1, 1, 1), (2, 2, 1, 1), (2, 2, 1, 1)]),
+    "Format_YV12": (2, [(1, 1, 1, 1), (2, 2, 1, 1), (2, 2, 1, 1)]),
+    "Format_YUV422P": (2, [(1, 1, 1, 1), (2, 1, 1, 1), (2, 1, 1, 1)]),
+    "Format_P010": (1, [(1, 1, 2, 1), (2, 2, 2, 2)]),
+    "Format_P016": (1, [(1, 1, 2, 1), (2, 2, 2, 2)]),
+    "Format_YUV420P10": (2, [(1, 1, 2, 1), (2, 2, 2, 1), (2, 2, 2, 1)]),
+    "Format_YUYV": (3, [(2, 1, 1, 4)]),   # texel RGBA = Y0 U Y1 V
+    "Format_UYVY": (4, [(2, 1, 1, 4)]),   # texel RGBA = U Y0 V Y1
+    "Format_AYUV": (6, [(1, 1, 1, 4)]),   # texel RGBA = A Y U V
+    "Format_AYUV_Premultiplied": (6, [(1, 1, 1, 4)]),
+    "Format_Y8": (5, [(1, 1, 1, 1)]),
+    "Format_Y16": (5, [(1, 1, 2, 1)]),
+}
+
+
+def _gpu_frame_descriptor(frame):
+    """Descreve o frame p/ upload GPU (sem tocar em OpenGL).
+
+    Retorna dict ou None (formato sem caminho GPU -> o chamador usa
+    frame.toImage() como camada de imagem, ainda composto na GPU).
+    """
+    try:
+        if frame is None or not frame.isValid():
+            return None
+        fmt = frame.surfaceFormat()
+        name = str(fmt.pixelFormat()).split(".")[-1]
+        entry = _GPU_PLANE_TABLE.get(name)
+        if entry is None:
+            return None
+        mode, specs = entry
+        if int(frame.planeCount()) != len(specs):
+            return None
+        w = int(frame.size().width())
+        h = int(frame.size().height())
+        if w < 2 or h < 2:
+            return None
+        disp_w, disp_h, rot = _mosaic_display_size(frame)
+        try:
+            mirrored = bool(fmt.isMirrored())
+        except Exception:
+            mirrored = False
+        try:
+            bottom_up = str(fmt.scanLineDirection()).endswith("BottomToTop")
+        except Exception:
+            bottom_up = False
+        vp = fmt.viewport()
+        viewport = (int(vp.x()), int(vp.y()),
+                    int(vp.width()), int(vp.height()))
+        if viewport[2] < 2 or viewport[3] < 2:
+            viewport = (0, 0, w, h)
+        planes = []
+        for (sx, sy, unit, comp) in specs:
+            pw = max(1, (w + sx - 1) // sx)
+            ph = max(1, (h + sy - 1) // sy)
+            planes.append({
+                "w": pw, "h": ph, "unit": unit, "comp": comp,
+                "row_bytes": pw * unit * comp,
+            })
+        try:
+            space = str(fmt.yCbCrColorSpace())
+        except Exception:
+            space = ""
+        try:
+            rng = str(fmt.colorRange())
+        except Exception:
+            rng = ""
+        rows, offset = _gpu_yuv_rows(space, rng, disp_w, disp_h)
+        # 10-bit guardado nos bits baixos (YUV420P10) precisa de
+        # escala; P010/P016 guardam nos bits altos (já ~normalizado)
+        yuv_scale = 64.0 if name == "Format_YUV420P10" else 1.0
+        return {
+            "mode": mode, "name": name, "w": w, "h": h,
+            "disp_w": disp_w, "disp_h": disp_h, "rot": rot,
+            "mirrored": mirrored, "bottom_up": bottom_up,
+            "viewport": viewport, "planes": planes,
+            "rows": rows, "offset": offset, "yuv_scale": yuv_scale,
+            "swap_uv": name in ("Format_NV21", "Format_YV12"),
+        }
+    except Exception:
+        return None
+
+
+def _gpu_uv_vectors(desc, dest_w, dest_h, fit="crop", src_rect=None):
+    """UV afim: unit (0..1 no destino) -> UV da textura guardada.
+
+    Devolve (origem, vetor_x, vetor_y). Trata crop central (cover),
+    fit (inteiro; o retângulo de destino já vem letterboxed),
+    recorte de origem (formas), rotação de celular, espelho e
+    viewport do frame.
+    """
+    disp_w = max(1, int(desc["disp_w"]))
+    disp_h = max(1, int(desc["disp_h"]))
+    if src_rect is not None:
+        sx, sy, sw, sh = src_rect
+        base = (sx / float(disp_w), sy / float(disp_h),
+                sw / float(disp_w), sh / float(disp_h))
+        eff_w, eff_h = max(1.0, float(sw)), max(1.0, float(sh))
+    else:
+        base = (0.0, 0.0, 1.0, 1.0)
+        eff_w, eff_h = float(disp_w), float(disp_h)
+    # janela visível dentro do recorte (crop = cover)
+    vx, vy, vw, vh = 0.0, 0.0, 1.0, 1.0
+    if fit == "crop" and dest_w > 0 and dest_h > 0:
+        src_ar = eff_w / eff_h
+        dest_ar = dest_w / float(dest_h)
+        if src_ar > dest_ar:
+            vw = dest_ar / src_ar
+            vx = (1.0 - vw) / 2.0
+        elif src_ar < dest_ar:
+            vh = src_ar / dest_ar
+            vy = (1.0 - vh) / 2.0
+    rot = int(desc.get("rot") or 0)
+    mirrored = bool(desc.get("mirrored"))
+    bottom_up = bool(desc.get("bottom_up"))
+    vp = desc.get("viewport") or (0, 0, desc["w"], desc["h"])
+    fw = max(1, int(desc["w"]))
+    fh = max(1, int(desc["h"]))
+
+    def _map(ux, uy):
+        # unit -> UV exibida
+        du = base[0] + (vx + ux * vw) * base[2]
+        dv = base[1] + (vy + uy * vh) * base[3]
+        if mirrored:
+            du = 1.0 - du
+        # exibida -> guardada (rotação = girar guardada p/ exibir)
+        if rot == 90:
+            su, sv = dv, 1.0 - du
+        elif rot == 180:
+            su, sv = 1.0 - du, 1.0 - dv
+        elif rot == 270:
+            su, sv = 1.0 - dv, du
+        else:
+            su, sv = du, dv
+        if bottom_up:
+            sv = 1.0 - sv
+        # viewport dentro do frame guardado
+        su = (vp[0] + su * vp[2]) / float(fw)
+        sv = (vp[1] + sv * vp[3]) / float(fh)
+        return (su, sv)
+
+    o = _map(0.0, 0.0)
+    px = _map(1.0, 0.0)
+    py = _map(0.0, 1.0)
+    return o, (px[0] - o[0], px[1] - o[1]), (py[0] - o[0], py[1] - o[1])
+
+
+def _gpu_sample_luminance(frame):
+    """Luminância média amostrada do plano Y (0..255) ou None.
+
+    Barato e esparso: serve ao watchdog anti-preto (fonte clara +
+    tela preta = GPU quebrada)."""
+    try:
+        if frame is None or not frame.isValid():
+            return None
+        if not frame.map(QVideoFrame.MapMode.ReadOnly):
+            return None
+        try:
+            mv = memoryview(frame.bits(0))
+            if len(mv) < 16:
+                return None
+            step = max(1, len(mv) // 4096)
+            sample = bytes(mv[::step])
+            if not sample:
+                return None
+            name = str(frame.surfaceFormat().pixelFormat())
+            if "P010" in name or "P016" in name or "420P10" in name \
+                    or "Y16" in name:
+                # amostras de 16 bits: byte alto manda
+                hi = sample[1::2]
+                if not hi:
+                    return None
+                return sum(hi) / float(len(hi))
+            return sum(sample) / float(len(sample))
+        finally:
+            frame.unmap()
+    except Exception:
+        return None
+
+
+class _GpuFrameHub:
+    """Caixa de correio de 1 frame por fonte (thread do backend
+    escreve, GUI lê). Sem fila: frame atrasado é substituído."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._src = {}
+        self.total_seq = 0
+
+    def submit(self, name, frame, gen=0):
+        now = time.time()
+        with self._lock:
+            cur = self._src.get(name) or {}
+            seq = int(cur.get("seq") or 0) + 1
+            lum = cur.get("lum")
+            # luminância amostrada ~1x/s por fonte (watchdog)
+            if now - float(cur.get("lum_t") or 0.0) > 1.0:
+                lum = _gpu_sample_luminance(frame)
+                lum_t = now
+            else:
+                lum_t = float(cur.get("lum_t") or 0.0)
+            self._src[name] = {
+                "frame": frame, "seq": seq, "gen": gen, "t": now,
+                "lum": lum, "lum_t": lum_t,
+                "arrivals": (list(cur.get("arrivals") or []) + [now])[-90:],
+            }
+            self.total_seq += 1
+            return seq
+
+    def get(self, name):
+        with self._lock:
+            cur = self._src.get(name)
+            return dict(cur) if cur else None
+
+    def clear(self, name):
+        with self._lock:
+            self._src.pop(name, None)
+
+    def clear_all(self):
+        with self._lock:
+            self._src.clear()
+
+    def expected_luminance(self, names):
+        vals = []
+        with self._lock:
+            for n in names:
+                cur = self._src.get(n)
+                if cur and cur.get("lum") is not None \
+                        and time.time() - float(cur.get("t") or 0) < 3.0:
+                    vals.append(float(cur["lum"]))
+        return max(vals) if vals else None
+
+    def arrival_fps(self, name):
+        with self._lock:
+            cur = self._src.get(name)
+            arr = list(cur.get("arrivals") or []) if cur else []
+        now = time.time()
+        recent = [t for t in arr if now - t <= 2.0]
+        return len(recent) / 2.0
+
+
+_GPU_VERTEX = """
+#version 330 core
+uniform vec4 u_rect;          // x0,y0,largura,altura em NDC
+uniform vec2 u_uv_origin;
+uniform vec2 u_uv_x;
+uniform vec2 u_uv_y;
+out vec2 v_unit;
+out vec2 v_uv;
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2),
+                  float(gl_VertexID & 2));
+    v_unit = p;
+    v_uv = u_uv_origin + p.x * u_uv_x + p.y * u_uv_y;
+    gl_Position = vec4(u_rect.xy + p * u_rect.zw, 0.0, 1.0);
+}
+"""
+
+_GPU_FRAGMENT = """
+#version 330 core
+uniform sampler2D u_tex0;
+uniform sampler2D u_tex1;
+uniform sampler2D u_tex2;
+uniform int u_mode;      // 0 RGBA 1 NV12/21 2 planar 3 YUYV 4 UYVY
+                         // 5 cinza 6 AYUV 7 cor sólida
+uniform int u_shape;     // 0 retângulo 1 círculo 2 borda (quad/vert)
+uniform vec2 u_dest_px;
+uniform vec2 u_src_px;
+uniform float u_alpha;
+uniform float u_yuv_scale;
+uniform int u_swap_uv;
+uniform vec3 u_row0;
+uniform vec3 u_row1;
+uniform vec3 u_row2;
+uniform vec3 u_offset;
+uniform vec4 u_color;
+in vec2 v_unit;
+in vec2 v_uv;
+out vec4 frag;
+void main() {
+    if (u_shape == 1) {
+        float r = length(v_unit - vec2(0.5)) * 2.0;
+        if (r > 1.0) discard;
+        if (r > 0.965) {
+            frag = vec4(vec3(0.85), 0.85) * u_alpha;
+            return;
+        }
+    }
+    vec4 rgba = vec4(0.0);
+    if (u_mode == 7) {
+        rgba = u_color;
+    } else if (u_mode == 0) {
+        rgba = texture(u_tex0, v_uv);
+    } else {
+        vec3 yuv;
+        if (u_mode == 1) {
+            float y = texture(u_tex0, v_uv).r;
+            vec2 uv = texture(u_tex1, v_uv).rg;
+            if (u_swap_uv == 1) uv = uv.gr;
+            yuv = vec3(y, uv);
+        } else if (u_mode == 2) {
+            float y = texture(u_tex0, v_uv).r;
+            float u = texture(u_tex1, v_uv).r;
+            float v = texture(u_tex2, v_uv).r;
+            if (u_swap_uv == 1) { float t = u; u = v; v = t; }
+            yuv = vec3(y, u, v);
+        } else if (u_mode == 3 || u_mode == 4) {
+            float px = floor(v_uv.x * u_src_px.x);
+            float pair = floor(px * 0.5);
+            vec2 puv = vec2((pair + 0.5) / max(1.0, u_src_px.x * 0.5),
+                            v_uv.y);
+            vec4 t = texture(u_tex0, puv);
+            float odd = mod(px, 2.0);
+            if (u_mode == 3) {          // Y0 U Y1 V
+                yuv = vec3(odd < 0.5 ? t.r : t.b, t.g, t.a);
+            } else {                    // U Y0 V Y1
+                yuv = vec3(odd < 0.5 ? t.g : t.a, t.r, t.b);
+            }
+        } else if (u_mode == 6) {       // A Y U V
+            vec4 t = texture(u_tex0, v_uv);
+            yuv = t.gba;
+            rgba = vec4(0.0, 0.0, 0.0, t.r);
+        } else {                        // cinza
+            float y = texture(u_tex0, v_uv).r;
+            yuv = vec3(y, 0.5, 0.5);
+        }
+        yuv *= u_yuv_scale;
+        vec3 d = yuv - u_offset;
+        vec3 rgb = vec3(dot(u_row0, d), dot(u_row1, d),
+                        dot(u_row2, d));
+        float a = (u_mode == 6) ? rgba.a : 1.0;
+        rgba = vec4(clamp(rgb, 0.0, 1.0) * a, a);
+    }
+    if (u_shape == 2) {
+        vec2 edge = min(v_unit, vec2(1.0) - v_unit) * u_dest_px;
+        if (min(edge.x, edge.y) < 2.0) {
+            rgba = mix(rgba, vec4(vec3(0.4), 0.4), 0.55);
+        }
+    }
+    frag = rgba * u_alpha;
+}
+"""
+
+
+class _GpuSceneWidget(QOpenGLWidget):
+    """Superfície GPU da cena do Monitor B (PVW ou telão).
+
+    Filha do widget atual e transparente ao mouse: se a GPU falhar,
+    ela se esconde e o desenho CPU de baixo assume sem buraco.
+    """
+
+    def __init__(self, owner, controller, kind, parent=None):
+        super().__init__(parent if parent is not None else owner)
+        self.owner = owner
+        self.controller = controller
+        self.kind = kind            # "pvw" | "output"
+        self.ready = False
+        self.failed = False
+        self.fail_reason = ""
+        self.present_times = []
+        self.present_count = 0
+        self._program = None
+        self._textures = {}         # chave -> entrada
+        self._tex_order = []
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setFocusPolicy(Qt.NoFocus)
+        if QSurfaceFormat is not None:
+            fmt = QSurfaceFormat()
+            fmt.setVersion(3, 3)
+            fmt.setProfile(QSurfaceFormat.CoreProfile)
+            fmt.setSwapInterval(1)  # vsync: ritmo da tela, sem rasgar
+            fmt.setAlphaBufferSize(8)
+            self.setFormat(fmt)
+        self.hide()
+
+    # -- ciclo de vida GL -------------------------------------------------
+    def initializeGL(self):
+        # contexto (re)criado: programa/texturas do anterior não
+        # valem mais (esconder/mostrar pode destruir o contexto)
+        self._textures = {}
+        self._tex_order = []
+        self._program = None
+        self.ready = False
+        try:
+            prog = QOpenGLShaderProgram(self)
+            if not prog.addShaderFromSourceCode(
+                    QOpenGLShader.Vertex, _GPU_VERTEX):
+                raise RuntimeError("vertex shader: " + prog.log())
+            if not prog.addShaderFromSourceCode(
+                    QOpenGLShader.Fragment, _GPU_FRAGMENT):
+                raise RuntimeError("fragment shader: " + prog.log())
+            if not prog.link():
+                raise RuntimeError("link: " + prog.log())
+            self._program = prog
+            self.ready = True
+            try:
+                self.controller._gpu_widget_ready(self)
+            except Exception:
+                pass
+        except Exception as e:
+            self.failed = True
+            self.fail_reason = str(e)
+            try:
+                QTimer.singleShot(
+                    0, lambda: self.controller._gpu_fallback(
+                        f"shader/contexto: {e}"))
+            except Exception:
+                pass
+
+    def _gl(self):
+        ctx = self.context()
+        f = ctx.functions() if ctx is not None else None
+        if f is not None:
+            try:
+                f.initializeOpenGLFunctions()
+            except Exception:
+                pass
+        return f
+
+    # -- texturas ---------------------------------------------------------
+    def _make_texture(self, w, h, comp, unit, linear=True):
+        tex = QOpenGLTexture(QOpenGLTexture.Target.Target2D)
+        fmt = {(1, 1): QOpenGLTexture.TextureFormat.R8_UNorm,
+               (2, 1): QOpenGLTexture.TextureFormat.RG8_UNorm,
+               (4, 1): QOpenGLTexture.TextureFormat.RGBA8_UNorm,
+               (1, 2): QOpenGLTexture.TextureFormat.R16_UNorm,
+               (2, 2): QOpenGLTexture.TextureFormat.RG16_UNorm,
+               (4, 2): QOpenGLTexture.TextureFormat.RGBA16_UNorm,
+               }[(comp, unit)]
+        tex.setFormat(fmt)
+        tex.setSize(int(w), int(h))
+        filt = (QOpenGLTexture.Filter.Linear if linear
+                else QOpenGLTexture.Filter.Nearest)
+        tex.setMinMagFilters(filt, filt)
+        tex.setWrapMode(QOpenGLTexture.WrapMode.ClampToEdge)
+        return tex
+
+    def _upload_plane(self, entry, idx, plane, data, bpl, linear=True):
+        """Sobe um plano p/ a textura idx da entrada (reutiliza)."""
+        w, h = int(plane["w"]), int(plane["h"])
+        comp, unit = int(plane["comp"]), int(plane["unit"])
+        textures = entry.setdefault("textures", [])
+        sizes = entry.setdefault("sizes", [])
+        while len(textures) <= idx:
+            textures.append(None)
+            sizes.append(None)
+        tex = textures[idx]
+        key = (w, h, comp, unit)
+        pf = {1: QOpenGLTexture.PixelFormat.Red,
+              2: QOpenGLTexture.PixelFormat.RG,
+              4: QOpenGLTexture.PixelFormat.RGBA}[comp]
+        pt = (QOpenGLTexture.PixelType.UInt8 if unit == 1
+              else QOpenGLTexture.PixelType.UInt16)
+        row_len = max(w, int(bpl) // max(1, comp * unit))
+        if tex is None or sizes[idx] != key:
+            if tex is not None:
+                try:
+                    tex.destroy()
+                except Exception:
+                    pass
+            tex = self._make_texture(w, h, comp, unit, linear=linear)
+            opts = QOpenGLPixelTransferOptions()
+            opts.setRowLength(row_len)
+            opts.setAlignment(1)
+            tex.setData(0, pf, pt, data, opts)
+            textures[idx] = tex
+            sizes[idx] = key
+        else:
+            # atualização no lugar: sem realocar a textura
+            f = self._gl()
+            tex.bind(0)
+            gl_fmt = {1: 0x1903, 2: 0x8227, 4: 0x1908}[comp]  # R/RG/RGBA
+            gl_type = 0x1401 if unit == 1 else 0x1403
+            f.glPixelStorei(0x0CF2, row_len)   # UNPACK_ROW_LENGTH
+            f.glPixelStorei(0x0CF5, 1)         # UNPACK_ALIGNMENT
+            f.glTexSubImage2D(0x0DE1, 0, 0, 0, w, h,
+                              gl_fmt, gl_type, data)
+            f.glPixelStorei(0x0CF2, 0)
+        return tex
+
+    def _entry(self, key):
+        entry = self._textures.get(key)
+        if entry is None:
+            entry = {"textures": [], "sizes": [], "seq": -1}
+            self._textures[key] = entry
+            self._tex_order.append(key)
+            # poda imagens antigas (vídeos ficam: são poucas fontes)
+            while len(self._tex_order) > 40:
+                old = self._tex_order.pop(0)
+                if isinstance(old, tuple) and old and old[0] == "vid":
+                    self._tex_order.append(old)
+                    break
+                ent = self._textures.pop(old, None)
+                if ent:
+                    for t in ent.get("textures") or []:
+                        if t is not None:
+                            try:
+                                t.destroy()
+                            except Exception:
+                                pass
+        return entry
+
+    def _video_textures(self, layer):
+        """Texturas do frame atual da fonte (upload só se mudou)."""
+        src = layer["source"]
+        entry = self._entry(("vid", src["name"]))
+        if entry.get("seq") == src["seq"] and entry.get("textures"):
+            return entry
+        frame = src["frame"]
+        desc = _gpu_frame_descriptor(frame)
+        if desc is None:
+            # formato sem caminho direto: converte 1x e compõe na GPU
+            img = frame.toImage()
+            if img is None or img.isNull():
+                return None
+            return self._image_entry(("vid", src["name"]), img,
+                                     seq=src["seq"])
+        if not frame.map(QVideoFrame.MapMode.ReadOnly):
+            return entry if entry.get("textures") else None
+        try:
+            linear = desc["mode"] not in (3, 4)
+            for idx, plane in enumerate(desc["planes"]):
+                bpl = int(frame.bytesPerLine(idx))
+                mv = memoryview(frame.bits(idx))
+                need = bpl * int(plane["h"])
+                data = bytes(mv[:need])
+                self._upload_plane(entry, idx, plane, data, bpl,
+                                   linear=linear)
+        finally:
+            frame.unmap()
+        entry["seq"] = src["seq"]
+        entry["desc"] = desc
+        # planos excedentes de um formato anterior somem
+        n = len(desc["planes"])
+        for t in (entry.get("textures") or [])[n:]:
+            if t is not None:
+                try:
+                    t.destroy()
+                except Exception:
+                    pass
+        entry["textures"] = (entry.get("textures") or [])[:n]
+        entry["sizes"] = (entry.get("sizes") or [])[:n]
+        return entry
+
+    def _image_entry(self, key, img, seq=None):
+        entry = self._entry(key)
+        if entry.get("textures") and (
+                (seq is not None and entry.get("seq") == seq)
+                or (seq is None
+                    and entry.get("img_key") == key)):
+            return entry
+        if img is None or img.isNull():
+            return None
+        if not isinstance(img, QImage):
+            img = img.toImage()  # QPixmap (fundo/slideshow/gif)
+            if img is None or img.isNull():
+                return None
+        rgba = img if img.format() == \
+            QImage.Format_RGBA8888_Premultiplied else \
+            img.convertToFormat(QImage.Format_RGBA8888_Premultiplied)
+        w, h = rgba.width(), rgba.height()
+        bpl = rgba.bytesPerLine()
+        data = bytes(memoryview(rgba.bits())[:bpl * h])
+        plane = {"w": w, "h": h, "comp": 4, "unit": 1}
+        self._upload_plane(entry, 0, plane, data, bpl, linear=True)
+        entry["textures"] = entry["textures"][:1]
+        entry["sizes"] = entry["sizes"][:1]
+        entry["seq"] = seq
+        entry["img_key"] = key
+        entry["desc"] = None
+        return entry
+
+    # -- desenho ----------------------------------------------------------
+    def paintGL(self):
+        if self.failed or self._program is None:
+            return
+        try:
+            self._paint_scene()
+        except Exception as e:
+            self.failed = True
+            self.fail_reason = str(e)
+            try:
+                QTimer.singleShot(
+                    0, lambda: self.controller._gpu_fallback(
+                        f"desenho GPU: {e}"))
+            except Exception:
+                pass
+
+    def _paint_scene(self):
+        c = self.controller
+        f = self._gl()
+        dpr = 1.0
+        try:
+            dpr = float(self.devicePixelRatioF() or 1.0)
+        except Exception:
+            pass
+        f.glViewport(0, 0, max(1, int(self.width() * dpr)),
+                     max(1, int(self.height() * dpr)))
+        blackout = bool(getattr(self.owner, "_blackout", False)) \
+            if self.kind == "output" else False
+        f.glClearColor(0.0, 0.0, 0.0, 1.0)
+        f.glClear(0x4000)  # COLOR_BUFFER_BIT
+        if blackout:
+            self._note_present()
+            return
+        layers = c._gpu_scene_layers()
+        prog = self._program
+        prog.bind()
+        try:
+            f.glEnable(0x0BE2)                    # BLEND
+            f.glBlendFunc(1, 0x0303)              # ONE, 1-SRC_ALPHA
+            f.glDisable(0x0B71)                   # DEPTH_TEST
+            for layer in layers:
+                self._draw_layer(f, prog, layer)
+        finally:
+            prog.release()
+        self._note_present()
+        if self.kind == "pvw":
+            self._paint_pvw_chrome()
+
+    def _note_present(self):
+        now = time.time()
+        self.present_count += 1
+        self.present_times.append(now)
+        if len(self.present_times) > 240:
+            del self.present_times[:120]
+
+    def present_stats(self):
+        now = time.time()
+        recent = [t for t in self.present_times if now - t <= 2.0]
+        fps = len(recent) / 2.0
+        iv = [(b - a) * 1000.0 for a, b in
+              zip(self.present_times[-90:], self.present_times[-89:])]
+        iv = [v for v in iv if 0 < v < 1000]
+        p95 = sorted(iv)[min(len(iv) - 1, int(0.95 * len(iv)))] \
+            if iv else 0.0
+        return fps, p95
+
+    def _draw_layer(self, f, prog, layer):
+        kind = layer.get("kind")
+        x, y, w, h = layer["rect"]
+        if w <= 0 or h <= 0:
+            return
+        # destino em NDC (canvas 1920x1080 -> -1..1, y invertido)
+        nx = 2.0 * x / CANVAS_W - 1.0
+        ny = 1.0 - 2.0 * (y + h) / CANVAS_H
+        nw = 2.0 * w / CANVAS_W
+        nh = 2.0 * h / CANVAS_H
+        prog.setUniformValue("u_rect", nx, ny, nw, nh)
+        prog.setUniformValue("u_dest_px", float(w), float(h))
+        prog.setUniformValue("u_alpha", float(layer.get("alpha", 1.0)))
+        shape = {"circle": 1, "square": 2, "vertical": 2}.get(
+            str(layer.get("shape") or ""), 0)
+        prog.setUniformValue("u_shape", int(shape))
+        if kind == "color":
+            col = layer["color"]
+            a = col.alphaF()
+            prog.setUniformValue("u_mode", 7)
+            prog.setUniformValue(
+                "u_color", col.redF() * a, col.greenF() * a,
+                col.blueF() * a, a)
+            prog.setUniformValue("u_uv_origin", 0.0, 0.0)
+            prog.setUniformValue("u_uv_x", 1.0, 0.0)
+            prog.setUniformValue("u_uv_y", 0.0, 1.0)
+            f.glDrawArrays(0x0005, 0, 4)
+            return
+        if kind == "video":
+            entry = self._video_textures(layer)
+            if entry is None or not entry.get("textures"):
+                return
+            desc = entry.get("desc")
+            if desc is None:
+                # caiu p/ imagem convertida
+                self._bind_entry(prog, entry)
+                prog.setUniformValue("u_mode", 0)
+                self._set_uv(prog, layer, None)
+                f.glDrawArrays(0x0005, 0, 4)
+                return
+            self._bind_entry(prog, entry)
+            prog.setUniformValue("u_mode", int(desc["mode"]))
+            prog.setUniformValue("u_swap_uv",
+                                 1 if desc["swap_uv"] else 0)
+            prog.setUniformValue("u_yuv_scale",
+                                 float(desc["yuv_scale"]))
+            prog.setUniformValue("u_src_px", float(desc["disp_w"]),
+                                 float(desc["disp_h"]))
+            rows = desc["rows"]
+            prog.setUniformValue("u_row0", *rows[0])
+            prog.setUniformValue("u_row1", *rows[1])
+            prog.setUniformValue("u_row2", *rows[2])
+            prog.setUniformValue("u_offset", *desc["offset"])
+            self._set_uv(prog, layer, desc)
+            f.glDrawArrays(0x0005, 0, 4)
+            return
+        if kind == "image":
+            img = layer.get("image")
+            if img is None or img.isNull():
+                return
+            entry = self._image_entry(layer["key"], img)
+            if entry is None:
+                return
+            self._bind_entry(prog, entry)
+            prog.setUniformValue("u_mode", 0)
+            # imagem: UV simples c/ recorte de origem opcional
+            desc = {"disp_w": img.width(), "disp_h": img.height(),
+                    "rot": 0, "mirrored": False, "bottom_up": False,
+                    "viewport": (0, 0, img.width(), img.height()),
+                    "w": img.width(), "h": img.height()}
+            self._set_uv(prog, layer, desc)
+            f.glDrawArrays(0x0005, 0, 4)
+            return
+
+    def _bind_entry(self, prog, entry):
+        for unit in range(3):
+            prog.setUniformValue(f"u_tex{unit}", int(unit))
+        for unit, tex in enumerate(entry.get("textures") or []):
+            if tex is not None:
+                tex.bind(unit)
+
+    def _set_uv(self, prog, layer, desc):
+        x, y, w, h = layer["rect"]
+        if desc is None:
+            origin, vx, vy = (0.0, 0.0), (1.0, 0.0), (0.0, 1.0)
+        else:
+            origin, vx, vy = _gpu_uv_vectors(
+                desc, w, h, fit=layer.get("fit") or "crop",
+                src_rect=layer.get("src_rect"))
+        prog.setUniformValue("u_uv_origin", float(origin[0]),
+                             float(origin[1]))
+        prog.setUniformValue("u_uv_x", float(vx[0]), float(vx[1]))
+        prog.setUniformValue("u_uv_y", float(vy[0]), float(vy[1]))
+
+    def _paint_pvw_chrome(self):
+        """Moldura + botão ▶/⏸ do PVW por cima da cena GPU."""
+        try:
+            owner = self.owner
+            p = QPainter(self)
+            try:
+                p.setRenderHint(QPainter.Antialiasing, True)
+                p.setPen(QPen(QColor(50, 80, 110), 2))
+                p.setBrush(Qt.NoBrush)
+                p.drawRect(0, 0, max(1, self.width() - 1),
+                           max(1, self.height() - 1))
+                wr = owner._watermark_rect()
+                if wr is not None:
+                    fx, fy, fw, fh = owner._frame()
+                    wr = wr.translated(-fx, -fy)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(0, 0, 0, 130))
+                    p.drawEllipse(wr)
+                    p.setPen(QPen(QColor(255, 255, 255, 210), 2))
+                    p.setBrush(QColor(255, 255, 255, 210))
+                    playing = bool(getattr(
+                        self.controller.capture, "bg_playing", False))
+                    if playing:
+                        bw = max(3, wr.width() // 7)
+                        gap = max(3, wr.width() // 6)
+                        bh = int(wr.height() * 0.42)
+                        cx, cy = wr.center().x(), wr.center().y()
+                        p.fillRect(cx - gap, cy - bh // 2, bw, bh,
+                                   QColor(255, 255, 255, 220))
+                        p.fillRect(cx + gap - bw, cy - bh // 2, bw, bh,
+                                   QColor(255, 255, 255, 220))
+                    else:
+                        tri = QPolygon([
+                            QPoint(wr.x() + int(wr.width() * 0.36),
+                                   wr.y() + int(wr.height() * 0.28)),
+                            QPoint(wr.x() + int(wr.width() * 0.36),
+                                   wr.y() + int(wr.height() * 0.72)),
+                            QPoint(wr.x() + int(wr.width() * 0.74),
+                                   wr.y() + int(wr.height() * 0.50)),
+                        ])
+                        p.drawPolygon(tri)
+            finally:
+                p.end()
+        except Exception:
+            pass
+
+
+def _gpu_attach(owner, controller, kind):
+    """Cria (1x) a superfície GPU filha do widget do Monitor B."""
+    gl = getattr(owner, "_gpu_widget", None)
+    if gl is None and GPU_WIDGET_OK:
+        try:
+            gl = _GpuSceneWidget(owner, controller, kind)
+            owner._gpu_widget = gl
+        except Exception:
+            owner._gpu_widget = None
+            gl = None
+    return gl
+
+
+def _gpu_sync_geometry(owner, kind):
+    """Posiciona a superfície GPU sobre a área da cena do dono."""
+    gl = getattr(owner, "_gpu_widget", None)
+    if gl is None:
+        return None
+    try:
+        if kind == "pvw":
+            x, y, w, h = owner._frame()
+        else:
+            mode = getattr(owner.controller, "cap_fill_mode",
+                           "fill") or "fill"
+            if mode == "fill":
+                mode = "stretch"
+            x, y, w, h = place_1080(owner.width(), owner.height(),
+                                    mode)
+        gl.setGeometry(int(x), int(y), max(1, int(w)), max(1, int(h)))
+    except Exception:
+        pass
+    return gl
+
+
 class CapturePreview(QWidget):
     """PVW da captura + overlays (preview da cena 1080p).
     Arrastar/scroll aqui ajusta SÓ o overlay da captura (independente do telão crono).
@@ -3979,11 +4893,17 @@ class CapturePreview(QWidget):
             "• Scroll no cronômetro/relógio = fonte"
         )
         self._drag_which = None
+        self._gpu_widget = None
+        _gpu_attach(self, controller, "pvw")
         self._timer = QTimer(self)
         self._timer.setInterval(33)  # ~30 fps PVW — vídeo mais fluido
         self._timer.timeout.connect(self._safe_tick)
         self._timer.start()
         self._tick_busy = False
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        _gpu_sync_geometry(self, "pvw")
 
     def _frame(self):
         W, H = max(1, self.width()), max(1, self.height())
@@ -4388,11 +5308,23 @@ class CapturePreview(QWidget):
             pass
         self._tick_busy = True
         try:
-            self.update()
+            gl = getattr(self, "_gpu_widget", None)
+            if gl is not None and gl.isVisible():
+                _gpu_sync_geometry(self, "pvw")
+                gl.update()
+            else:
+                self.update()
         finally:
             self._tick_busy = False
 
     def paintEvent(self, event):
+        # GPU visível cobre a cena: CPU só pinta o fundo do PVW
+        gl = getattr(self, "_gpu_widget", None)
+        if gl is not None and gl.isVisible():
+            p = QPainter(self)
+            p.fillRect(self.rect(), QColor(10, 14, 20))
+            p.end()
+            return
         p = QPainter(self)
         try:
             _live = self.controller._cap_live()
@@ -4474,7 +5406,14 @@ class CaptureOutput(QWidget):
 
     def set_blackout(self, on):
         self._blackout = bool(on)
+        gl = getattr(self, "_gpu_widget", None)
+        if gl is not None and gl.isVisible():
+            gl.update()
         self.update()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        _gpu_sync_geometry(self, "output")
 
     def show_on_screen(self, screen_index, fullscreen=True):
         show_output_window(self, screen_index, fullscreen)
@@ -4506,11 +5445,22 @@ class CaptureOutput(QWidget):
             pass
         self._tick_busy = True
         try:
-            self.update()
+            gl = getattr(self, "_gpu_widget", None)
+            if gl is not None and gl.isVisible():
+                _gpu_sync_geometry(self, "output")
+                gl.update()
+            else:
+                self.update()
         finally:
             self._tick_busy = False
 
     def paintEvent(self, event):
+        gl = getattr(self, "_gpu_widget", None)
+        if gl is not None and gl.isVisible():
+            p = QPainter(self)
+            p.fillRect(self.rect(), QColor(0, 0, 0))
+            p.end()
+            return
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(0, 0, 0))
         if self._blackout:
@@ -5264,6 +6214,9 @@ class _RemoteHandler(BaseHTTPRequestHandler):
 
 
 class CronometroApp(QMainWindow):
+    # v1.8.0: sinais do motor GPU (backend -> GUI, queued)
+    _gpu_frame_signal = Signal()
+    _gpu_first_signal = Signal(str, int, int, int)
     COLORS = [
         "#00FFCC", "#FFFFFF", "#FFCC00", "#FF4444", "#66B2FF",
         "#FF66CC", "#AAFF66", "#FF8800", "#CC99FF", "#00E5FF",
@@ -5418,6 +6371,7 @@ class CronometroApp(QMainWindow):
         # Captura 1080p + overlay (ajuste INDEPENDENTE do telão só-cronômetro)
         self.capture = CaptureStage()
         self.capture_outputs = {}
+        self._gpu_init_state()  # v1.8.0 motor GPU Monitor B
         self._slide_timer = QTimer(self)
         self._slide_timer.setSingleShot(False)
         self._slide_timer.timeout.connect(self._slideshow_tick)
@@ -5570,6 +6524,10 @@ class CronometroApp(QMainWindow):
         # não serem sobrescritas pelos valores padrão acima.
         try:
             self._load_settings()
+        except Exception:
+            pass
+        try:
+            self._gpu_apply_mode()
         except Exception:
             pass
 
@@ -6994,7 +7952,22 @@ class CronometroApp(QMainWindow):
             "Ritmo real de frames entregues à tela no Monitor B e "
             "frames descartados pelo motor (excesso/atraso). "
             "Vídeo de 30 fps deve ficar perto de 30 fps aqui.")
-        left.addWidget(self.lbl_perf_b)
+        _gpu_row = QHBoxLayout()
+        self.chk_gpu_b = QCheckBox("Motor GPU")
+        self.chk_gpu_b.setChecked(bool(
+            getattr(self, "_gpu_user_enabled", False)))
+        self.chk_gpu_b.setEnabled(bool(GPU_WIDGET_OK))
+        self.chk_gpu_b.setToolTip(
+            "Monitor B na placa de vídeo (Iris Xe ou dedicada): "
+            "vídeos/câmera compostos na GPU, sem degradar a "
+            "resolução. Se falhar, volta sozinho ao motor CPU.")
+        self.chk_gpu_b.setStyleSheet(
+            "color:#9AD0FF; font-weight:700; font-size:11px;")
+        self.chk_gpu_b.toggled.connect(
+            lambda on: self._gpu_set_enabled(bool(on)))
+        _gpu_row.addWidget(self.chk_gpu_b)
+        _gpu_row.addWidget(self.lbl_perf_b, 1)
+        left.addLayout(_gpu_row)
         # v1.6.4: sem volume geral — o som é por vídeo (Som 1/Som 2
         # debaixo de cada vídeo, independentes, nascendo mutados).
         self.chk_mosaic.toggled.connect(self._mosaic_set_enabled)
@@ -11768,6 +12741,14 @@ class CronometroApp(QMainWindow):
             str(getattr(self, "color_clock_cap", "") or ""),
             bool(getattr(self, "expired_cap_active", False)),
             bool(getattr(self, "footer_cap_active", False)),
+            int(getattr(getattr(self, "_gpu_hub", None),
+                        "total_seq", 0) or 0),
+            bool(self._gpu_is_active())
+            if hasattr(self, "_gpu_user_enabled") else False,
+            tuple(getattr(st, "mosaic_order", ()) or ()),
+            tuple(getattr(st, "mosaic_visible", ()) or ()),
+            str(getattr(st, "mosaic_fit", "") or ""),
+            id(getattr(st, "mosaic_panel_tile", None)),
             str(getattr(self, "footer_cap_text", "") or ""),
             int(getattr(self, "footer_cap_font", 0) or 0),
             tuple(getattr(self, "pos_footer_cap", ()) or ()),
@@ -11829,7 +12810,7 @@ class CronometroApp(QMainWindow):
                str(getattr(self, "footer_cap_color", "") or ""))
         if getattr(self, "_overlay_layer_key", None) == key:
             return getattr(self, "_overlay_layer_img", None)
-        img = QImage(tw, th, QImage.Format_ARGB32_Premultiplied)
+        img = QImage(tw, th, QImage.Format_RGBA8888_Premultiplied)
         img.fill(Qt.transparent)
         k = tw / float(CANVAS_W)
         ip = QPainter(img)
@@ -12015,6 +12996,33 @@ class CronometroApp(QMainWindow):
             self._last_cap_repaint_t = now
         except Exception:
             pass
+        # v1.8.0: GPU ativa = atualiza as superfícies OpenGL
+        # (telão prioridade; PVW meia taxa com telão aberto)
+        if self._gpu_is_active():
+            try:
+                outs = list(getattr(self, "capture_outputs",
+                                    {}).values())
+                for w in outs:
+                    gl = _gpu_sync_geometry(w, "output")
+                    if gl is not None and gl.isVisible():
+                        gl.update()
+                    else:
+                        w.update()
+                pv = getattr(self, "preview_capture", None)
+                if pv is not None:
+                    if outs:
+                        self._gpu_pvw_half = not getattr(
+                            self, "_gpu_pvw_half", False)
+                        if self._gpu_pvw_half:
+                            return
+                    gl = _gpu_sync_geometry(pv, "pvw")
+                    if gl is not None and gl.isVisible():
+                        gl.update()
+                    else:
+                        pv.update()
+            except Exception:
+                pass
+            return
         try:
             if hasattr(self, "preview_capture") and self.preview_capture is not None:
                 self.preview_capture.update()
@@ -12064,6 +13072,12 @@ class CronometroApp(QMainWindow):
     def _cap_engine_bump(self, slot):
         """Invalida frames do vídeo anterior do slot (troca/limpeza)."""
         try:
+            if getattr(self, "_gpu_hub", None) is not None:
+                self._gpu_hub.clear(f"cap{slot}")
+            self._gpu_seen_gen.pop(f"cap{slot}", None)
+        except Exception:
+            pass
+        try:
             eng = self._cap_engine_ensure()
             self._cap_gen[slot] = eng.bump_gen(slot)
         except Exception:
@@ -12079,6 +13093,18 @@ class CronometroApp(QMainWindow):
         """
         try:
             eng = getattr(self, "_cap_engine", None)
+            # v1.8.0: GPU ativa = câmera/fundo/vídeo-sobre direto
+            # p/ textura; CPU quente com 1 frame/2 s p/ fallback.
+            if self._gpu_is_active():
+                if self._gpu_submit(f"cap{slot}", frame,
+                                    gen=int(self._cap_gen.get(
+                                        slot, 0) or 0)):
+                    if eng is not None:
+                        self._gpu_warm_cpu(
+                            f"cap{slot}", frame,
+                            lambda fr, slot=slot:
+                                eng.submit_frame(slot, fr))
+                    return
             if eng is not None:
                 eng.submit_frame(slot, frame)
         except Exception:
@@ -12386,6 +13412,608 @@ class CronometroApp(QMainWindow):
         stage.mosaic_panel_playing = bool(
             getattr(stage, "mosaic_panel_playing", True))
 
+    # ===== v1.8.0: MOTOR GPU do Monitor B ============================
+    # PVW/telão apresentam a cena em OpenGL (texturas YUV + shader);
+    # o motor CPU segue como reserva automática (ver _gpu_fallback).
+
+    def _gpu_init_state(self):
+        self._gpu_hub = _GpuFrameHub()
+        self._gpu_user_enabled = _gpu_default_enabled()
+        self._gpu_failed = False
+        self._gpu_fail_reason = ""
+        self._gpu_attempt_t = 0.0
+        self._gpu_seen_gen = {}
+        self._gpu_warm_t = {}
+        self._gpu_last_signal_t = 0.0
+        self._gpu_black_checks = 0
+        self._gpu_stall_checks = 0
+        self._gpu_last_present = -1
+        self._gpu_text_cache = {}
+        try:
+            self._gpu_frame_signal.connect(self._gpu_on_frame_signal)
+            self._gpu_first_signal.connect(self._gpu_on_first_frame)
+        except Exception:
+            pass
+
+    def _gpu_is_active(self):
+        return bool(GPU_WIDGET_OK
+                    and getattr(self, "_gpu_user_enabled", False)
+                    and not getattr(self, "_gpu_failed", False))
+
+    def _gpu_owners(self):
+        owners = []
+        pv = getattr(self, "preview_capture", None)
+        if pv is not None:
+            owners.append((pv, "pvw"))
+        for w in list(getattr(self, "capture_outputs", {}).values()):
+            owners.append((w, "output"))
+        return owners
+
+    def _gpu_apply_mode(self):
+        """Mostra/esconde as superfícies GPU conforme o motor atual."""
+        active = self._gpu_is_active()
+        if active and not self._gpu_attempt_t:
+            self._gpu_attempt_t = time.time()
+        for owner, kind in self._gpu_owners():
+            gl = _gpu_attach(owner, self, kind)
+            if gl is None:
+                continue
+            _gpu_sync_geometry(owner, kind)
+            try:
+                if active:
+                    gl.show()
+                    gl.raise_()
+                    gl.update()
+                else:
+                    gl.hide()
+                    owner.update()
+            except Exception:
+                pass
+        if active:
+            # GPU não degrada resolução: adaptativo CPU desligado
+            try:
+                if int(getattr(self, "_prod_level", 0) or 0):
+                    self._apply_prod_level(0)
+            except Exception:
+                pass
+
+    def _gpu_set_enabled(self, on, save=True):
+        on = bool(on and GPU_WIDGET_OK)
+        self._gpu_user_enabled = on
+        if on:
+            # religar = nova tentativa (limpa falha anterior)
+            self._gpu_failed = False
+            self._gpu_fail_reason = ""
+            self._gpu_attempt_t = time.time()
+            self._gpu_black_checks = 0
+            self._gpu_stall_checks = 0
+        chk = getattr(self, "chk_gpu_b", None)
+        if chk is not None and chk.isChecked() != on:
+            chk.blockSignals(True)
+            chk.setChecked(on)
+            chk.blockSignals(False)
+        self._gpu_apply_mode()
+        self._request_cap_repaint()
+        if save:
+            try:
+                self._save_settings(quiet=True)
+            except Exception:
+                pass
+
+    def _gpu_widget_ready(self, gl):
+        self._gpu_attempt_t = 0.0
+        try:
+            log_error("gpu-monitor-b",
+                      text=f"superfície {gl.kind} pronta (OpenGL 3.3)")
+        except Exception:
+            pass
+
+    def _gpu_fallback(self, reason):
+        """GPU falhou: volta ao motor CPU na hora, sem tela preta."""
+        if getattr(self, "_gpu_failed", False):
+            return
+        self._gpu_failed = True
+        self._gpu_fail_reason = str(reason or "falha desconhecida")
+        try:
+            log_error("gpu-monitor-b-fallback",
+                      text=self._gpu_fail_reason)
+        except Exception:
+            pass
+        self._gpu_apply_mode()
+        # motores CPU acordam já; próximos frames vão p/ eles
+        try:
+            self._mosaic_engine_ensure()
+            self._cap_engine_ensure()
+            self._cap_composite_t = 0.0
+        except Exception:
+            pass
+        self._request_cap_repaint()
+        try:
+            self._set_pvw_status(
+                "Motor GPU indisponível nesta máquina — Monitor B "
+                f"no motor CPU (reserva automática). {reason}")
+        except Exception:
+            pass
+
+    def _gpu_submit(self, name, frame, gen=0):
+        """Frame novo p/ o hub GPU (thread do backend: só mailbox)."""
+        try:
+            hub = getattr(self, "_gpu_hub", None)
+            if hub is None:
+                return False
+            hub.submit(name, frame, gen)
+            if self._gpu_seen_gen.get(name) != gen:
+                self._gpu_seen_gen[name] = gen
+                try:
+                    sw, sh, _r = _mosaic_display_size(frame)
+                except Exception:
+                    sw = sh = 0
+                self._gpu_first_signal.emit(name, int(gen or 0),
+                                            int(sw), int(sh))
+            now = time.time()
+            if now - float(self._gpu_last_signal_t or 0.0) >= 0.008:
+                self._gpu_last_signal_t = now
+                self._gpu_frame_signal.emit()
+            return True
+        except Exception:
+            return False
+
+    def _gpu_warm_cpu(self, name, frame, cpu_submit):
+        """1 frame a cada ~2 s p/ o motor CPU: reserva quente p/
+        fallback instantâneo, sem pagar a conversão por frame."""
+        try:
+            now = time.time()
+            if now - float(self._gpu_warm_t.get(name) or 0.0) >= 2.0:
+                self._gpu_warm_t[name] = now
+                cpu_submit(frame)
+        except Exception:
+            pass
+
+    def _gpu_on_frame_signal(self):
+        self._request_cap_repaint()
+
+    def _gpu_on_first_frame(self, name, gen, sw, sh):
+        """Efeitos do 1º frame que antes vinham do motor CPU."""
+        try:
+            stage = self.capture
+            if name.startswith("mosaic"):
+                i = int(name[-1])
+                if stage.mosaic_frames[i] is None:
+                    tile = QImage(2, 2, QImage.Format_RGB32)
+                    tile.fill(QColor(8, 10, 16))
+                    stage.mosaic_frames[i] = tile
+                if stage.mosaic_errors[i]:
+                    stage.mosaic_errors[i] = ""
+                    self._mosaic_refresh_ui()
+                _dt, heavy = _mosaic_frame_limits(sw, sh)
+                if heavy and not self._mosaic_heavy_warned[i] \
+                        and stage.mosaic_paths[i]:
+                    self._mosaic_heavy_warned[i] = True
+                    stage.mosaic_heavy[i] = True
+                    self._set_pvw_status(
+                        f"Mosaico vídeo {i + 1} é pesado ({sw}x{sh}) — "
+                        "motor GPU apresenta sem degradar a resolução")
+            elif name == "cap0":
+                stage.camera_on = True
+                stage.show_camera = True
+                self._last_cam_frame_t = time.time()
+                self._last_cam_image_t = time.time()
+            elif name == "cap1":
+                stage.show_image = True
+                if getattr(self, "_bg_loading", False):
+                    self._bg_loading = False
+                    if not getattr(stage, "bg_playing", False):
+                        try:
+                            if self._cap_player is not None:
+                                self._cap_player.pause()
+                        except Exception:
+                            pass
+                        self._set_pvw_status(
+                            "Vídeo pronto · "
+                            f"{Path(str(stage.bg_path or '')).name} "
+                            "(pause) · clique=play · scroll=tamanho")
+            elif name == "cap2":
+                stage.show_image2 = True
+                if getattr(self, "_vid2_loading", False):
+                    self._vid2_loading = False
+                    want_play = bool(getattr(self, "_vid2_want_play",
+                                             False))
+                    self._vid2_want_play = False
+                    pl = getattr(self, "_cap_player2", None)
+                    try:
+                        if want_play:
+                            if pl is not None:
+                                pl.play()
+                            stage.vid2_playing = True
+                        else:
+                            if pl is not None:
+                                pl.pause()
+                            stage.vid2_playing = False
+                    except Exception:
+                        pass
+                    self._vidq_refresh_label()
+            self._request_cap_repaint()
+        except Exception:
+            pass
+
+    # -- cena em camadas (mesma composição do desenho CPU) -------------
+    def _gpu_image_layer(self, obj, rect, fit="fit", src_rect=None,
+                         shape=None, alpha=1.0):
+        if obj is None:
+            return None
+        try:
+            if obj.isNull():
+                return None
+            key = ("img", id(obj), int(obj.cacheKey()),
+                   int(obj.width()), int(obj.height()))
+        except Exception:
+            return None
+        return {"kind": "image", "image": obj, "key": key,
+                "rect": rect, "fit": fit, "src_rect": src_rect,
+                "shape": shape, "alpha": alpha}
+
+    def _gpu_video_layer(self, name, rect, fit="crop", src_rect=None,
+                         shape=None):
+        cur = self._gpu_hub.get(name) if getattr(
+            self, "_gpu_hub", None) else None
+        if not cur or cur.get("frame") is None:
+            return None
+        return {"kind": "video",
+                "source": {"name": name, "frame": cur["frame"],
+                           "seq": cur["seq"]},
+                "rect": rect, "fit": fit, "src_rect": src_rect,
+                "shape": shape, "alpha": 1.0}
+
+    def _gpu_text_layer(self, key, rect, draw_fn):
+        """Texto de aviso cacheado como imagem transparente."""
+        cache = getattr(self, "_gpu_text_cache", None)
+        if cache is None:
+            cache = self._gpu_text_cache = {}
+        img = cache.get(key)
+        if img is None:
+            img = QImage(max(2, int(rect[2])), max(2, int(rect[3])),
+                         QImage.Format_RGBA8888_Premultiplied)
+            img.fill(Qt.transparent)
+            p = QPainter(img)
+            try:
+                draw_fn(p, img.width(), img.height())
+            finally:
+                p.end()
+            if len(cache) > 16:
+                cache.clear()
+            cache[key] = img
+        return self._gpu_image_layer(img, rect, fit="fit")
+
+    def _gpu_shaped_layer(self, name, fallback_img, shape, scale, pos):
+        """Câmera/vídeo-sobre com formato (full/círculo/quad/vert)."""
+        shape = str(shape or "full").lower()
+        cur = self._gpu_hub.get(name) if getattr(
+            self, "_gpu_hub", None) else None
+        if cur and cur.get("frame") is not None:
+            iw, ih, _r = _mosaic_display_size(cur["frame"])
+        elif fallback_img is not None and not fallback_img.isNull():
+            iw, ih = fallback_img.width(), fallback_img.height()
+        else:
+            return None
+        if iw < 1 or ih < 1:
+            return None
+        if shape == "vertical":
+            src_r = source_rect_for_aspect(iw, ih, 9, 16)
+        elif shape in ("square", "circle"):
+            src_r = source_rect_for_aspect(iw, ih, 1, 1)
+        else:
+            src_r = QRect(0, 0, iw, ih)
+        rect_q = camera_dest_rect(src_r.width(), src_r.height(),
+                                  shape, scale, pos,
+                                  CANVAS_W, CANVAS_H)
+        rect = (rect_q.x(), rect_q.y(),
+                rect_q.width(), rect_q.height())
+        src = (src_r.x(), src_r.y(), src_r.width(), src_r.height())
+        layer = self._gpu_video_layer(name, rect, fit="fit",
+                                      src_rect=src, shape=shape)
+        if layer is not None:
+            return layer
+        return self._gpu_image_layer(fallback_img, rect, fit="fit",
+                                     src_rect=src, shape=shape)
+
+    def _gpu_scene_layers(self):
+        """Camadas da cena do Monitor B em coordenadas 1920x1080.
+
+        Espelha paint_capture_scene: mosaico OU fundo+vídeo-sobre+
+        câmera, sempre com overlays por cima."""
+        stage = self.capture
+        layers = []
+        if getattr(stage, "mosaic_on", False):
+            layers.extend(self._gpu_mosaic_layers())
+        else:
+            layers.append({"kind": "color",
+                           "rect": (0, 0, CANVAS_W, CANVAS_H),
+                           "color": QColor(stage.bg_color),
+                           "alpha": 1.0})
+            layers.extend(self._gpu_capture_layers())
+        ov = self._cap_overlay_layer(CANVAS_W, CANVAS_H)
+        if ov is not None:
+            layer = self._gpu_image_layer(
+                ov, (0, 0, CANVAS_W, CANVAS_H), fit="fit")
+            if layer is not None:
+                layers.append(layer)
+        return [l for l in layers if l is not None]
+
+    def _gpu_mosaic_layers(self):
+        stage = self.capture
+        layers = []
+        order = list(getattr(stage, "mosaic_order", [0, 1, 2])
+                     or [0, 1, 2])
+        visible = list(getattr(stage, "mosaic_visible",
+                               [True, True, True])
+                       or [True, True, True])
+        shown = [sp for sp in order
+                 if 0 <= sp < 3 and visible[sp]] or [0]
+        n = len(shown)
+        rects = {}
+        for pos, sp in enumerate(shown):
+            x = int(round(pos * CANVAS_W / n))
+            w = int(round((pos + 1) * CANVAS_W / n)) - x
+            rects[sp] = (x, 0, w, CANVAS_H)
+        fit = str(getattr(stage, "mosaic_fit", "crop") or "crop")
+        for sp in shown:
+            rect = rects[sp]
+            if sp == 2:
+                tile = getattr(stage, "mosaic_panel_tile", None)
+                layer = self._gpu_image_layer(tile, rect, fit="fit")
+                if layer is None:
+                    layer = {"kind": "color", "rect": rect,
+                             "color": QColor(getattr(
+                                 stage, "mosaic_panel_bg",
+                                 QColor(16, 24, 48))),
+                             "alpha": 1.0}
+                layers.append(layer)
+                continue
+            i = sp
+            dest = rect
+            cur = self._gpu_hub.get(f"mosaic{i}")
+            if fit == "fit" and cur and cur.get("frame") is not None:
+                dw, dh, _r = _mosaic_display_size(cur["frame"])
+                if dw > 0 and dh > 0:
+                    scale = min(rect[2] / float(dw),
+                                rect[3] / float(dh))
+                    iw = max(2, int(dw * scale))
+                    ih = max(2, int(dh * scale))
+                    dest = (rect[0] + (rect[2] - iw) // 2,
+                            (rect[3] - ih) // 2, iw, ih)
+                    layers.append({"kind": "color", "rect": rect,
+                                   "color": QColor(8, 10, 16),
+                                   "alpha": 1.0})
+            layer = self._gpu_video_layer(f"mosaic{i}", dest,
+                                          fit=fit)
+            if layer is None:
+                tile = (stage.mosaic_frames[i]
+                        if i < len(stage.mosaic_frames) else None)
+                layer = self._gpu_image_layer(tile, rect, fit="fit")
+            if layer is not None:
+                layers.append(layer)
+                continue
+            layers.append({"kind": "color", "rect": rect,
+                           "color": QColor(8, 10, 16), "alpha": 1.0})
+            err = str(stage.mosaic_errors[i] or "") \
+                if i < len(stage.mosaic_errors) else ""
+            path = stage.mosaic_paths[i] \
+                if i < len(stage.mosaic_paths) else None
+            if err:
+                msg = f"Vídeo {i + 1}\n{err}"
+            elif path:
+                msg = f"Vídeo {i + 1}\ncarregando…"
+            else:
+                msg = (f"Vídeo {i + 1}\nescolha um vídeo\n"
+                       "nos controles do mosaico")
+
+            def _draw_warn(p, w, h, msg=msg):
+                p.setPen(QColor(150, 190, 230))
+                p.setFont(QFont("Segoe UI", max(18, int(h * 0.032)),
+                                QFont.Bold))
+                p.drawText(QRect(16, 0, max(2, w - 32), h),
+                           Qt.AlignCenter | Qt.TextWordWrap, msg)
+            layers.append(self._gpu_text_layer(
+                ("mosaic-warn", i, msg, rect[2]), rect, _draw_warn))
+        return layers
+
+    def _gpu_capture_layers(self):
+        stage = self.capture
+        layers = []
+        cam_want = bool(getattr(stage, "show_camera", True)
+                        and getattr(stage, "camera_on", False))
+        cur_cam = self._gpu_hub.get("cap0")
+        cam_on = cam_want and (
+            (cur_cam and cur_cam.get("frame") is not None)
+            or (stage.camera_frame is not None
+                and not stage.camera_frame.isNull()))
+        kind = str(getattr(stage, "bg_kind", "") or "")
+        cur_bg = self._gpu_hub.get("cap1")
+        has_vid = (cur_bg and cur_bg.get("frame") is not None) or (
+            getattr(stage, "video_frame", None) is not None
+            and not stage.video_frame.isNull())
+        has_img = (stage.show_image and stage.image is not None
+                   and not stage.image.isNull()) or has_vid
+        # 1) fundo / slideshow / vídeo / gif / imagem
+        if has_img:
+            slide = getattr(stage, "slide_frame", None)
+            if kind == "slideshow" and slide is not None \
+                    and not slide.isNull():
+                layers.append(self._gpu_image_layer(
+                    slide, (0, 0, CANVAS_W, CANVAS_H), fit="fit"))
+            elif has_vid and kind == "video":
+                if cur_bg and cur_bg.get("frame") is not None:
+                    pw, ph, _r = _mosaic_display_size(
+                        cur_bg["frame"])
+                else:
+                    pw = max(1, stage.video_frame.width())
+                    ph = max(1, stage.video_frame.height())
+                ar = pw / float(max(1, ph))
+                sc = max(0.08, min(2.0, float(
+                    getattr(stage, "bg_scale", 1.0) or 1.0)))
+                if CANVAS_W / float(CANVAS_H) > ar:
+                    dh = max(16, int(CANVAS_H * sc))
+                    dw = max(16, int(dh * ar))
+                else:
+                    dw = max(16, int(CANVAS_W * sc))
+                    dh = max(16, int(dw / ar))
+                nx, ny = getattr(stage, "bg_pos", (0.5, 0.5))
+                x = int(float(nx) * CANVAS_W - dw / 2)
+                y = int(float(ny) * CANVAS_H - dh / 2)
+                rect = clamp_rect_inside(x, y, dw, dh,
+                                         CANVAS_W, CANVAS_H)
+                layer = self._gpu_video_layer("cap1", rect,
+                                              fit="fit")
+                if layer is None:
+                    layer = self._gpu_image_layer(
+                        stage.video_frame, rect, fit="fit")
+                layers.append(layer)
+            elif stage.image is not None \
+                    and not stage.image.isNull():
+                pix = stage.image
+                pw, ph = max(1, pix.width()), max(1, pix.height())
+                ar = pw / float(ph)
+                if cam_on:
+                    # cover com bg_scale/bg_pos (igual _draw_cover)
+                    if CANVAS_W / float(CANVAS_H) < ar:
+                        dh0, dw0 = CANVAS_H, int(CANVAS_H * ar)
+                    else:
+                        dw0, dh0 = CANVAS_W, int(CANVAS_W / ar)
+                    sc = max(0.30, min(1.5, float(
+                        getattr(stage, "bg_scale", 1.0) or 1.0)))
+                else:
+                    if CANVAS_W / float(CANVAS_H) > ar:
+                        dh0 = CANVAS_H
+                        dw0 = int(dh0 * ar)
+                    else:
+                        dw0 = CANVAS_W
+                        dh0 = int(dw0 / ar)
+                    sc = max(0.30, min(3.0, float(
+                        getattr(stage, "bg_scale", 1.0) or 1.0)))
+                dw = max(8, int(dw0 * sc))
+                dh = max(8, int(dh0 * sc))
+                nx, ny = getattr(stage, "bg_pos", (0.5, 0.5))
+                x = int(float(nx) * CANVAS_W - dw / 2)
+                y = int(float(ny) * CANVAS_H - dh / 2)
+                if dw >= CANVAS_W:
+                    x = (CANVAS_W - dw) // 2
+                else:
+                    x = max(0, min(CANVAS_W - dw, x))
+                if dh >= CANVAS_H:
+                    y = (CANVAS_H - dh) // 2
+                else:
+                    y = max(0, min(CANVAS_H - dh, y))
+                layers.append(self._gpu_image_layer(
+                    pix, (x, y, dw, dh), fit="fit"))
+        # 1b) vídeo/imagem sobre
+        if getattr(stage, "show_image2", True):
+            layers.append(self._gpu_shaped_layer(
+                "cap2", getattr(stage, "image2", None)
+                if not (getattr(stage, "video_frame2", None)
+                        is not None
+                        and not stage.video_frame2.isNull())
+                else stage.video_frame2,
+                getattr(stage, "vid2_shape", "full"),
+                getattr(stage, "vid2_scale", 0.4),
+                getattr(stage, "vid2_pos", (0.8, 0.75))))
+        # 2) câmera
+        if cam_want and not cam_on:
+            rect = (CANVAS_W // 4, CANVAS_H // 4,
+                    CANVAS_W // 2, CANVAS_H // 2)
+            layers.append({"kind": "color", "rect": rect,
+                           "color": QColor(20, 40, 60), "alpha": 1.0})
+
+            def _draw_cam_wait(p, w, h):
+                p.setPen(QColor(150, 200, 255))
+                p.setFont(QFont("Segoe UI", 34, QFont.Bold))
+                p.drawText(QRect(0, h // 2 - 30, w, 60),
+                           Qt.AlignCenter, "Câmera…")
+            layers.append(self._gpu_text_layer(
+                ("cam-wait",), rect, _draw_cam_wait))
+        if cam_on:
+            layers.append(self._gpu_shaped_layer(
+                "cap0", stage.camera_frame,
+                getattr(stage, "cam_shape", "full"),
+                getattr(stage, "media_scale", 1.0),
+                getattr(stage, "media_pos", (0.5, 0.5))))
+        return layers
+
+    def _gpu_watchdog(self):
+        """1x/s: contexto que não nasce, apresentação parada ou
+        preto com fonte clara -> reserva CPU automática."""
+        if not self._gpu_is_active():
+            return
+        try:
+            if self.isMinimized() or not self.isVisible():
+                return
+            widgets = []
+            for owner, kind in self._gpu_owners():
+                gl = getattr(owner, "_gpu_widget", None)
+                if gl is not None and gl.isVisible() \
+                        and owner.isVisible():
+                    widgets.append(gl)
+            if not widgets:
+                return
+            ready = [g for g in widgets if g.ready]
+            if not ready:
+                if self._gpu_attempt_t and \
+                        time.time() - self._gpu_attempt_t > 4.0:
+                    self._gpu_fallback(
+                        "contexto OpenGL não iniciou")
+                return
+            self._gpu_attempt_t = 0.0
+            # apresentação parada com frames chegando
+            arrivals = sum(self._gpu_hub.arrival_fps(n) for n in
+                           ("mosaic0", "mosaic1", "cap0", "cap1",
+                            "cap2"))
+            presents = sum(g.present_count for g in ready)
+            if arrivals > 5.0 and presents == self._gpu_last_present:
+                self._gpu_stall_checks += 1
+                if self._gpu_stall_checks >= 3:
+                    self._gpu_fallback(
+                        "apresentação GPU parada com vídeo chegando")
+                    return
+            else:
+                self._gpu_stall_checks = 0
+            self._gpu_last_present = presents
+            # luminância: fonte clara + PVW preto repetido = quebrado
+            expected = self._gpu_hub.expected_luminance(
+                ("mosaic0", "mosaic1", "cap0", "cap1", "cap2"))
+            pv = getattr(self, "preview_capture", None)
+            gl = getattr(pv, "_gpu_widget", None) if pv else None
+            self._gpu_lum_tick = int(getattr(
+                self, "_gpu_lum_tick", 0) or 0) + 1
+            if expected is not None and expected > 40.0 \
+                    and self._gpu_lum_tick % 2 == 0 \
+                    and gl is not None and gl.ready \
+                    and gl.isVisible() \
+                    and not getattr(self, "_cap_blackout", False):
+                img = gl.grabFramebuffer()
+                if img is not None and not img.isNull() \
+                        and img.width() > 8 and img.height() > 8:
+                    total = 0.0
+                    count = 0
+                    for gy in range(1, 8):
+                        for gx in range(1, 8):
+                            c = img.pixelColor(
+                                img.width() * gx // 8,
+                                img.height() * gy // 8)
+                            total += (c.red() + c.green()
+                                      + c.blue()) / 3.0
+                            count += 1
+                    mean = total / max(1, count)
+                    if mean < 3.0:
+                        self._gpu_black_checks += 1
+                        if self._gpu_black_checks >= 3:
+                            self._gpu_fallback(
+                                "tela preta com vídeo claro "
+                                f"(fonte ~{expected:.0f}, "
+                                f"tela ~{mean:.0f})")
+                    else:
+                        self._gpu_black_checks = 0
+        except Exception:
+            pass
+
     def _perf_diag_tick(self):
         """Diagnóstico + MODO PRODUÇÃO ADAPTATIVO (1x/s, v1.7.4).
 
@@ -12407,11 +14035,41 @@ class CronometroApp(QMainWindow):
                 v = sorted(vals or [])
                 return v[min(len(v) - 1, int(0.95 * len(v)))] if v else 0.0
 
+            # v1.8.0: watchdog GPU + diagnóstico do motor
+            self._gpu_watchdog()
+            gpu_on = self._gpu_is_active()
             parts = []
+            if gpu_on:
+                gls = []
+                for owner, _kind in self._gpu_owners():
+                    gl = getattr(owner, "_gpu_widget", None)
+                    if gl is not None and gl.ready:
+                        gls.append(gl)
+                if gls:
+                    fps_g, p95_g = max(
+                        (g.present_stats() for g in gls),
+                        key=lambda t: t[0])
+                    parts.append(
+                        f"motor GPU {fps_g:.0f} fps"
+                        f" · p95 {p95_g:.0f} ms")
+                else:
+                    parts.append("motor GPU iniciando…")
+                names_g = {"mosaic0": "vídeo 1", "mosaic1": "vídeo 2",
+                           "cap0": "câmera", "cap1": "fundo",
+                           "cap2": "vídeo sobre"}
+                for nm, rotulo in names_g.items():
+                    f_in = self._gpu_hub.arrival_fps(nm)
+                    if f_in > 0.5:
+                        parts.append(f"{rotulo} {f_in:.0f} fps")
+            elif getattr(self, "_gpu_failed", False):
+                parts.append("motor CPU (reserva — GPU falhou)")
+            else:
+                parts.append("motor CPU")
             p95s = []
             ratios = []   # p95 / ritmo esperado (fonte 20 fps regular não é sobrecarga)
             eng = getattr(self, "_mosaic_engine", None)
-            if getattr(self.capture, "mosaic_on", False) and eng:
+            if not gpu_on and getattr(self.capture, "mosaic_on",
+                                      False) and eng:
                 p95 = _p95(eng.stats_present_ms[-90:])
                 if p95:
                     p95s.append(p95)
@@ -12421,7 +14079,7 @@ class CronometroApp(QMainWindow):
                     f" · p95 {p95:.0f} ms"
                     f" · desc. {sum(eng.stats_frames_dropped)}")
             cap = getattr(self, "_cap_engine", None)
-            if cap is not None:
+            if not gpu_on and cap is not None:
                 names = {0: "câmera", 1: "fundo", 2: "vídeo sobre"}
                 for slot in (0, 1, 2):
                     f = _fps(cap.stats_out_t.get(slot, []))
@@ -12436,7 +14094,10 @@ class CronometroApp(QMainWindow):
             # --- controlador adaptativo ---
             # só em produção real (telão aberto): sem telão a
             # qualidade fica total e nada oscila durante ajustes
-            live = (bool(parts)
+            # GPU: sem queda adaptativa de resolução (v1.8.0)
+            if gpu_on and int(getattr(self, "_prod_level", 0) or 0):
+                self._apply_prod_level(0)
+            live = (not gpu_on and bool(parts)
                     and bool(getattr(self, "capture_outputs", None))
                     and (eng is None or _fps(eng.stats_out_t) >= 10))
             if live and (p95s or gui_p95):
@@ -12532,6 +14193,12 @@ class CronometroApp(QMainWindow):
         return engine
 
     def _mosaic_engine_set_lane(self, i, has_video):
+        try:
+            if getattr(self, "_gpu_hub", None) is not None:
+                self._gpu_hub.clear(f"mosaic{i}")
+            self._gpu_seen_gen.pop(f"mosaic{i}", None)
+        except Exception:
+            pass
         eng = self._mosaic_engine_ensure()
         self._mosaic_lane_gen[i] = eng.set_lane(i, has_video)
         return eng
@@ -12584,6 +14251,17 @@ class CronometroApp(QMainWindow):
             if not stage.mosaic_on and stage.mosaic_frames[i] is not None:
                 return
             engine = getattr(self, "_mosaic_engine", None)
+            # v1.8.0: mosaico ligado + GPU ativa = frame direto p/
+            # textura (sem conversão CPU); CPU recebe 1 frame/2 s
+            # só p/ manter a reserva quente p/ fallback.
+            if stage.mosaic_on and self._gpu_is_active():
+                if self._gpu_submit(f"mosaic{i}", frame,
+                                    gen=int(seq or 0)):
+                    if engine is not None:
+                        self._gpu_warm_cpu(
+                            f"mosaic{i}", frame,
+                            lambda fr, i=i: engine.submit_frame(i, fr))
+                    return
             if engine is None:
                 return
             engine.submit_frame(i, frame)
@@ -16352,6 +18030,10 @@ class CronometroApp(QMainWindow):
                 w.show_on_screen(i, fullscreen=True)
                 w.update()
                 self.capture_outputs[f"cap_{i}"] = w
+                try:
+                    self._gpu_apply_mode()
+                except Exception:
+                    pass
                 opened.append(i)
             except Exception as e:
                 print("[project_capture]", i, e)
@@ -17998,6 +19680,8 @@ class CronometroApp(QMainWindow):
                 "geometry": [int(geo.x()), int(geo.y()), int(geo.width()), int(geo.height())] if geo is not None else None,
                 "ui_lang": str(getattr(self, "ui_lang", "pt") or "pt"),
                 "output_fill_mode": str(getattr(self, "output_fill_mode", "fit") or "fit"),
+                "gpu_monitor_b": bool(getattr(
+                    self, "_gpu_user_enabled", False)),
             }
             self._settings_path().write_text(
                 json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -18067,6 +19751,16 @@ class CronometroApp(QMainWindow):
             mode = str(data.get("output_fill_mode") or "").strip()
             if mode in ("fit", "fill", "stretch"):
                 self.output_fill_mode = mode
+            # v1.8.0 motor GPU: preferência salva (env manda mais)
+            if _gpu_env_override() is None \
+                    and isinstance(data.get("gpu_monitor_b"), bool):
+                self._gpu_user_enabled = bool(
+                    data["gpu_monitor_b"] and GPU_WIDGET_OK)
+                chk = getattr(self, "chk_gpu_b", None)
+                if chk is not None:
+                    chk.blockSignals(True)
+                    chk.setChecked(self._gpu_user_enabled)
+                    chk.blockSignals(False)
             return True
         except Exception as e:
             try:

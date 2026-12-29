@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Testes v1.7.4 (Windows): revisão profunda da reprodução do
+"""Testes v1.8.0 (Windows): revisão profunda da reprodução do
 Monitor B — motores acordam no frame (sem esperar timer de
 33 ms), aceite por agenda alinhado a 30 fps, conversão por
 planos com stride direto, composto vivo 1280x720 com cache por
@@ -55,7 +55,7 @@ def make_frame(w, h, fmt_name="Format_NV12"):
     return f
 
 
-check("versão é 1.7.4", C.APP_VERSION == "1.7.4", C.APP_VERSION)
+check("versão é 1.8.0", C.APP_VERSION == "1.8.0", C.APP_VERSION)
 
 # ---------- cadência: 30 fps com jitter não descarta o regular ----------
 due = (1.0, 0.0)
