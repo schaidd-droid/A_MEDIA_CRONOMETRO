@@ -55,7 +55,7 @@ def median(xs):
     return xs[len(xs) // 2] if xs else 0.0
 
 
-check("versão é 1.7.2", C.APP_VERSION == "1.7.2", C.APP_VERSION)
+check("versão é 1.7.3", C.APP_VERSION == "1.7.3", C.APP_VERSION)
 check("mosaico: 2 vídeos + 3º espaço (1278x720, faixa 426)",
       C.MOSAIC_LANES == 2 and C.MOSAIC_SPACES == 3
       and C.MOSAIC_CANVAS_W == 1278 and C.MOSAIC_LANE_W == 426)
@@ -91,10 +91,10 @@ check("áudio de cada vídeo nasce MUTADO (independente)",
               for b in win._mosaic_btns_mute))
 check("limites por pixels totais (vertical = horizontal equivalente)",
       C._mosaic_frame_limits(720, 1280) == C._mosaic_frame_limits(1280, 720)
-      and C._mosaic_frame_limits(1080, 1920) == (0.040, False)
-      and C._mosaic_frame_limits(1440, 2560) == (0.050, True)
-      and C._mosaic_frame_limits(2160, 3840) == (0.066, True)
-      and C._mosaic_frame_limits(3840, 2160) == (0.066, True))
+      and C._mosaic_frame_limits(1080, 1920) == (0.031, False)
+      and C._mosaic_frame_limits(1440, 2560) == (0.040, True)
+      and C._mosaic_frame_limits(2160, 3840) == (0.050, True)
+      and C._mosaic_frame_limits(3840, 2160) == (0.050, True))
 
 # --- migração segura: estado antigo com 3 vídeos ---
 st.mosaic_paths = ["/tmp/a.mp4", "/tmp/b.mp4", "/tmp/c.mp4"]
@@ -449,23 +449,23 @@ if len(paths) == 3:
 
     _matrix = [
         ("vertical 720x1280", _gen("vert720.mp4", "720x1280"),
-         (720, 1280), 0.033, False),
+         (720, 1280), 0.031, False),
         ("vertical 1080x1920", _gen("vert1080.mp4", "1080x1920"),
-         (1080, 1920), 0.040, False),
+         (1080, 1920), 0.031, False),
         ("vertical pesado 1440x2560", _gen("vert1440.mp4", "1440x2560"),
-         (1440, 2560), 0.050, True),
+         (1440, 2560), 0.040, True),
         ("vertical 1080x1920 60fps",
          _gen("vert1080_60.mp4", "1080x1920", fps=60),
-         (1080, 1920), 0.040, False),
+         (1080, 1920), 0.031, False),
         ("vertical HEVC 10-bit",
          _gen("vert_hevc.mp4", "1080x1920", codec="libx265",
               pix="yuv420p10le", extra=["-tag:v", "hvc1"]),
-         (1080, 1920), 0.040, False),
+         (1080, 1920), 0.031, False),
         ("horizontal 4K 3840x2160", _gen("h4k.mp4", "3840x2160"),
-         (3840, 2160), 0.066, True),
+         (3840, 2160), 0.050, True),
         ("celular guardado deitado (rotação 90)",
          _rotated("vert_rot90.mp4", paths["v1080.mp4"]),
-         (1080, 1920), 0.040, False),
+         (1080, 1920), 0.031, False),
     ]
     for _label, _pth, _src, _dt, _heavy in _matrix:
         if not _pth:

@@ -779,25 +779,33 @@ MOSAIC_LANES = 2                    # faixas de VÍDEO
 MOSAIC_SPACES = 3                   # 2 vídeos + foto/fundo/texto
 MOSAIC_CANVAS_W, MOSAIC_CANVAS_H = 1278, 720
 MOSAIC_LANE_W = MOSAIC_CANVAS_W // MOSAIC_SPACES   # 426
-MOSAIC_FRAME_MIN_DT = 0.033      # ~30 fps por faixa (pula, não enfileira)
-MOSAIC_ENGINE_DT_MS = 33         # composição do motor: ~30x/s no máx.
-MOSAIC_REPAINT_DT_MS = 33        # 1 redesenho coalescido por ciclo
+MOSAIC_FRAME_MIN_DT = 0.031      # teto ~33 fps: fonte 30 fps passa inteira
+MOSAIC_ENGINE_DT_MS = 33         # rede de segurança; o motor acorda no frame
+MOSAIC_REPAINT_DT_MS = 16        # redesenho coalescido (sem esperar 33 ms)
 # v1.6.4: teto de fps do mosaico por PIXELS TOTAIS da fonte (não só
 # pelo maior lado): vídeo vertical de celular 1080x1920 tem os mesmos
 # 2,07 Mpx de um 1920x1080 e 1440x2560 tem 3,69 Mpx — o limite antigo
 # por maior lado deixava o vertical pesado passar como se fosse leve.
 # (pixels máximos, intervalo mínimo entre frames aceitos, pesado?)
+# v1.7.3: tetos alinhados à cadência real das fontes. O teto antigo
+# de 25 fps p/ 1080p descartava 1 a cada 6 frames de um vídeo de
+# 30 fps (micro-engasgo ritmado); a conversão por planos medida
+# (~2 ms/faixa) sustenta 30 fps nas duas faixas. Aceite por agenda
+# com tolerância (ver _cadence_accept), sem punir jitter de chegada.
 MOSAIC_FRAME_TIERS = (
-    (1_000_000, 0.033, False),   # até ~720p (horiz. ou vert.): ~30 fps
-    (2_200_000, 0.040, False),   # 1080p / 1080x1920: ~25 fps
-    (4_000_000, 0.050, True),    # 1440p / 1440x2560: ~20 fps + aviso
-    (9_000_000, 0.066, True),    # 4K / 2160x3840: ~15 fps + aviso
+    (1_000_000, 0.031, False),   # até ~720p (horiz. ou vert.): 30 fps
+    (2_200_000, 0.031, False),   # 1080p / 1080x1920: 30 fps inteiros
+    (4_000_000, 0.040, True),    # 1440p / 1440x2560: ~25 fps + aviso
+    (9_000_000, 0.050, True),    # 4K / 2160x3840: ~20 fps + aviso
 )
-MOSAIC_FRAME_TIER_MAX = (0.100, True)   # acima de 4K: ~10 fps + aviso
+MOSAIC_FRAME_TIER_MAX = (0.066, True)   # acima de 4K: ~15 fps + aviso
 # v1.6.2: motor de frames da captura (fundo + vídeo sobre/fila)
-CAP_FRAME_MAX_W = 1600           # teto da imagem entregue à cena
-CAP_FRAME_HEAVY_MAX_W = 1280     # fonte >1080p: teto menor
-CAP_FRAME_MIN_DT = 0.033         # ~30 fps por vídeo (pula, não enfileira)
+# v1.7.3: teto da captura 1280x720 (era 1600x900: converter câmera
+# 1080p p/ 1600x900 media ~8-14 ms/frame no motor; p/ 1280x720,
+# ~5 ms — e o composto vivo também é 1280x720, telão amplia 1x).
+CAP_FRAME_MAX_W = 1280           # teto da imagem entregue à cena
+CAP_FRAME_HEAVY_MAX_W = 1024     # fonte >1080p: teto menor
+CAP_FRAME_MIN_DT = 0.031         # 30 fps inteiros (pula, não enfileira)
 # v1.7.0/v1.7.1: fundos abstratos animados do Monitor C
 # (procedurais, fundo preto, atrás da escrita). 12 padrões coloridos; o ciclo visual de
 # cada um é longo (equivalente a loop de 3-4 min) e o frame é
@@ -952,7 +960,30 @@ BG_C_DT_MS = 66                  # ~15 fps, só com o fundo ligado
 # Cores do C: os 3 botões juntos e grandes logo no topo da
 # seção (antes: dia na 1ª linha, data/relógio enterrados na
 # linha 7 do grid, fora da vista).
-APP_VERSION = "1.7.2"
+# v1.7.3 (Windows): REVISÃO PROFUNDA da reprodução do Monitor B
+# (Alan: tudo liso, sem micro-travamentos — mosaico, câmera,
+# vídeo da captura e fila). Gargalos medidos: (1) motores só
+# acordavam no timer de 33 ms — frame que chegava logo depois
+# do tick esperava até 33 ms (jitter de apresentação); agora o
+# submit ACORDA o motor na hora (sinal queued) e o timer é só
+# rede de segurança. (2) Teto de 25 fps p/ fonte 1080p30
+# descartava 1/6 dos frames (engasgo ritmado) e o aceite por
+# "tempo desde o último" punia jitter de chegada; agora tetos
+# alinhados (30 fps até 1080p) e aceite por AGENDA com
+# tolerância de 4 ms. (3) Câmera/vídeo da captura convertiam
+# p/ 1600x900 (~8-14 ms/frame) e a cena compunha 1920x1080 com
+# suavização forçada na GUI a ~30x/s; agora frame da captura
+# ≤1280x720, composto VIVO 1280x720 (estático segue 1920x1080),
+# sem suavização em mídia ao vivo e PVW/telão só redesenham
+# quando há frame novo (ou 2x/s p/ relógio/overlay). (4)
+# Conversão por planos copiava linha a linha em Python quando
+# o stride não casava (426px); agora o plano é desenhado já no
+# stride do frame de saída e copiado de uma vez. (5) Câmera
+# negociada ≤1920x1080 ~30 fps (antes: formato padrão do
+# driver, que pode ser 4K/60 e saturar decodificação/conversão
+# p/ depois descartar metade). Diagnóstico discreto de fps/
+# descartes nos controles do Monitor B.
+APP_VERSION = "1.7.3"
 
 
 def _app_data_dir():
@@ -2169,8 +2200,20 @@ def draw_overlay_text_1080(
 
 
 
+_WRAP_CACHE = {}
+
+
 def wrap_text_lines(text, font_px, max_width_px, family="Segoe UI", bold=True, italic=False, underline=False):
-    """Quebra texto em linhas (parágrafos) para caber em max_width_px."""
+    """Quebra texto em linhas (parágrafos) para caber em max_width_px.
+
+    v1.7.3: cacheado — overlay é redesenhado a cada composto e a
+    quebra (métricas por palavra) não muda entre frames iguais.
+    """
+    _key = (str(text or ""), int(font_px), int(max_width_px),
+            family, bool(bold), bool(italic), bool(underline))
+    _hit = _WRAP_CACHE.get(_key)
+    if _hit is not None:
+        return list(_hit)
     font = _font_1080(font_px, family=family, bold=bold, italic=italic, underline=underline)
     fm = QFontMetrics(font)
     lines = []
@@ -2203,7 +2246,11 @@ def wrap_text_lines(text, font_px, max_width_px, family="Segoe UI", bold=True, i
                     cur = w
         if cur:
             lines.append(cur)
-    return lines if lines else [""]
+    out = lines if lines else [""]
+    if len(_WRAP_CACHE) > 64:
+        _WRAP_CACHE.clear()
+    _WRAP_CACHE[_key] = list(out)
+    return out
 
 
 def draw_aviso_block_1080(painter, text, color, font_px, nx, ny, canvas_w=CANVAS_W, canvas_h=CANVAS_H):
@@ -2283,7 +2330,7 @@ def source_rect_for_aspect(iw, ih, ar_w, ar_h):
     return QRect(0, y, iw, nh)
 
 
-def draw_shaped_media(painter, src, shape, scale, pos, canvas_w, canvas_h, is_qimage=True):
+def draw_shaped_media(painter, src, shape, scale, pos, canvas_w, canvas_h, is_qimage=True, smooth=True):
     """Desenha mídia com formato (full/circle/square/vertical) sem copiar frames."""
     if src is None:
         return
@@ -2303,7 +2350,9 @@ def draw_shaped_media(painter, src, shape, scale, pos, canvas_w, canvas_h, is_qi
     pw, ph = max(1, src_r.width()), max(1, src_r.height())
     sc = _clamp_shape_scale(scale)
     rect = camera_dest_rect(pw, ph, shape, sc, pos, canvas_w, canvas_h)
-    painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+    # v1.7.3: mídia ao vivo sem suavização (custo por frame na GUI);
+    # imagem estática mantém a suavização de sempre
+    painter.setRenderHint(QPainter.SmoothPixmapTransform, bool(smooth))
     if shape == "circle":
         painter.save()
         path = QPainterPath()
@@ -2672,6 +2721,26 @@ def _bg_c_abstract_frame(kind, t, w=BG_C_FRAME_W, h=BG_C_FRAME_H):
     return img
 
 
+def _cadence_accept(now, state, min_dt):
+    """Aceite por balde de fichas (v1.7.3): (aceita?, novo estado).
+
+    O aceite antigo ("< min_dt desde o último") descartava o
+    frame regular de 30 fps que chegasse adiantado por jitter do
+    backend — ritmo irregular = micro-engasgo. Aqui as fichas
+    acumulam a 1/min_dt por segundo (teto 2): fonte de 30 fps
+    com jitter passa inteira, fonte de 60 fps é limitada a
+    ~32 fps sem derivar, e pausa longa não vira rajada.
+    Estado = (fichas, último instante).
+    """
+    tokens, last = state if state else (1.0, 0.0)
+    if last <= 0.0:
+        return True, (0.0, now)
+    tokens = min(2.0, tokens + (now - last) / float(min_dt))
+    if tokens >= 1.0:
+        return True, (tokens - 1.0, now)
+    return False, (tokens, now)
+
+
 def _mosaic_frame_limits(sw, sh):
     """(intervalo mínimo, pesado) pelo PESO REAL da fonte (v1.6.4).
 
@@ -2812,10 +2881,37 @@ def _mosaic_convert_frame_planes(frame, fit, lane_w=MOSAIC_LANE_W,
         img_fmt = {1: QImage.Format_Grayscale8,
                    2: QImage.Format_RGB16,
                    4: QImage.Format_RGB32}
-        if not frame.map(QVideoFrame.MapMode.ReadOnly):
+        # v1.7.3: frame de saída criado ANTES dos planos p/ desenhar
+        # cada plano já no stride dele — a cópia final vira 1 slice
+        # (antes: loop Python linha a linha quando o stride não
+        # casava, ex. faixa de 426px: 720+360 iterações/frame).
+        PF = QVideoFrameFormat.PixelFormat
+        to_8bit = fmt_src.pixelFormat() == PF.Format_YUV420P10
+        dest_format = (PF.Format_YUV420P if to_8bit
+                       else fmt_src.pixelFormat())
+        fmt = QVideoFrameFormat(QSize(dest_w, dest_h), dest_format)
+        for setter, getter in (
+                ("setColorSpace", "colorSpace"),
+                ("setColorRange", "colorRange"),
+                ("setColorTransfer", "colorTransfer"),
+                ("setYCbCrColorSpace", "yCbCrColorSpace")):
+            try:
+                getattr(fmt, setter)(getattr(fmt_src, getter)())
+            except Exception:
+                pass
+        out_frame = QVideoFrame(fmt)
+        if not out_frame.map(QVideoFrame.MapMode.WriteOnly):
             return None
         try:
-            small = []
+            out_bpl = [out_frame.bytesPerLine(pl)
+                       for pl in range(len(spec))]
+        except Exception:
+            out_bpl = [0] * len(spec)
+        if not frame.map(QVideoFrame.MapMode.ReadOnly):
+            out_frame.unmap()
+            return None
+        try:
+            small = []   # (QImage, buffer) — buffer mantém a imagem viva
             for pl, (sx, sy, unit) in enumerate(spec):
                 pw = (w + sx - 1) // sx      # amostras do plano guardado
                 ph = (h + sy - 1) // sy
@@ -2842,7 +2938,15 @@ def _mosaic_convert_frame_planes(frame, fit, lane_w=MOSAIC_LANE_W,
                     tr = QTransform(kx, 0, 0, ky, -pcx * kx, -pcy * ky)
                 plane = QImage(frame.bits(pl), pw, ph,
                                frame.bytesPerLine(pl), img_fmt[unit])
-                out = QImage(tw, th, img_fmt[unit])
+                # stride alvo: o do frame de saída (cópia 1 slice);
+                # no 10-bit, linha exata p/ o empacotamento ser direto
+                row = tw * unit
+                tbpl = row if to_8bit else max(row, out_bpl[pl])
+                buf = bytearray(tbpl * th)
+                out = QImage(buf, tw, th, tbpl, img_fmt[unit])
+                if out.isNull():
+                    out = QImage(tw, th, img_fmt[unit])
+                    buf = None
                 p = QPainter(out)
                 try:
                     p.setRenderHint(QPainter.SmoothPixmapTransform, False)
@@ -2850,46 +2954,24 @@ def _mosaic_convert_frame_planes(frame, fit, lane_w=MOSAIC_LANE_W,
                     p.drawImage(0, 0, plane)
                 finally:
                     p.end()
-                small.append(out)
+                small.append((out, buf))
         finally:
             frame.unmap()
-        # HEVC 10-bit planar (YUV420P10): o toImage() do Qt NÃO
-        # converte esse formato (retorna imagem nula — o vídeo nem
-        # aparecia). Os planos já reduzidos são convertidos de
-        # 10 para 8 bits aqui e entregues como YUV420P pequeno.
-        PF = QVideoFrameFormat.PixelFormat
-        to_8bit = fmt_src.pixelFormat() == PF.Format_YUV420P10
-        dest_format = (PF.Format_YUV420P if to_8bit
-                       else fmt_src.pixelFormat())
-        fmt = QVideoFrameFormat(QSize(dest_w, dest_h), dest_format)
-        # preserva espaço/faixa de cor da fonte na conversão final
-        for setter, getter in (
-                ("setColorSpace", "colorSpace"),
-                ("setColorRange", "colorRange"),
-                ("setColorTransfer", "colorTransfer"),
-                ("setYCbCrColorSpace", "yCbCrColorSpace")):
-            try:
-                getattr(fmt, setter)(getattr(fmt_src, getter)())
-            except Exception:
-                pass
-        out_frame = QVideoFrame(fmt)
-        if not out_frame.map(QVideoFrame.MapMode.WriteOnly):
-            return None
         try:
             for pl, (sx, sy, unit) in enumerate(spec):
-                img = small[pl]
+                img, buf = small[pl]
                 bpl = out_frame.bytesPerLine(pl)
                 mv = memoryview(out_frame.bits(pl))
-                ibpl = img.bytesPerLine()
-                raw = img.bits()
                 row = img.width() * unit
                 if to_8bit:
                     # amostras de 10 bits (2 bytes) -> 8 bits (>>2),
                     # já no tamanho da faixa; tabelas + OR de inteiros
                     # grandes fazem isso em C, sem loop por pixel.
-                    if ibpl == row:
-                        packed = bytes(raw[:row * img.height()])
+                    if buf is not None:
+                        packed = bytes(buf)
                     else:
+                        raw = img.bits()
+                        ibpl = img.bytesPerLine()
                         packed = b"".join(
                             bytes(raw[y * ibpl:y * ibpl + row])
                             for y in range(img.height()))
@@ -2905,12 +2987,18 @@ def _mosaic_convert_frame_planes(frame, fit, lane_w=MOSAIC_LANE_W,
                         for y in range(img.height()):
                             mv[y * bpl:y * bpl + row8] = \
                                 conv[y * row8:(y + 1) * row8]
-                elif ibpl == bpl:
-                    mv[:ibpl * img.height()] = raw[:ibpl * img.height()]
+                elif buf is not None and len(buf) <= len(mv):
+                    mv[:len(buf)] = buf
                 else:
-                    for y in range(img.height()):
-                        mv[y * bpl:y * bpl + row] = \
-                            raw[y * ibpl:y * ibpl + row]
+                    raw = img.bits()
+                    ibpl = img.bytesPerLine()
+                    if ibpl == bpl:
+                        mv[:ibpl * img.height()] = \
+                            raw[:ibpl * img.height()]
+                    else:
+                        for y in range(img.height()):
+                            mv[y * bpl:y * bpl + row] = \
+                                raw[y * ibpl:y * ibpl + row]
         finally:
             out_frame.unmap()
         img = out_frame.toImage()
@@ -2971,6 +3059,7 @@ class _MosaicEngine(QObject):
     """
 
     frame_ready = Signal(object, object, object)  # (canvas, tiles, gens)
+    _wake = Signal()  # v1.7.3: submit acorda o motor (queued entre threads)
 
     def __init__(self):
         super().__init__()
@@ -2978,6 +3067,16 @@ class _MosaicEngine(QObject):
         self._mailbox = [None, None]        # QVideoFrame mais novo/faixa
         self._mailbox_t = [0.0, 0.0]
         self._last_accept_t = [0.0, 0.0]
+        self._next_due = [(1.0, 0.0), (1.0, 0.0)]  # balde de fichas
+        self._ticking = False
+        self._wake.connect(self._tick,
+                           Qt.ConnectionType.QueuedConnection)
+        # versão de cada espaço + versão desenhada em cada buffer do
+        # pool: compõe só a vertical que mudou (foto estática e
+        # vídeo pausado custam zero mesmo com o outro tocando)
+        self._tile_ver = [0, 0, 0]
+        self._canvas_ver = []
+        self.stats_out_t = []               # instantes de saída (fps diag)
         self._tiles = [None, None, None]    # QImage 426x720 por espaço
         self._tile_dirty = [True, True, True]
         self._lane_has_video = [False, False]
@@ -3037,7 +3136,9 @@ class _MosaicEngine(QObject):
                     self.heavy[i] = heavy
                     self.source_size[i] = (sw, sh)
                 min_dt = self._lane_min_dt[i] or MOSAIC_FRAME_MIN_DT
-                if now - self._last_accept_t[i] < min_dt:
+                ok, due = _cadence_accept(now, self._next_due[i], min_dt)
+                self._next_due[i] = due
+                if not ok:
                     self.stats_frames_dropped[i] += 1
                     return False
                 self._last_accept_t[i] = now
@@ -3046,6 +3147,7 @@ class _MosaicEngine(QObject):
                 self._mailbox[i] = frame
                 self._mailbox_t[i] = now
                 self.stats_frames_in[i] += 1
+            self._wake.emit()   # converte já, sem esperar o timer
             return True
         except Exception:
             return False
@@ -3054,6 +3156,7 @@ class _MosaicEngine(QObject):
         with self._lock:
             self._enabled = bool(on)
             self._dirty = True
+        self._wake.emit()
 
     def set_fit(self, fit):
         with self._lock:
@@ -3065,6 +3168,7 @@ class _MosaicEngine(QObject):
                 if self._last_frame[i] is not None:
                     self._mailbox[i] = self._last_frame[i]
             self._dirty = True
+        self._wake.emit()
 
     def set_layout(self, order, visible):
         """v1.7.0: ordem + quais verticais aparecem.
@@ -3101,6 +3205,8 @@ class _MosaicEngine(QObject):
             self._space_w = widths
             self._tile_dirty = [True, True, True]
             self._dirty = True
+            self._tile_ver = [v + 1 for v in self._tile_ver]
+        self._wake.emit()
         return list(widths)
 
     def layout(self):
@@ -3122,8 +3228,11 @@ class _MosaicEngine(QObject):
             self._lane_min_dt[i] = None   # novo vídeo, novo ajuste
             self.lane_min_dt[i] = MOSAIC_FRAME_MIN_DT
             self._last_accept_t[i] = 0.0
+            self._next_due[i] = (1.0, 0.0)
             self._tile_dirty[i] = True
+            self._tile_ver[i] += 1
             self._dirty = True
+        self._wake.emit()
         return gen
 
     def set_tile_image(self, i, img):
@@ -3133,7 +3242,9 @@ class _MosaicEngine(QObject):
             if i < MOSAIC_LANES:
                 self._lane_has_video[i] = img is not None
             self._tile_dirty[i] = True
+            self._tile_ver[i] += 1
             self._dirty = True
+        self._wake.emit()
 
     def set_static_tile(self, img):
         """v1.6.1: tile pronto do 3º espaço (foto/fundo/texto).
@@ -3145,7 +3256,9 @@ class _MosaicEngine(QObject):
         with self._lock:
             self._tiles[MOSAIC_SPACES - 1] = img
             self._tile_dirty[MOSAIC_SPACES - 1] = True
+            self._tile_ver[MOSAIC_SPACES - 1] += 1
             self._dirty = True
+        self._wake.emit()
 
     # -- lado worker (thread do motor) --------------------------------
     @Slot()
@@ -3243,7 +3356,10 @@ class _MosaicEngine(QObject):
             del self.stats_convert_ms[:120]
         return True
 
+    @Slot()
     def _tick(self):
+        if self._ticking:
+            return  # wake durante o tick: mailbox guarda o mais novo
         with self._lock:
             frames = self._mailbox[:]
             self._mailbox = [None, None]
@@ -3251,6 +3367,19 @@ class _MosaicEngine(QObject):
             self._dirty = False
         if not dirty:
             return  # nada novo: custo zero (pausado/desligado)
+        self._ticking = True
+        try:
+            self._tick_inner(frames)
+        finally:
+            self._ticking = False
+        # frame chegou durante a conversão: processa já (sem timer)
+        with self._lock:
+            again = self._dirty or any(
+                f is not None for f in self._mailbox)
+        if again:
+            self._wake.emit()
+
+    def _tick_inner(self, frames):
         t0 = time.perf_counter()
         for i, frame in enumerate(frames):
             if frame is not None:
@@ -3258,6 +3387,7 @@ class _MosaicEngine(QObject):
                 try:
                     if self._convert_lane(i, frame):
                         self._tile_dirty[i] = True
+                        self._tile_ver[i] += 1
                 except Exception:
                     pass
         # compõe o canvas 1278x720 (rotação tripla de buffers)
@@ -3266,8 +3396,10 @@ class _MosaicEngine(QObject):
                        QImage.Format_RGB32)
             c.setDevicePixelRatio(1.0)
             self._canvas_pool.append(c)
+            self._canvas_ver.append([-1, -1, -1])
         self._canvas_idx = (self._canvas_idx + 1) % 3
         canvas = self._canvas_pool[self._canvas_idx]
+        drawn_ver = self._canvas_ver[self._canvas_idx]
         p = QPainter(canvas)
         try:
             p.setRenderHint(QPainter.SmoothPixmapTransform, False)
@@ -3284,11 +3416,15 @@ class _MosaicEngine(QObject):
                 if pos == len(shown) - 1:
                     wdt = MOSAIC_CANVAS_W - x  # fecha exato no canvas
                 dest = QRect(x, 0, wdt, MOSAIC_CANVAS_H)
-                tile = self._tiles[sp]
-                if tile is not None and not tile.isNull():
-                    p.drawImage(dest, tile)
-                else:
-                    p.fillRect(dest, QColor(8, 10, 16))
+                # v1.7.3: só redesenha a vertical cuja versão mudou
+                # neste buffer (foto estática/vídeo pausado = zero)
+                if drawn_ver[sp] != self._tile_ver[sp]:
+                    tile = self._tiles[sp]
+                    if tile is not None and not tile.isNull():
+                        p.drawImage(dest, tile)
+                    else:
+                        p.fillRect(dest, QColor(8, 10, 16))
+                    drawn_ver[sp] = self._tile_ver[sp]
                 if pos > 0:
                     p.fillRect(QRect(x - 1, 0, 2, MOSAIC_CANVAS_H),
                                QColor(0, 0, 0, 160))
@@ -3298,6 +3434,9 @@ class _MosaicEngine(QObject):
         self.stats_compose_ms.append((time.perf_counter() - t0) * 1000)
         if len(self.stats_compose_ms) > 240:
             del self.stats_compose_ms[:120]
+        self.stats_out_t.append(time.time())
+        if len(self.stats_out_t) > 240:
+            del self.stats_out_t[:120]
         try:
             self.frame_ready.emit(canvas, list(self._tiles),
                                   list(self._lane_gen))
@@ -3319,6 +3458,7 @@ class _CapFrameEngine(QObject):
     """
 
     frame_ready = Signal(int, object, int, int, int)  # slot,img,gen,sw,sh
+    _wake = Signal()  # v1.7.3: submit acorda o motor na hora
     SLOTS = (0, 1, 2)  # v1.7.2: 0=câmera, 1=fundo, 2=vídeo sobre/fila
 
     def __init__(self):
@@ -3326,6 +3466,11 @@ class _CapFrameEngine(QObject):
         self._lock = threading.Lock()
         self._mailbox = {k: None for k in self.SLOTS}
         self._last_accept_t = {k: 0.0 for k in self.SLOTS}
+        self._next_due = {k: (1.0, 0.0) for k in self.SLOTS}
+        self._ticking = False
+        self._wake.connect(self._tick,
+                           Qt.ConnectionType.QueuedConnection)
+        self.stats_out_t = {k: [] for k in self.SLOTS}
         self._gen = {k: 0 for k in self.SLOTS}
         self._dirty = False
         self._timer = None
@@ -3344,18 +3489,21 @@ class _CapFrameEngine(QObject):
                 sw, sh = int(sz.width()), int(sz.height())
             except Exception:
                 sw = sh = 0
-            # teto por PIXELS TOTAIS (vertical pesa igual):
-            # <=1080p ~30fps, >1080p ~20fps, 4K ~15fps
+            # teto por PIXELS TOTAIS (vertical pesa igual), v1.7.3
+            # alinhado à fonte: <=1080p 30fps, <=1440p 25, 4K 20
             px = sw * sh
             if px > 4_000_000:
-                min_dt = 0.066
-            elif px > 2_200_000:
                 min_dt = 0.050
+            elif px > 2_200_000:
+                min_dt = 0.040
             else:
                 min_dt = CAP_FRAME_MIN_DT
             now = time.time()
             with self._lock:
-                if now - self._last_accept_t[slot] < min_dt:
+                ok, due = _cadence_accept(
+                    now, self._next_due[slot], min_dt)
+                self._next_due[slot] = due
+                if not ok:
                     self.stats_frames_dropped[slot] += 1
                     return False
                 self._last_accept_t[slot] = now
@@ -3366,6 +3514,7 @@ class _CapFrameEngine(QObject):
                 self.stats_frames_in[slot] += 1
                 if sw and sh:
                     self.source_size[slot] = (sw, sh)
+            self._wake.emit()
             return True
         except Exception:
             return False
@@ -3376,6 +3525,7 @@ class _CapFrameEngine(QObject):
             self._gen[slot] += 1
             self._mailbox[slot] = None
             self._last_accept_t[slot] = 0.0
+            self._next_due[slot] = (1.0, 0.0)
             self.source_size[slot] = (0, 0)
             return self._gen[slot]
 
@@ -3395,7 +3545,10 @@ class _CapFrameEngine(QObject):
         except Exception:
             pass
 
+    @Slot()
     def _tick(self):
+        if self._ticking:
+            return
         with self._lock:
             if not self._dirty:
                 return
@@ -3403,6 +3556,17 @@ class _CapFrameEngine(QObject):
             gens = dict(self._gen)
             self._mailbox = {k: None for k in self.SLOTS}
             self._dirty = False
+        self._ticking = True
+        try:
+            self._tick_inner(frames, gens)
+        finally:
+            self._ticking = False
+        with self._lock:
+            again = self._dirty
+        if again:
+            self._wake.emit()
+
+    def _tick_inner(self, frames, gens):
         for slot, frame in frames.items():
             if frame is None:
                 continue
@@ -3413,7 +3577,7 @@ class _CapFrameEngine(QObject):
                 heavy = (sw * sh) > 2_200_000
                 max_w = (CAP_FRAME_HEAVY_MAX_W if heavy
                          else CAP_FRAME_MAX_W)
-                max_h = int(max_w * 9 / 16) if sw >= sh else max_w
+                max_h = int(max_w * 9 / 16) if sw >= sh else 900
                 # v1.7.2: reduz os PLANOS YUV direto ao tamanho
                 # final (como o mosaico) — sem toImage() do frame
                 # inteiro, que era o peso da câmera/vídeo da
@@ -3438,9 +3602,51 @@ class _CapFrameEngine(QObject):
                     (time.perf_counter() - t0) * 1000)
                 if len(self.stats_convert_ms) > 240:
                     del self.stats_convert_ms[:120]
+                out = self.stats_out_t[slot]
+                out.append(time.time())
+                if len(out) > 240:
+                    del out[:120]
                 self.frame_ready.emit(slot, img, gens[slot], sw, sh)
             except Exception:
                 pass
+
+
+def _camera_format_score(w, h, fps, fmt_name=""):
+    """Nota de um formato de câmera p/ o Monitor B (v1.7.3).
+
+    Alvo: até 1920x1080 a ~30 fps em formato YUV leve. O padrão do
+    driver pode ser 4K/60 ou MJPEG: decodifica/converte o dobro
+    p/ o motor descartar metade dos frames — lentidão na captura.
+    Maior nota = melhor.
+    """
+    w, h = int(w or 0), int(h or 0)
+    fps = float(fps or 0)
+    if w < 320 or h < 240:
+        return -1e9
+    px = w * h
+    score = 0.0
+    # resolução: prefere a maior até 1080p; acima disso penaliza forte
+    if px <= 1920 * 1080:
+        score += px / 10000.0
+    else:
+        score += 207.0 - (px - 1920 * 1080) / 20000.0
+    # fps: perto de 30 é o ideal (telão/PVW a 30); 60 custa o dobro
+    if fps <= 0:
+        score -= 40
+    else:
+        score -= abs(fps - 30.0) * 2.0
+        if fps < 24:
+            score -= 60
+    name = str(fmt_name or "").upper()
+    if "NV12" in name or "YUV420" in name:
+        score += 30
+    elif "YUYV" in name or "UYVY" in name:
+        score += 22
+    elif "MJPEG" in name or "JPEG" in name:
+        score -= 25   # decodificação JPEG por frame na CPU
+    elif "RGB" in name or "BGR" in name:
+        score += 5
+    return score
 
 
 class CaptureStage:
@@ -3954,16 +4160,14 @@ class CapturePreview(QWidget):
         c = getattr(self, "controller", None)
         if c is not None and getattr(c, "_paint_cap_busy", False):
             return
-        # sob carga extrema só, reduz ticks (vídeo já repinta em _request_cap_repaint)
+        # v1.7.3: sem cena nova, sem redesenho (frame novo chega
+        # pelo _request_cap_repaint; relógio/overlay pela rede de
+        # segurança de 500 ms do _cap_needs_present)
         try:
-            load = float(c._capture_media_load()) if c is not None else 0.0
+            if c is not None and not c._cap_needs_present(self):
+                return
         except Exception:
-            load = 0.0
-        self._tick_n = int(getattr(self, "_tick_n", 0)) + 1
-        mosaic_on = bool(c is not None and getattr(
-            getattr(c, "capture", None), "mosaic_on", False))
-        if load >= 3.0 and not mosaic_on and (self._tick_n % 2):
-            return
+            pass
         self._tick_busy = True
         try:
             self.update()
@@ -3972,10 +4176,18 @@ class CapturePreview(QWidget):
 
     def paintEvent(self, event):
         p = QPainter(self)
-        _mos = bool(getattr(getattr(self.controller, "capture", None),
-                            "mosaic_on", False))
-        p.setRenderHint(QPainter.SmoothPixmapTransform, not _mos)
-        p.setRenderHint(QPainter.Antialiasing, not _mos)
+        try:
+            _live = self.controller._cap_live()
+        except Exception:
+            _live = False
+        p.setRenderHint(QPainter.SmoothPixmapTransform, not _live)
+        p.setRenderHint(QPainter.Antialiasing, not _live)
+        try:
+            self._seen_cap_sig = \
+                self.controller._cap_composite_signature()
+            self._last_cap_paint_t = time.time()
+        except Exception:
+            pass
         p.fillRect(self.rect(), QColor(10, 14, 20))
         ox, oy, dw, dh = letterbox_1080(p, self.width(), self.height())
         # frame compartilhado (1 composição 1080p por ciclo)
@@ -4070,13 +4282,10 @@ class CaptureOutput(QWidget):
         if editing and (self._tick_n % 3):
             return
         try:
-            load = float(c._capture_media_load()) if c is not None else 0.0
+            if c is not None and not c._cap_needs_present(self):
+                return
         except Exception:
-            load = 0.0
-        mosaic_on = bool(c is not None and getattr(
-            getattr(c, "capture", None), "mosaic_on", False))
-        if load >= 3.0 and not mosaic_on and (self._tick_n % 2):
-            return
+            pass
         self._tick_busy = True
         try:
             self.update()
@@ -4089,9 +4298,17 @@ class CaptureOutput(QWidget):
         if self._blackout:
             p.end()
             return
-        _mos = bool(getattr(getattr(self.controller, "capture", None),
-                            "mosaic_on", False))
-        p.setRenderHint(QPainter.SmoothPixmapTransform, not _mos)
+        try:
+            _live = self.controller._cap_live()
+        except Exception:
+            _live = False
+        p.setRenderHint(QPainter.SmoothPixmapTransform, not _live)
+        try:
+            self._seen_cap_sig = \
+                self.controller._cap_composite_signature()
+            self._last_cap_paint_t = time.time()
+        except Exception:
+            pass
         # Mesmo modo do combo da captura.
         # "fill" no telão = esticar (preenche sem faixas e SEM cortar a câmera nos cantos)
         mode = getattr(self.controller, "cap_fill_mode", "fill") or "fill"
@@ -5038,6 +5255,7 @@ class CronometroApp(QMainWindow):
         self._mosaic_panel_timer.setInterval(1000)
         self._mosaic_panel_timer.timeout.connect(
             self._mosaic_panel_slideshow_tick)
+        self._mosaic_panel_timer.timeout.connect(self._perf_diag_tick)
         self._mosaic_panel_timer.start()
         self._mosaic_panel_cache = {}    # path -> QImage reduzida
         # posição/fonte/cor só do overlay sobre a captura (não mexe no telão crono)
@@ -6549,6 +6767,16 @@ class CronometroApp(QMainWindow):
         mos_opt.addWidget(self.chk_mosaic_loop)
         mos_opt.addWidget(self.combo_mosaic_fit, 1)
         left.addLayout(mos_opt)
+        # v1.7.3: diagnóstico discreto de reprodução do Monitor B
+        # (fps real entregue + descartes) p/ o teste do Alan
+        self.lbl_perf_b = QLabel("Monitor B: —")
+        self.lbl_perf_b.setStyleSheet(
+            "color:#7FA8C0; font-size:11px;")
+        self.lbl_perf_b.setToolTip(
+            "Ritmo real de frames entregues à tela no Monitor B e "
+            "frames descartados pelo motor (excesso/atraso). "
+            "Vídeo de 30 fps deve ficar perto de 30 fps aqui.")
+        left.addWidget(self.lbl_perf_b)
         # v1.6.4: sem volume geral — o som é por vídeo (Som 1/Som 2
         # debaixo de cada vídeo, independentes, nascendo mutados).
         self.chk_mosaic.toggled.connect(self._mosaic_set_enabled)
@@ -9929,7 +10157,7 @@ class CronometroApp(QMainWindow):
         # v1.5.1: suavização de pixmap é o custo caro do mosaico no
         # notebook sem GPU dedicada — desligada só com o mosaico ligado.
         painter.setRenderHint(QPainter.SmoothPixmapTransform, not _mos)
-        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setRenderHint(QPainter.Antialiasing, not _mos)
 
         def _draw_cover(pix):
             """Fundo cover com bg_scale / bg_pos (responsivo)."""
@@ -10024,7 +10252,6 @@ class CronometroApp(QMainWindow):
             frame = getattr(stage, "slide_frame", None)
             if is_slide and frame is not None and not frame.isNull():
                 # frame já é 1920×1080 padronizado — desenha contido no canvas
-                painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
                 painter.drawPixmap(0, 0, w, h, frame)
             elif has_vid and getattr(stage, "bg_kind", "") == "video":
                 # fundo em tela: desenho direto (leve, sem cópia de frame)
@@ -10041,7 +10268,6 @@ class CronometroApp(QMainWindow):
                 x = int(float(nx) * w - dw / 2)
                 y = int(float(ny) * h - dh / 2)
                 x, y, dw, dh = clamp_rect_inside(x, y, dw, dh, w, h)
-                painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
                 painter.drawImage(QRect(x, y, dw, dh), vf)
             else:
                 if cam_on:
@@ -10058,7 +10284,7 @@ class CronometroApp(QMainWindow):
                 sc = max(0.08, min(2.0, float(getattr(stage, "vid2_scale", 0.4) or 0.4)))
                 pos2 = getattr(stage, "vid2_pos", (0.8, 0.75))
                 if vf2 is not None and not vf2.isNull():
-                    draw_shaped_media(painter, vf2, shape2, sc, pos2, w, h, is_qimage=True)
+                    draw_shaped_media(painter, vf2, shape2, sc, pos2, w, h, is_qimage=True, smooth=False)
                 elif img2 is not None and not img2.isNull():
                     draw_shaped_media(painter, img2, shape2, sc, pos2, w, h, is_qimage=False)
         except Exception:
@@ -10081,7 +10307,7 @@ class CronometroApp(QMainWindow):
                     painter, stage.camera_frame, shape,
                     getattr(stage, "media_scale", 1.0),
                     getattr(stage, "media_pos", (0.5, 0.5)),
-                    w, h, is_qimage=True,
+                    w, h, is_qimage=True, smooth=False,
                 )
             except Exception:
                 pass
@@ -10329,6 +10555,27 @@ class CronometroApp(QMainWindow):
             idx = max(0, min(idx, len(devices) - 1))
             dev = devices[idx]
             self._camera = QCamera(dev)
+            # v1.7.3: negocia formato ≤1080p ~30 fps YUV (sem isso o
+            # driver pode entregar 4K/60/MJPEG e saturar a captura)
+            self._cam_format_desc = ""
+            try:
+                _fmts = list(dev.videoFormats() or [])
+                _best, _best_score = None, None
+                for _f in _fmts:
+                    _sz = _f.resolution()
+                    _score = _camera_format_score(
+                        _sz.width(), _sz.height(),
+                        _f.maxFrameRate(), str(_f.pixelFormat()))
+                    if _best_score is None or _score > _best_score:
+                        _best, _best_score = _f, _score
+                if _best is not None:
+                    self._camera.setCameraFormat(_best)
+                    _sz = _best.resolution()
+                    self._cam_format_desc = (
+                        f"{_sz.width()}x{_sz.height()}"
+                        f"@{_best.maxFrameRate():.0f}")
+            except Exception:
+                pass
             self._cam_session = QMediaCaptureSession()
             self._cam_sink = QVideoSink(self)
             self._cam_session.setCamera(self._camera)
@@ -10418,7 +10665,10 @@ class CronometroApp(QMainWindow):
                     w.update()
             except Exception:
                 pass
-            self._set_pvw_status(f"Câmera ON · {dev.description()}")
+            self._set_pvw_status(
+                f"Câmera ON · {dev.description()}"
+                + (f" · {self._cam_format_desc}"
+                   if getattr(self, "_cam_format_desc", "") else ""))
             try:
                 QTimer.singleShot(800, self._cam_watchdog)
                 QTimer.singleShot(2000, self._cam_watchdog)
@@ -10885,6 +11135,14 @@ class CronometroApp(QMainWindow):
                 self._set_pvw_status(f"GIF (estático) · {Path(path).name}")
                 return
             movie.jumpToFrame(0)
+            try:  # GIF gigante não precisa decodificar em 4K/frame
+                _sz = movie.frameRect().size()
+                if _sz.width() > 1280:
+                    movie.setScaledSize(QSize(
+                        1280, max(1, int(_sz.height()
+                                         * 1280 / _sz.width()))))
+            except Exception:
+                pass
             pix = movie.currentPixmap()
             if pix.isNull():
                 QMessageBox.warning(self, "GIF", "GIF sem quadro inicial.")
@@ -11165,7 +11423,20 @@ class CronometroApp(QMainWindow):
 
 
     def _capture_media_load(self):
-        """0=leve … 5+=pesado (mídia + saídas + slideshow)."""
+        """0=leve … 5+=pesado (mídia + saídas + slideshow).
+
+        v1.7.3: cache de 100 ms — era recalculado a cada paint/tick
+        de PVW, telão e composto (dezenas de vezes por segundo).
+        """
+        _now = time.time()
+        _c = getattr(self, "_cap_load_cache", None)
+        if _c is not None and _now - _c[0] < 0.1:
+            return _c[1]
+        load = self._capture_media_load_uncached()
+        self._cap_load_cache = (_now, load)
+        return load
+
+    def _capture_media_load_uncached(self):
         load = 0.0
         try:
             if getattr(self.capture, "camera_on", False):
@@ -11216,65 +11487,142 @@ class CronometroApp(QMainWindow):
             pass
         return float(load)
 
+    def _cap_live(self):
+        """Mídia ao vivo no Monitor B (vídeo/câmera/mosaico tocando)."""
+        st = getattr(self, "capture", None)
+        if st is None:
+            return False
+        return bool(
+            getattr(st, "mosaic_on", False)
+            or getattr(st, "camera_on", False)
+            or getattr(st, "bg_playing", False)
+            or getattr(st, "vid2_playing", False)
+            or (getattr(st, "bg_kind", "") == "gif"
+                and getattr(st, "bg_playing", False)))
+
+    def _cap_composite_signature(self):
+        """Assinatura barata da cena: muda só quando algo visual muda.
+
+        v1.7.3: PVW/telão/composto só trabalham com assinatura nova
+        (frame novo, overlay, posição, cor…) — antes os timers de
+        33 ms redesenhavam/recompunham mesmo sem nada novo, e o
+        composto 1920x1080 com suavização rodava ~30x/s na GUI.
+        """
+        st = self.capture
+        try:
+            crono = self.crono_text_cap() if st.overlay_crono else ""
+        except Exception:
+            crono = ""
+        try:
+            clock = self.clock_text() if st.overlay_clock else ""
+        except Exception:
+            clock = ""
+        return (
+            id(getattr(st, "mosaic_canvas", None)),
+            id(getattr(st, "camera_frame", None)),
+            id(getattr(st, "video_frame", None)),
+            id(getattr(st, "video_frame2", None)),
+            id(getattr(st, "image", None)),
+            id(getattr(st, "image2", None)),
+            id(getattr(st, "slide_frame", None)),
+            bool(getattr(st, "mosaic_on", False)),
+            bool(getattr(st, "camera_on", False)),
+            bool(getattr(st, "show_camera", True)),
+            bool(getattr(st, "show_image", True)),
+            bool(getattr(st, "show_image2", True)),
+            str(getattr(st, "bg_kind", "") or ""),
+            round(float(getattr(st, "bg_scale", 1.0) or 1.0), 3),
+            tuple(getattr(st, "bg_pos", (0.5, 0.5)) or ()),
+            round(float(getattr(st, "media_scale", 1.0) or 1.0), 3),
+            tuple(getattr(st, "media_pos", (0.5, 0.5)) or ()),
+            str(getattr(st, "cam_shape", "") or ""),
+            round(float(getattr(st, "vid2_scale", 0.4) or 0.4), 3),
+            tuple(getattr(st, "vid2_pos", (0.8, 0.75)) or ()),
+            str(getattr(st, "vid2_shape", "") or ""),
+            crono, clock,
+            bool(getattr(st, "overlay_crono", False)),
+            bool(getattr(st, "overlay_clock", False)),
+            getattr(self, "font_crono_cap", 0),
+            getattr(self, "font_clock_cap", 0),
+            tuple(getattr(self, "pos_crono_cap", ()) or ()),
+            tuple(getattr(self, "pos_clock_cap", ()) or ()),
+            str(getattr(self, "color_crono_cap", "") or ""),
+            str(getattr(self, "color_clock_cap", "") or ""),
+            bool(getattr(self, "expired_cap_active", False)),
+            bool(getattr(self, "footer_cap_active", False)),
+            str(getattr(self, "footer_cap_text", "") or ""),
+            int(getattr(self, "footer_cap_font", 0) or 0),
+            tuple(getattr(self, "pos_footer_cap", ()) or ()),
+            str(getattr(st, "bg_color", "") or ""),
+        )
+
+    def _cap_needs_present(self, widget):
+        """Timer de PVW/telão: só redesenha com cena nova (v1.7.3).
+
+        Rede de segurança de 500 ms p/ relógio/overlay/animações que
+        não passam pela assinatura.
+        """
+        try:
+            if getattr(widget, "_seen_cap_sig", None) != \
+                    self._cap_composite_signature():
+                return True
+            return (time.time()
+                    - float(getattr(widget, "_last_cap_paint_t", 0.0)
+                            or 0.0)) > 0.5
+        except Exception:
+            return True
+
     def _get_capture_composite_frame(self):
-        """Uma composição 1080p por ciclo, reutilizada por PVW e telões (anti-travamento)."""
+        """Composto da cena reutilizado por PVW e telões.
+
+        v1.7.3: ao vivo compõe em 1280x720 (mosaico: 1278x720 como
+        antes) sem suavização — o telão amplia 1x na apresentação;
+        cena estática segue 1920x1080 com suavização (qualidade
+        onde não há custo por frame). Cache por assinatura: sem
+        mudança visual, devolve o mesmo buffer (custo zero).
+        """
         try:
             now = time.time()
-            try:
-                load = float(self._capture_media_load())
-            except Exception:
-                load = 0.0
             mosaic_on = bool(getattr(self.capture, "mosaic_on", False))
-            # v1.6.2: com vídeo da captura tocando, compõe a ~30x/s
-            # (antes até ~60x/s em 1920x1080 com suavização = peso)
-            vid_playing = bool(
-                getattr(self.capture, "vid2_playing", False)
-                or getattr(self.capture, "bg_playing", False)
-                # v1.7.2: câmera ligada também compõe a ~30x/s
-                # (antes só ela compunha 1080p até ~60x/s na GUI)
-                or getattr(self.capture, "camera_on", False))
-            ttl = 0.033 if (mosaic_on or vid_playing) else 0.016
-            if not mosaic_on and load >= 4.0:
-                ttl = 0.050
-            elif not mosaic_on and load >= 3.0:
-                ttl = 0.033
-            elif not mosaic_on and load >= 2.0:
-                ttl = 0.022
-            last_t = float(getattr(self, "_cap_composite_t", 0.0) or 0.0)
+            live = self._cap_live()
+            sig = self._cap_composite_signature()
             cached = getattr(self, "_cap_composite_img", None)
-            if cached is not None and not cached.isNull() and (now - last_t) < ttl:
+            last_t = float(getattr(self, "_cap_composite_t", 0.0) or 0.0)
+            if (cached is not None and not cached.isNull()
+                    and sig == getattr(self, "_cap_composite_sig", None)
+                    and (now - last_t) < 0.5):
                 return cached
             if getattr(self, "_paint_cap_busy", False):
                 return cached
-            # v1.6.1: com o mosaico ligado o composto interno é
-            # 1278x720 (metade dos pixels; a faixa cortada de um vídeo
-            # 1080p não tem mais detalhe que isso) e os overlays são
-            # desenhados com a mesma proporção via escala do painter.
-            # PVW/telão ampliam na exibição. Sem mosaico: 1920x1080
-            # como sempre. Buffer reutilizado nos dois casos.
-            tw = MOSAIC_CANVAS_W if mosaic_on else CANVAS_W
-            th = MOSAIC_CANVAS_H if mosaic_on else CANVAS_H
-            if (cached is not None and not cached.isNull()
-                    and cached.width() == tw and cached.height() == th):
-                img = cached
+            if mosaic_on:
+                tw, th = MOSAIC_CANVAS_W, MOSAIC_CANVAS_H
+            elif live:
+                tw, th = 1280, 720
             else:
+                tw, th = CANVAS_W, CANVAS_H
+            buffers = getattr(self, "_cap_composite_buffers", None)
+            if buffers is None:
+                buffers = self._cap_composite_buffers = {}
+            img = buffers.get((tw, th))
+            if img is None or img.isNull():
                 img = QImage(tw, th, QImage.Format_ARGB32_Premultiplied)
                 img.setDevicePixelRatio(1.0)
+                buffers[(tw, th)] = img
             if not mosaic_on:
                 img.fill(Qt.black)
             ip = QPainter(img)
             try:
                 ip.setRenderHint(QPainter.SmoothPixmapTransform,
-                                 load < 3.0 and not mosaic_on
-                                 and not vid_playing)
-                ip.setRenderHint(QPainter.Antialiasing, load < 3.0)
-                if mosaic_on:
+                                 not live)
+                ip.setRenderHint(QPainter.Antialiasing, not live)
+                if tw != CANVAS_W:
                     ip.scale(tw / float(CANVAS_W), th / float(CANVAS_H))
                 self.paint_capture_scene(ip, CANVAS_W, CANVAS_H)
             finally:
                 ip.end()
             self._cap_composite_img = img
             self._cap_composite_t = now
+            self._cap_composite_sig = sig
             return img
         except Exception:
             return getattr(self, "_cap_composite_img", None)
@@ -11394,10 +11742,6 @@ class CronometroApp(QMainWindow):
                 self.capture.show_camera = True
                 self._last_cam_frame_t = time.time()
                 self._last_cam_image_t = time.time()
-                try:
-                    self._cap_composite_t = 0.0
-                except Exception:
-                    pass
             elif slot == 1:
                 self.capture.video_frame = img
                 self.capture.show_image = True
@@ -11685,6 +12029,38 @@ class CronometroApp(QMainWindow):
             stage.mosaic_panel_interval = 5
         stage.mosaic_panel_playing = bool(
             getattr(stage, "mosaic_panel_playing", True))
+
+    def _perf_diag_tick(self):
+        """Atualiza o diagnóstico discreto do Monitor B (1x/s)."""
+        lbl = getattr(self, "lbl_perf_b", None)
+        if lbl is None:
+            return
+        try:
+            now = time.time()
+
+            def _fps(times):
+                recent = [t for t in (times or []) if now - t <= 2.0]
+                return len(recent) / 2.0
+
+            parts = []
+            eng = getattr(self, "_mosaic_engine", None)
+            if getattr(self.capture, "mosaic_on", False) and eng:
+                parts.append(
+                    f"mosaico {_fps(eng.stats_out_t):.0f} fps"
+                    f" · desc. {sum(eng.stats_frames_dropped)}")
+            cap = getattr(self, "_cap_engine", None)
+            if cap is not None:
+                names = {0: "câmera", 1: "fundo", 2: "vídeo sobre"}
+                for slot in (0, 1, 2):
+                    f = _fps(cap.stats_out_t.get(slot, []))
+                    if f > 0.5:
+                        parts.append(
+                            f"{names[slot]} {f:.0f} fps"
+                            f" · desc. {cap.stats_frames_dropped[slot]}")
+            lbl.setText("Monitor B: " + (" · ".join(parts)
+                                         if parts else "—"))
+        except Exception:
+            pass
 
     def _mosaic_engine_ensure(self):
         """Cria (uma vez) o motor + thread própria do mosaico."""
@@ -12589,7 +12965,7 @@ class CronometroApp(QMainWindow):
 
     def _mosaic_do_repaint(self):
         try:
-            self._cap_composite_t = 0.0  # compõe fresco neste ciclo
+            pass  # assinatura do composto decide (v1.7.3)
             if hasattr(self, "preview_capture") and self.preview_capture:
                 self.preview_capture.update()
             for w in list(getattr(self, "capture_outputs", {}).values()):

@@ -15,6 +15,33 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Novidade da v1.7.3 (sobre a v1.7.2) — entrega Windows
+
+**Revisão profunda da reprodução do Monitor B** (pedido do Alan:
+tudo liso, sem micro-travamentos — mosaico, câmera, vídeo da
+captura e fila ＋Vídeos, verticais e horizontais). Gargalos
+medidos e corrigidos:
+
+- **Motores acordam no frame:** antes só processavam no timer
+  de 33 ms — frame que chegava logo depois do tick esperava
+  até 33 ms (jitter de apresentação). Agora o frame acorda o
+  motor na hora; o timer é só rede de segurança.
+- **Cadência alinhada à fonte:** o teto de 25 fps p/ vídeo
+  1080p30 descartava 1 a cada 6 frames (engasgo ritmado) e o
+  aceite punia jitter de chegada. Agora 30 fps inteiros até
+  1080p (25 a 1440p, 20 a 4K) com aceite por balde de fichas.
+- **Captura mais leve:** frame da câmera/vídeo ≤1280x720
+  (era 1600x900, ~8-14 ms/frame de conversão), composto ao
+  vivo 1280x720 sem suavização (cena estática segue
+  1920x1080), PVW/telão só redesenham com cena nova.
+- **Conversão por planos** desenhando já no stride de saída
+  (sem loop Python linha a linha); mosaico compõe só a
+  vertical que mudou.
+- **Câmera negociada** ≤1920x1080 ~30 fps em formato YUV
+  (o padrão do driver pode ser 4K/60/MJPEG e saturar tudo).
+- **Diagnóstico discreto** nos controles do Monitor B: fps
+  real entregue + frames descartados, p/ conferir no teste.
+
 ## Novidade da v1.7.2 (sobre a v1.7.1) — entrega Windows
 
 Alan testou a v1.7.1: vídeos verticais fluem, mas **repetir em
