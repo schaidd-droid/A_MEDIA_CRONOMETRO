@@ -33,7 +33,7 @@ def make_frame(w,h,fmt="Format_NV12"):
 def pct(v,p):
     v=sorted(v); return v[min(len(v)-1,int(p/100*len(v)))] if v else 0
 
-check("versão é 1.8.0", C.APP_VERSION=="1.8.0", C.APP_VERSION)
+check("versão é 1.8.1", C.APP_VERSION=="1.8.1", C.APP_VERSION)
 
 # pacing: 2 verticais 30fps defasadas 16ms -> ~30 saidas/s juntas
 eng=C._MosaicEngine(); th=QThread(); eng.moveToThread(th)

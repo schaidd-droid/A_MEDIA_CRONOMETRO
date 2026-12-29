@@ -736,7 +736,7 @@ try:
     from PySide6.QtOpenGLWidgets import QOpenGLWidget
     from PySide6.QtOpenGL import (
         QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture,
-        QOpenGLPixelTransferOptions,
+        QOpenGLPixelTransferOptions, QOpenGLVertexArrayObject,
     )
     from PySide6.QtGui import QSurfaceFormat, QMatrix3x3
     GPU_WIDGET_OK = True
@@ -744,6 +744,7 @@ except Exception:
     QOpenGLWidget = QWidget
     QOpenGLShader = QOpenGLShaderProgram = QOpenGLTexture = None
     QOpenGLPixelTransferOptions = QSurfaceFormat = QMatrix3x3 = None
+    QOpenGLVertexArrayObject = None
     GPU_WIDGET_OK = False
 
 try:
@@ -1031,7 +1032,21 @@ BG_C_DT_MS = 66                  # ~15 fps, só com o fundo ligado
 # preto com fonte clara, volta sozinho ao caminho anterior e
 # avisa no diagnóstico (motor GPU/CPU, fps e p95). Desligável
 # na caixa "Motor GPU" e por A_MEDIA_GPU=0.
-APP_VERSION = "1.8.0"
+# v1.8.1 (Mac): mesma v1.8.0 no macOS, com motor GPU LIGADO por
+# padrão também no Mac (OpenGL 3.3 core funciona no macOS, embora
+# depreciado; reserva CPU automática igual ao Windows). Ajustes
+# específicos auditados: VAO próprio (o core profile do macOS é
+# estrito e recusa glDrawArrays sem VAO, ao contrário dos drivers
+# Windows), formatos RGB empacotados do AVFoundation (BGRA/ARGB/
+# RGBA/RGBX/BGRX/XRGB/XBGR) direto p/ textura com troca R/B no
+# shader (sem toImage por frame), migração de settings (Mac que
+# rodou a v1.8.0 gravou gpu_monitor_b=false pelo padrão antigo;
+# versões <1.8.1 no Mac ignoram esse false uma vez). Telão
+# estendido sem apagar o painel (show_output_window, sem
+# showFullScreen), layout maximizado 1440x900, câmera FaceTime
+# com permissão explícita e logo/ícone embutidos: inalterados e
+# reverificados.
+APP_VERSION = "1.8.1"
 
 
 def _app_data_dir():
@@ -4019,11 +4034,14 @@ def _gpu_env_override():
 
 
 def _gpu_default_enabled():
-    """Padrão: GPU no Windows (pedido do Alan); Mac/Linux seguem CPU."""
+    """Padrão: GPU no Windows e no Mac (v1.8.1, pedido do Alan);
+    Linux segue CPU. OpenGL 3.3 core roda no macOS (depreciado,
+    mas presente) e a reserva CPU automática cobre qualquer falha."""
     ov = _gpu_env_override()
     if ov is not None:
         return bool(ov and GPU_WIDGET_OK)
-    return bool(GPU_WIDGET_OK and sys.platform == "win32")
+    return bool(GPU_WIDGET_OK
+                and sys.platform in ("win32", "darwin"))
 
 
 def _gpu_yuv_rows(space_name, range_name, w, h):
@@ -4072,6 +4090,26 @@ _GPU_PLANE_TABLE = {
     "Format_AYUV_Premultiplied": (6, [(1, 1, 1, 4)]),
     "Format_Y8": (5, [(1, 1, 1, 1)]),
     "Format_Y16": (5, [(1, 1, 2, 1)]),
+    # RGB empacotado (AVFoundation no Mac entrega BGRA/ARGB com
+    # frequência): modo 0, plano único RGBA; swap_rb corrige a
+    # ordem dos canais no shader, sem toImage() por frame.
+    "Format_RGBA8888": (0, [(1, 1, 1, 4)]),
+    "Format_RGBX8888": (0, [(1, 1, 1, 4)]),
+    "Format_ABGR8888": (0, [(1, 1, 1, 4)]),
+    "Format_XBGR8888": (0, [(1, 1, 1, 4)]),
+    "Format_BGRA8888": (0, [(1, 1, 1, 4)]),
+    "Format_BGRA8888_Premultiplied": (0, [(1, 1, 1, 4)]),
+    "Format_BGRX8888": (0, [(1, 1, 1, 4)]),
+    "Format_ARGB8888": (0, [(1, 1, 1, 4)]),
+    "Format_ARGB8888_Premultiplied": (0, [(1, 1, 1, 4)]),
+    "Format_XRGB8888": (0, [(1, 1, 1, 4)]),
+}
+
+# formatos cujos bytes são B,G,R,A (textura RGBA lê R/B trocados)
+_GPU_SWAP_RB = {
+    "Format_BGRA8888", "Format_BGRA8888_Premultiplied",
+    "Format_BGRX8888", "Format_ARGB8888",
+    "Format_ARGB8888_Premultiplied", "Format_XRGB8888",
 }
 
 
@@ -4137,6 +4175,7 @@ def _gpu_frame_descriptor(frame):
             "viewport": viewport, "planes": planes,
             "rows": rows, "offset": offset, "yuv_scale": yuv_scale,
             "swap_uv": name in ("Format_NV21", "Format_YV12"),
+            "swap_rb": name in _GPU_SWAP_RB,
         }
     except Exception:
         return None
@@ -4330,6 +4369,7 @@ uniform vec2 u_src_px;
 uniform float u_alpha;
 uniform float u_yuv_scale;
 uniform int u_swap_uv;
+uniform int u_swap_rb;
 uniform vec3 u_row0;
 uniform vec3 u_row1;
 uniform vec3 u_row2;
@@ -4352,6 +4392,7 @@ void main() {
         rgba = u_color;
     } else if (u_mode == 0) {
         rgba = texture(u_tex0, v_uv);
+        if (u_swap_rb == 1) rgba = vec4(rgba.b, rgba.g, rgba.r, rgba.a);
     } else {
         vec3 yuv;
         if (u_mode == 1) {
@@ -4421,6 +4462,7 @@ class _GpuSceneWidget(QOpenGLWidget):
         self.present_times = []
         self.present_count = 0
         self._program = None
+        self._vao = None
         self._textures = {}         # chave -> entrada
         self._tex_order = []
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
@@ -4441,6 +4483,7 @@ class _GpuSceneWidget(QOpenGLWidget):
         self._textures = {}
         self._tex_order = []
         self._program = None
+        self._vao = None
         self.ready = False
         try:
             prog = QOpenGLShaderProgram(self)
@@ -4453,6 +4496,13 @@ class _GpuSceneWidget(QOpenGLWidget):
             if not prog.link():
                 raise RuntimeError("link: " + prog.log())
             self._program = prog
+            # VAO próprio: o core profile do macOS é estrito e
+            # recusa glDrawArrays sem VAO ligado (drivers Windows
+            # aceitam o VAO padrão; no Mac a cena ficaria preta).
+            if QOpenGLVertexArrayObject is not None:
+                vao = QOpenGLVertexArrayObject(self)
+                if vao.create():
+                    self._vao = vao
             self.ready = True
             try:
                 self.controller._gpu_widget_ready(self)
@@ -4667,6 +4717,8 @@ class _GpuSceneWidget(QOpenGLWidget):
         layers = c._gpu_scene_layers()
         prog = self._program
         prog.bind()
+        if self._vao is not None:
+            self._vao.bind()
         try:
             f.glEnable(0x0BE2)                    # BLEND
             f.glBlendFunc(1, 0x0303)              # ONE, 1-SRC_ALPHA
@@ -4674,6 +4726,8 @@ class _GpuSceneWidget(QOpenGLWidget):
             for layer in layers:
                 self._draw_layer(f, prog, layer)
         finally:
+            if self._vao is not None:
+                self._vao.release()
             prog.release()
         self._note_present()
         if self.kind == "pvw":
@@ -4734,7 +4788,17 @@ class _GpuSceneWidget(QOpenGLWidget):
                 # caiu p/ imagem convertida
                 self._bind_entry(prog, entry)
                 prog.setUniformValue("u_mode", 0)
+                prog.setUniformValue("u_swap_rb", 0)
                 self._set_uv(prog, layer, None)
+                f.glDrawArrays(0x0005, 0, 4)
+                return
+            if int(desc["mode"]) == 0:
+                # RGB empacotado (ex.: BGRA do AVFoundation/Mac)
+                self._bind_entry(prog, entry)
+                prog.setUniformValue("u_mode", 0)
+                prog.setUniformValue(
+                    "u_swap_rb", 1 if desc.get("swap_rb") else 0)
+                self._set_uv(prog, layer, desc)
                 f.glDrawArrays(0x0005, 0, 4)
                 return
             self._bind_entry(prog, entry)
@@ -4762,6 +4826,7 @@ class _GpuSceneWidget(QOpenGLWidget):
                 return
             self._bind_entry(prog, entry)
             prog.setUniformValue("u_mode", 0)
+            prog.setUniformValue("u_swap_rb", 0)
             # imagem: UV simples c/ recorte de origem opcional
             desc = {"disp_w": img.width(), "disp_h": img.height(),
                     "rot": 0, "mirrored": False, "bottom_up": False,
@@ -19751,11 +19816,25 @@ class CronometroApp(QMainWindow):
             mode = str(data.get("output_fill_mode") or "").strip()
             if mode in ("fit", "fill", "stretch"):
                 self.output_fill_mode = mode
-            # v1.8.0 motor GPU: preferência salva (env manda mais)
+            # v1.8.0 motor GPU: preferência salva (env manda mais).
+            # v1.8.1: no Mac, settings de versão <1.8.1 gravou
+            # gpu_monitor_b=false pelo PADRÃO antigo (GPU só
+            # Windows), não por escolha — ignora esse false uma
+            # vez p/ o Mac nascer com GPU; desligar depois grava
+            # com versão nova e passa a valer.
+            _gpu_saved = data.get("gpu_monitor_b")
+            if sys.platform == "darwin" and _gpu_saved is False:
+                try:
+                    _v = tuple(int(x) for x in str(
+                        data.get("version") or "0").split(".")[:3])
+                except Exception:
+                    _v = (0,)
+                if _v < (1, 8, 1):
+                    _gpu_saved = True  # nasce com GPU (novo padrão)
             if _gpu_env_override() is None \
-                    and isinstance(data.get("gpu_monitor_b"), bool):
+                    and isinstance(_gpu_saved, bool):
                 self._gpu_user_enabled = bool(
-                    data["gpu_monitor_b"] and GPU_WIDGET_OK)
+                    _gpu_saved and GPU_WIDGET_OK)
                 chk = getattr(self, "chk_gpu_b", None)
                 if chk is not None:
                     chk.blockSignals(True)

@@ -15,6 +15,33 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Novidade da v1.8.1 (sobre a v1.8.0) — entrega Mac
+
+**Mesma v1.8.0 no macOS, motor GPU ligado por padrão também no
+Mac** (Alan confirmou o GPU no Windows e pediu a mesma versão no
+Mac, perfeita). OpenGL 3.3 core roda no macOS (depreciado, mas
+presente) e a reserva CPU automática é a mesma do Windows.
+
+- **VAO próprio** na superfície GPU: o core profile do macOS é
+  estrito e recusa desenhar sem VAO (drivers Windows aceitam).
+- **Formatos RGB empacotados do AVFoundation** (BGRA/ARGB/RGBA/
+  RGBX/BGRX/XRGB/XBGR) direto para textura, com troca R/B no
+  shader — sem `toImage()` por frame quando o Mac entrega RGB.
+- **Migração de settings:** Mac que rodou a v1.8.0 gravou
+  `gpu_monitor_b=false` pelo padrão antigo (GPU só Windows);
+  settings de versão <1.8.1 no Mac nasce com GPU ligada.
+  Desligar na caixa **Motor GPU** depois grava e passa a valer.
+- Reverificado sem mudança: telão estendido sem apagar o painel
+  (janela sem moldura na geometria da tela externa, nunca
+  `showFullScreen`), abertura maximizada/layout 1440×900 sem
+  corte, câmera FaceTime com permissão explícita
+  (`QCameraPermission` + descrições no Info.plist + assinatura
+  ad-hoc no workflow), logo embutido e ícone `logo.icns`.
+- Primeira abertura no Mac: botão direito > **Abrir**
+  (Gatekeeper, app não notarizado). Prova final do render GPU é
+  no MacBook/telão do Alan; se cair p/ "motor CPU (reserva)",
+  foto da tela com o diagnóstico.
+
 ## Novidade da v1.8.0 (sobre a v1.7.4) — entrega Windows
 
 **Motor GPU do Monitor B, estilo vMix/OBS** (Alan autorizou a

@@ -44,12 +44,12 @@ def is_red(btn):
         and btn.isChecked()
 
 
-check("versão é 1.8.0", C.APP_VERSION == "1.8.0", C.APP_VERSION)
+check("versão é 1.8.1", C.APP_VERSION == "1.8.1", C.APP_VERSION)
 win = C.CronometroApp()
 win.resize(1440, 900)
 win.show()
 app.processEvents()
-check("título mostra v1.8.0", "v1.8.0" in win.windowTitle(), win.windowTitle())
+check("título mostra v1.8.1", "v1.8.1" in win.windowTitle(), win.windowTitle())
 
 pairs = [("crono", win.btn_proj_crono, win.btn_off_crono),
          ("clock", win.btn_proj_clock, win.btn_off_clock),

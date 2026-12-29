@@ -55,7 +55,7 @@ def make_frame(w, h, fmt_name="Format_NV12"):
     return f
 
 
-check("versão é 1.8.0", C.APP_VERSION == "1.8.0", C.APP_VERSION)
+check("versão é 1.8.1", C.APP_VERSION == "1.8.1", C.APP_VERSION)
 
 # ---------- cadência: 30 fps com jitter não descarta o regular ----------
 due = (1.0, 0.0)

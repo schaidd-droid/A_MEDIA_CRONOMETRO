@@ -40,10 +40,11 @@ def make_frame(w, h, fmt="Format_NV12", value=128, rotation=None):
     f.unmap()
     return f
 
-check("versão é 1.8.0", C.APP_VERSION == "1.8.0", C.APP_VERSION)
+check("versão é 1.8.1", C.APP_VERSION == "1.8.1", C.APP_VERSION)
 check("GPU importável", C.GPU_WIDGET_OK is True)
-check("padrão GPU só Windows",
-      C._gpu_default_enabled() == (sys.platform == "win32"))
+check("padrão GPU Windows+Mac (v1.8.1)",
+      C._gpu_default_enabled()
+      == (sys.platform in ("win32", "darwin")))
 os.environ["A_MEDIA_GPU"] = "0"
 check("env força CPU", C._gpu_default_enabled() is False)
 os.environ["A_MEDIA_GPU"] = "1"
@@ -65,7 +66,8 @@ check("NV21 troca UV", d["swap_uv"] is True)
 d = C._gpu_frame_descriptor(make_frame(640, 480, "Format_YUV420P10"))
 check("420P10 escala 10-bit", d["yuv_scale"] == 64.0)
 d = C._gpu_frame_descriptor(make_frame(640, 480, "Format_RGBA8888"))
-check("RGBA cai p/ imagem", d is None)
+check("RGBA direto p/ textura (v1.8.1 Mac)",
+      d is not None and d["mode"] == 0 and d["swap_rb"] is False)
 d = C._gpu_frame_descriptor(make_frame(1920, 1080, "Format_NV12"))
 check("plano Y 1920x1080", d["planes"][0]["w"] == 1920
       and d["planes"][0]["h"] == 1080)

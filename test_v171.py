@@ -44,7 +44,7 @@ def pump(ms=300):
         QTest.qWait(10)
 
 
-check("versão é 1.8.0", C.APP_VERSION == "1.8.0", C.APP_VERSION)
+check("versão é 1.8.1", C.APP_VERSION == "1.8.1", C.APP_VERSION)
 win = C.CronometroApp()
 win.resize(1440, 900)
 win.show()
