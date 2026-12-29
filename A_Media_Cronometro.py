@@ -983,7 +983,24 @@ BG_C_DT_MS = 66                  # ~15 fps, só com o fundo ligado
 # driver, que pode ser 4K/60 e saturar decodificação/conversão
 # p/ depois descartar metade). Diagnóstico discreto de fps/
 # descartes nos controles do Monitor B.
-APP_VERSION = "1.7.3"
+# v1.7.4 (Windows): PRODUÇÃO MÁXIMA no Monitor B (Alan: vários
+# verticais carregados, frames retardados/picados). Medição da
+# v1.7.3: cada vertical acordava o motor separadamente -> 60
+# apresentações/s fora de fase (p50 16,7 ms) p/ fontes de 30 fps,
+# e a GUI fazia composto escalado + texto de overlay + PVW +
+# telão a cada uma. Agora: PACING sincronizado (as verticais
+# apresentam JUNTAS no ritmo da fonte, ~30/s, deadline preciso,
+# sem rajada de recuperação), composto do mosaico direto 1:1
+# com overlay CACHEADO (texto só re-renderiza quando muda; sem
+# overlay o canvas vai direto, zero cópia), PVW em meia taxa
+# quando o telão está aberto (telão tem prioridade), buffers de
+# conversão reutilizados, threads dos motores em prioridade
+# alta e MODO PRODUÇÃO ADAPTATIVO automático: se o p95 de
+# apresentação ou o custo da GUI estourarem, o canvas interno
+# cai p/ 75% e depois 50% (fluidez primeiro, como pedido) e
+# volta sozinho quando folgar. Diagnóstico mostra fps, p95,
+# descartes e o nível do modo produção.
+APP_VERSION = "1.7.4"
 
 
 def _app_data_dir():
@@ -2821,7 +2838,7 @@ def _mosaic_plane_specs():
 
 
 def _mosaic_convert_frame_planes(frame, fit, lane_w=MOSAIC_LANE_W,
-                                 lane_h=MOSAIC_CANVAS_H):
+                                 lane_h=MOSAIC_CANVAS_H, buf_cache=None):
     """Converte o frame para o tile da faixa SEM converter o cheio.
     lane_w = largura atual da vertical (v1.7.0: 426 com 3
     verticais, 639 com 2, 1278 com 1 em tela cheia).
@@ -2942,7 +2959,16 @@ def _mosaic_convert_frame_planes(frame, fit, lane_w=MOSAIC_LANE_W,
                 # no 10-bit, linha exata p/ o empacotamento ser direto
                 row = tw * unit
                 tbpl = row if to_8bit else max(row, out_bpl[pl])
-                buf = bytearray(tbpl * th)
+                # v1.7.4: buffer reutilizado entre frames (mesma
+                # thread do motor): sem alocar ~0,5 MB/frame/faixa
+                buf = None
+                if buf_cache is not None:
+                    buf = buf_cache.get((pl, tbpl, th, unit))
+                    if buf is None or len(buf) != tbpl * th:
+                        buf = bytearray(tbpl * th)
+                        buf_cache[(pl, tbpl, th, unit)] = buf
+                if buf is None:
+                    buf = bytearray(tbpl * th)
                 out = QImage(buf, tw, th, tbpl, img_fmt[unit])
                 if out.isNull():
                     out = QImage(tw, th, img_fmt[unit])
@@ -3069,8 +3095,20 @@ class _MosaicEngine(QObject):
         self._last_accept_t = [0.0, 0.0]
         self._next_due = [(1.0, 0.0), (1.0, 0.0)]  # balde de fichas
         self._ticking = False
-        self._wake.connect(self._tick,
+        self._wake.connect(self._on_wake,
                            Qt.ConnectionType.QueuedConnection)
+        # v1.7.4 pacing: apresentar as verticais JUNTAS no ritmo
+        # da fonte (antes cada uma acordava o motor: 60 saídas/s
+        # fora de fase p/ fontes de 30 fps = picotado no telão)
+        self._deadline = 0.0
+        self._period = [0.0, 0.0]      # período estimado por faixa
+        self._last_submit_t = [0.0, 0.0]
+        self.stats_present_ms = []     # intervalos de apresentação
+        self._last_present_t = 0.0
+        self._buf_caches = [{}, {}]
+        # v1.7.4 modo produção adaptativo: escala do canvas interno
+        self._scale = 1.0
+        self._canvas_w, self._canvas_h = MOSAIC_CANVAS_W, MOSAIC_CANVAS_H
         # versão de cada espaço + versão desenhada em cada buffer do
         # pool: compõe só a vertical que mudou (foto estática e
         # vídeo pausado custam zero mesmo com o outro tocando)
@@ -3141,6 +3179,13 @@ class _MosaicEngine(QObject):
                 if not ok:
                     self.stats_frames_dropped[i] += 1
                     return False
+                if self._last_submit_t[i] > 0:
+                    _dt = now - self._last_submit_t[i]
+                    if 0.010 <= _dt <= 0.120:
+                        self._period[i] = (_dt if not self._period[i]
+                                           else self._period[i] * 0.8
+                                           + _dt * 0.2)
+                self._last_submit_t[i] = now
                 self._last_accept_t[i] = now
                 if self._mailbox[i] is not None:
                     self.stats_frames_dropped[i] += 1  # substituído
@@ -3188,8 +3233,8 @@ class _MosaicEngine(QObject):
         if not any(visible):
             visible[order[0]] = True
         shown = [sp for sp in order if visible[sp]]
-        base = MOSAIC_CANVAS_W // len(shown)
-        rest = MOSAIC_CANVAS_W - base * len(shown)
+        base = self._canvas_w // len(shown)
+        rest = self._canvas_w - base * len(shown)
         widths = [MOSAIC_LANE_W] * MOSAIC_SPACES
         for k, sp in enumerate(shown):
             widths[sp] = base + (1 if k < rest else 0)
@@ -3206,8 +3251,44 @@ class _MosaicEngine(QObject):
             self._tile_dirty = [True, True, True]
             self._dirty = True
             self._tile_ver = [v + 1 for v in self._tile_ver]
+            self._deadline = 0.0   # layout muda já, sem esperar pacing
         self._wake.emit()
         return list(widths)
+
+    def set_scale(self, scale):
+        """Modo produção adaptativo (v1.7.4): escala do canvas
+        interno (1.0 / 0.75 / 0.5). Fluidez primeiro: canvas
+        menor = conversão/composição/GUI proporcionalmente mais
+        leves; o telão amplia na apresentação. Retorna (w, h)."""
+        scale = max(0.4, min(1.0, float(scale or 1.0)))
+        with self._lock:
+            if abs(scale - self._scale) < 0.01:
+                return self._canvas_w, self._canvas_h
+            self._scale = scale
+            self._canvas_w = max(320, int(MOSAIC_CANVAS_W * scale) & ~1)
+            self._canvas_h = max(180, int(MOSAIC_CANVAS_H * scale) & ~1)
+            order, visible = list(self._order), list(self._visible)
+        widths = self.set_layout(order, visible)
+        with self._lock:
+            self._canvas_pool = []
+            self._canvas_ver = []
+            self._tiles = [None, None, self._tiles[2]]
+            for i in range(MOSAIC_LANES):
+                if self._last_frame[i] is not None:
+                    self._mailbox[i] = self._last_frame[i]
+            self._tile_dirty = [True, True, True]
+            self._tile_ver = [v + 1 for v in self._tile_ver]
+            self._dirty = True
+            self._deadline = 0.0
+        self._wake.emit()
+        return self._canvas_w, self._canvas_h
+
+    @property
+    def scale(self):
+        return self._scale
+
+    def canvas_size(self):
+        return self._canvas_w, self._canvas_h
 
     def layout(self):
         with self._lock:
@@ -3265,17 +3346,55 @@ class _MosaicEngine(QObject):
     def start(self):
         if self._timer is None:
             self._timer = QTimer(self)
-            self._timer.setInterval(MOSAIC_ENGINE_DT_MS)
-            self._timer.timeout.connect(self._tick)
-            self._timer.start()
+            self._timer.setSingleShot(True)
+            self._timer.setTimerType(Qt.TimerType.PreciseTimer)
+            self._timer.timeout.connect(self._on_wake)
+            # rede de segurança: acorda mesmo sem submit novo
+            self._safety = QTimer(self)
+            self._safety.setInterval(250)
+            self._safety.timeout.connect(self._on_wake)
+            self._safety.start()
 
     @Slot()
     def stop(self):
         try:
             if self._timer is not None:
                 self._timer.stop()
+            if getattr(self, "_safety", None) is not None:
+                self._safety.stop()
         except Exception:
             pass
+
+    def _pace_dt(self):
+        """Ritmo de apresentação = fonte ativa mais lenta (clamp
+        31..50 ms): 30 fps apresenta a 33 ms, 25 fps a 40 ms —
+        intervalos REGULARES, sem o padrão 16/33/50 do picotado."""
+        now = time.time()
+        periods = [self._period[i] for i in range(MOSAIC_LANES)
+                   if self._period[i] and now - self._last_submit_t[i] < 0.3]
+        if not periods:
+            return 1.0 / 30.0
+        return max(0.031, min(0.050, max(periods)))
+
+    @Slot()
+    def _on_wake(self):
+        if self._ticking:
+            return
+        with self._lock:
+            has = self._dirty or any(f is not None for f in self._mailbox)
+            deadline = self._deadline
+        if not has:
+            return
+        now = time.time()
+        if deadline and now < deadline - 0.002:
+            # segura até o deadline p/ a outra vertical chegar e
+            # as duas apresentarem juntas (latência máx. 1 frame)
+            if self._timer is None:
+                self.start()   # timer preguiçoso (motor sem start)
+            if self._timer is not None:
+                self._timer.start(max(1, int((deadline - now) * 1000)))
+            return
+        self._tick()
 
     def _convert_lane(self, i, frame):
         """Converte+recorta/escala o frame para o tile da faixa
@@ -3287,18 +3406,20 @@ class _MosaicEngine(QObject):
         """
         t0 = time.perf_counter()
         lane_w = self._space_w[i]
-        img = _mosaic_convert_frame_planes(frame, self._fit, lane_w)
+        lane_h = self._canvas_h
+        img = _mosaic_convert_frame_planes(
+            frame, self._fit, lane_w, lane_h,
+            buf_cache=self._buf_caches[i])
         if img is not None and not img.isNull():
             self.stats_plane_converts[i] += 1
             if (self._fit != "fit" and img.width() == lane_w
-                    and img.height() == MOSAIC_CANVAS_H):
+                    and img.height() == lane_h):
                 self._tiles[i] = img   # já é o tile pronto
             else:
                 tile = self._tiles[i]
                 if (tile is None or tile.width() != lane_w
-                        or tile.height() != MOSAIC_CANVAS_H):
-                    tile = QImage(lane_w, MOSAIC_CANVAS_H,
-                                  QImage.Format_RGB32)
+                        or tile.height() != lane_h):
+                    tile = QImage(lane_w, lane_h, QImage.Format_RGB32)
                     self._tiles[i] = tile
                 tile.fill(QColor(8, 10, 16))
                 p = QPainter(tile)
@@ -3306,7 +3427,7 @@ class _MosaicEngine(QObject):
                     p.setRenderHint(QPainter.SmoothPixmapTransform, False)
                     p.drawImage(
                         QRect((lane_w - img.width()) // 2,
-                              (MOSAIC_CANVAS_H - img.height()) // 2,
+                              (lane_h - img.height()) // 2,
                               img.width(), img.height()), img)
                 finally:
                     p.end()
@@ -3321,9 +3442,8 @@ class _MosaicEngine(QObject):
             return False
         tile = self._tiles[i]
         if (tile is None or tile.width() != lane_w
-                or tile.height() != MOSAIC_CANVAS_H):
-            tile = QImage(lane_w, MOSAIC_CANVAS_H,
-                          QImage.Format_RGB32)
+                or tile.height() != lane_h):
+            tile = QImage(lane_w, lane_h, QImage.Format_RGB32)
             self._tiles[i] = tile
         if self._fit == "fit":
             tile.fill(QColor(8, 10, 16))
@@ -3332,14 +3452,13 @@ class _MosaicEngine(QObject):
             p.setRenderHint(QPainter.SmoothPixmapTransform, False)
             pw, ph = max(1, img.width()), max(1, img.height())
             if self._fit == "fit":
-                scale = min(lane_w / float(pw),
-                            MOSAIC_CANVAS_H / float(ph))
+                scale = min(lane_w / float(pw), lane_h / float(ph))
                 dw = max(1, int(pw * scale))
                 dh = max(1, int(ph * scale))
                 p.drawImage(QRect((lane_w - dw) // 2,
-                                  (MOSAIC_CANVAS_H - dh) // 2, dw, dh), img)
+                                  (lane_h - dh) // 2, dw, dh), img)
             else:
-                strip_ar = lane_w / float(MOSAIC_CANVAS_H)
+                strip_ar = lane_w / float(lane_h)
                 src_ar = pw / float(ph)
                 if src_ar > strip_ar:
                     sw = max(1, int(ph * strip_ar))
@@ -3347,7 +3466,7 @@ class _MosaicEngine(QObject):
                 else:
                     sh = max(1, int(pw / strip_ar))
                     src = QRect(0, (ph - sh) // 2, pw, sh)
-                p.drawImage(QRect(0, 0, lane_w, MOSAIC_CANVAS_H),
+                p.drawImage(QRect(0, 0, lane_w, lane_h),
                             img, src)
         finally:
             p.end()
@@ -3367,6 +3486,15 @@ class _MosaicEngine(QObject):
             self._dirty = False
         if not dirty:
             return  # nada novo: custo zero (pausado/desligado)
+        _now = time.time()
+        _pace = self._pace_dt()
+        with self._lock:
+            # próximo deadline na grade; atrasou >1 frame: reancora
+            # (nunca rajada de recuperação, que vira picotado)
+            if not self._deadline or _now > self._deadline + _pace:
+                self._deadline = _now + _pace
+            else:
+                self._deadline += _pace
         self._ticking = True
         try:
             self._tick_inner(frames)
@@ -3392,7 +3520,7 @@ class _MosaicEngine(QObject):
                     pass
         # compõe o canvas 1278x720 (rotação tripla de buffers)
         while len(self._canvas_pool) < 3:
-            c = QImage(MOSAIC_CANVAS_W, MOSAIC_CANVAS_H,
+            c = QImage(self._canvas_w, self._canvas_h,
                        QImage.Format_RGB32)
             c.setDevicePixelRatio(1.0)
             self._canvas_pool.append(c)
@@ -3414,8 +3542,8 @@ class _MosaicEngine(QObject):
             for pos, sp in enumerate(shown):
                 wdt = widths[sp]
                 if pos == len(shown) - 1:
-                    wdt = MOSAIC_CANVAS_W - x  # fecha exato no canvas
-                dest = QRect(x, 0, wdt, MOSAIC_CANVAS_H)
+                    wdt = self._canvas_w - x  # fecha exato no canvas
+                dest = QRect(x, 0, wdt, self._canvas_h)
                 # v1.7.3: só redesenha a vertical cuja versão mudou
                 # neste buffer (foto estática/vídeo pausado = zero)
                 if drawn_ver[sp] != self._tile_ver[sp]:
@@ -3426,7 +3554,7 @@ class _MosaicEngine(QObject):
                         p.fillRect(dest, QColor(8, 10, 16))
                     drawn_ver[sp] = self._tile_ver[sp]
                 if pos > 0:
-                    p.fillRect(QRect(x - 1, 0, 2, MOSAIC_CANVAS_H),
+                    p.fillRect(QRect(x - 1, 0, 2, self._canvas_h),
                                QColor(0, 0, 0, 160))
                 x += wdt
         finally:
@@ -3434,7 +3562,14 @@ class _MosaicEngine(QObject):
         self.stats_compose_ms.append((time.perf_counter() - t0) * 1000)
         if len(self.stats_compose_ms) > 240:
             del self.stats_compose_ms[:120]
-        self.stats_out_t.append(time.time())
+        _pt = time.time()
+        if self._last_present_t and (_pt - self._last_present_t) < 0.12:
+            # gaps de pausa/troca não são ritmo de reprodução
+            self.stats_present_ms.append((_pt - self._last_present_t) * 1000)
+            if len(self.stats_present_ms) > 240:
+                del self.stats_present_ms[:120]
+        self._last_present_t = _pt
+        self.stats_out_t.append(_pt)
         if len(self.stats_out_t) > 240:
             del self.stats_out_t[:120]
         try:
@@ -3468,8 +3603,19 @@ class _CapFrameEngine(QObject):
         self._last_accept_t = {k: 0.0 for k in self.SLOTS}
         self._next_due = {k: (1.0, 0.0) for k in self.SLOTS}
         self._ticking = False
-        self._wake.connect(self._tick,
+        self._wake.connect(self._on_wake,
                            Qt.ConnectionType.QueuedConnection)
+        # v1.7.4 pacing igual ao mosaico: câmera/fundo/vídeo-sobre
+        # apresentam juntos no ritmo da fonte, sem 3 acordadas
+        # fora de fase por frame
+        self._deadline = 0.0
+        self._period = {k: 0.0 for k in self.SLOTS}
+        self._last_submit_t = {k: 0.0 for k in self.SLOTS}
+        self.stats_present_ms = []
+        self._last_present_t = 0.0
+        self._buf_caches = {k: {} for k in self.SLOTS}
+        self._max_w = CAP_FRAME_MAX_W      # modo produção adaptativo
+        self._heavy_max_w = CAP_FRAME_HEAVY_MAX_W
         self.stats_out_t = {k: [] for k in self.SLOTS}
         self._gen = {k: 0 for k in self.SLOTS}
         self._dirty = False
@@ -3506,6 +3652,13 @@ class _CapFrameEngine(QObject):
                 if not ok:
                     self.stats_frames_dropped[slot] += 1
                     return False
+                if self._last_submit_t[slot] > 0:
+                    _dt = now - self._last_submit_t[slot]
+                    if 0.010 <= _dt <= 0.120:
+                        self._period[slot] = (
+                            _dt if not self._period[slot]
+                            else self._period[slot] * 0.8 + _dt * 0.2)
+                self._last_submit_t[slot] = now
                 self._last_accept_t[slot] = now
                 if self._mailbox[slot] is not None:
                     self.stats_frames_dropped[slot] += 1
@@ -3527,23 +3680,63 @@ class _CapFrameEngine(QObject):
             self._last_accept_t[slot] = 0.0
             self._next_due[slot] = (1.0, 0.0)
             self.source_size[slot] = (0, 0)
+            self._deadline = 0.0
             return self._gen[slot]
+
+    def set_scale(self, scale):
+        """Modo produção adaptativo: teto de largura da captura."""
+        scale = max(0.4, min(1.0, float(scale or 1.0)))
+        self._max_w = max(640, int(CAP_FRAME_MAX_W * scale))
+        self._heavy_max_w = max(512, int(CAP_FRAME_HEAVY_MAX_W * scale))
+        return self._max_w
 
     @Slot()
     def start(self):
         if self._timer is None:
             self._timer = QTimer(self)
-            self._timer.setInterval(33)
-            self._timer.timeout.connect(self._tick)
-            self._timer.start()
+            self._timer.setSingleShot(True)
+            self._timer.setTimerType(Qt.TimerType.PreciseTimer)
+            self._timer.timeout.connect(self._on_wake)
+            self._safety = QTimer(self)
+            self._safety.setInterval(250)
+            self._safety.timeout.connect(self._on_wake)
+            self._safety.start()
 
     @Slot()
     def stop(self):
         try:
             if self._timer is not None:
                 self._timer.stop()
+            if getattr(self, "_safety", None) is not None:
+                self._safety.stop()
         except Exception:
             pass
+
+    def _pace_dt(self):
+        now = time.time()
+        periods = [self._period[k] for k in self.SLOTS
+                   if self._period[k] and now - self._last_submit_t[k] < 0.3]
+        if not periods:
+            return 1.0 / 30.0
+        return max(0.031, min(0.050, max(periods)))
+
+    @Slot()
+    def _on_wake(self):
+        if self._ticking:
+            return
+        with self._lock:
+            has = self._dirty
+            deadline = self._deadline
+        if not has:
+            return
+        now = time.time()
+        if deadline and now < deadline - 0.002:
+            if self._timer is None:
+                self.start()
+            if self._timer is not None:
+                self._timer.start(max(1, int((deadline - now) * 1000)))
+            return
+        self._tick()
 
     @Slot()
     def _tick(self):
@@ -3556,6 +3749,13 @@ class _CapFrameEngine(QObject):
             gens = dict(self._gen)
             self._mailbox = {k: None for k in self.SLOTS}
             self._dirty = False
+        _now = time.time()
+        _pace = self._pace_dt()
+        with self._lock:
+            if not self._deadline or _now > self._deadline + _pace:
+                self._deadline = _now + _pace
+            else:
+                self._deadline += _pace
         self._ticking = True
         try:
             self._tick_inner(frames, gens)
@@ -3575,8 +3775,7 @@ class _CapFrameEngine(QObject):
                 disp_w, disp_h, _rot = _mosaic_display_size(frame)
                 sw, sh = disp_w, disp_h
                 heavy = (sw * sh) > 2_200_000
-                max_w = (CAP_FRAME_HEAVY_MAX_W if heavy
-                         else CAP_FRAME_MAX_W)
+                max_w = (self._heavy_max_w if heavy else self._max_w)
                 max_h = int(max_w * 9 / 16) if sw >= sh else 900
                 # v1.7.2: reduz os PLANOS YUV direto ao tamanho
                 # final (como o mosaico) — sem toImage() do frame
@@ -3584,7 +3783,8 @@ class _CapFrameEngine(QObject):
                 # captura. Formato não suportado cai no caminho
                 # antigo (toImage + escala), ainda fora da GUI.
                 img = _mosaic_convert_frame_planes(
-                    frame, "box", max_w, max_h)
+                    frame, "box", max_w, max_h,
+                    buf_cache=self._buf_caches[slot])
                 if img is None or img.isNull():
                     img = frame.toImage()
                     if img is None or img.isNull():
@@ -3602,8 +3802,16 @@ class _CapFrameEngine(QObject):
                     (time.perf_counter() - t0) * 1000)
                 if len(self.stats_convert_ms) > 240:
                     del self.stats_convert_ms[:120]
+                _pt = time.time()
+                if (self._last_present_t
+                        and (_pt - self._last_present_t) < 0.12):
+                    self.stats_present_ms.append(
+                        (_pt - self._last_present_t) * 1000)
+                    if len(self.stats_present_ms) > 240:
+                        del self.stats_present_ms[:120]
+                self._last_present_t = _pt
                 out = self.stats_out_t[slot]
-                out.append(time.time())
+                out.append(_pt)
                 if len(out) > 240:
                     del out[:120]
                 self.frame_ready.emit(slot, img, gens[slot], sw, sh)
@@ -4166,6 +4374,16 @@ class CapturePreview(QWidget):
         try:
             if c is not None and not c._cap_needs_present(self):
                 return
+        except Exception:
+            pass
+        # v1.7.4: telão aberto = prioridade dele; PVW em meia
+        # taxa (~15 fps) p/ não roubar GUI da apresentação
+        try:
+            if (c is not None and getattr(c, "capture_outputs", None)
+                    and c._cap_live()):
+                self._pvw_half = not getattr(self, "_pvw_half", False)
+                if self._pvw_half:
+                    return
         except Exception:
             pass
         self._tick_busy = True
@@ -11572,6 +11790,83 @@ class CronometroApp(QMainWindow):
         except Exception:
             return True
 
+    def _cap_overlay_layer(self, tw, th):
+        """Overlay (cronômetro/relógio/rodapé) CACHEADO (v1.7.4).
+
+        Texto só re-renderiza quando muda (1x/s no cronômetro);
+        por frame é só um drawImage 1:1 da camada pronta. Antes o
+        texto era desenhado de novo em todo composto (60x/s em
+        produção máxima). Retorna None se não há overlay."""
+        st = self.capture
+        try:
+            crono = self.crono_text_cap() if st.overlay_crono else ""
+        except Exception:
+            crono = ""
+        try:
+            clock = self.clock_text() if st.overlay_clock else ""
+        except Exception:
+            clock = ""
+        footer = ""
+        if getattr(self, "footer_cap_active", False):
+            footer = (getattr(self, "footer_cap_text", "") or "").strip()
+        if not crono and not clock and not footer:
+            return None
+        col = getattr(self, "color_crono_cap", "#00FFCC")
+        try:
+            col = self._effective_crono_color_cap()
+        except Exception:
+            pass
+        if getattr(self, "expired_cap_active", False):
+            col = "#FF3333"
+        key = (tw, th, crono, clock, footer, str(col),
+               str(getattr(self, "color_clock_cap", "")),
+               getattr(self, "font_crono_cap", 0),
+               getattr(self, "font_clock_cap", 0),
+               tuple(getattr(self, "pos_crono_cap", ()) or ()),
+               tuple(getattr(self, "pos_clock_cap", ()) or ()),
+               int(getattr(self, "footer_cap_font", 0) or 0),
+               tuple(getattr(self, "pos_footer_cap", ()) or ()),
+               str(getattr(self, "footer_cap_color", "") or ""))
+        if getattr(self, "_overlay_layer_key", None) == key:
+            return getattr(self, "_overlay_layer_img", None)
+        img = QImage(tw, th, QImage.Format_ARGB32_Premultiplied)
+        img.fill(Qt.transparent)
+        k = tw / float(CANVAS_W)
+        ip = QPainter(img)
+        try:
+            if crono:
+                draw_overlay_text_1080(
+                    ip, crono, col,
+                    max(12, int(getattr(self, "font_crono_cap", 140) * k)),
+                    getattr(self, "pos_crono_cap", (0.5, 0.42))[0],
+                    getattr(self, "pos_crono_cap", (0.5, 0.42))[1], tw, th)
+            if clock:
+                draw_overlay_text_1080(
+                    ip, clock, getattr(self, "color_clock_cap", "#FFFFFF"),
+                    max(12, int(getattr(self, "font_clock_cap", 72) * k)),
+                    getattr(self, "pos_clock_cap", (0.5, 0.68))[0],
+                    getattr(self, "pos_clock_cap", (0.5, 0.68))[1], tw, th)
+            if footer:
+                draw_overlay_text_1080(
+                    ip, footer,
+                    getattr(self, "footer_cap_color", "#FFFFFF"),
+                    max(12, int(int(getattr(self, "footer_cap_font", 42)
+                                    or 42) * k)),
+                    float(self.pos_footer_cap[0]),
+                    float(self.pos_footer_cap[1]), tw, th,
+                    family=getattr(self, "footer_cap_family", "Segoe UI"),
+                    bold=bool(getattr(self, "footer_cap_bold", True)),
+                    italic=bool(getattr(self, "footer_cap_italic", False)),
+                    underline=bool(getattr(self, "footer_cap_underline",
+                                           False)),
+                    align=str(getattr(self, "footer_cap_align", "center")
+                              or "center"))
+        finally:
+            ip.end()
+        self._overlay_layer_key = key
+        self._overlay_layer_img = img
+        return img
+
     def _get_capture_composite_frame(self):
         """Composto da cena reutilizado por PVW e telões.
 
@@ -11594,8 +11889,57 @@ class CronometroApp(QMainWindow):
                 return cached
             if getattr(self, "_paint_cap_busy", False):
                 return cached
+            _t0 = time.perf_counter()
+            # v1.7.4 caminho rápido do mosaico: canvas do motor
+            # direto 1:1 + overlay cacheado (sem escala raster
+            # 1278->1920->1278 nem texto por frame na GUI). Sem
+            # overlay, o próprio canvas é o composto (zero cópia).
             if mosaic_on:
-                tw, th = MOSAIC_CANVAS_W, MOSAIC_CANVAS_H
+                _canvas = getattr(self.capture, "mosaic_canvas", None)
+                _frames = list(getattr(self.capture, "mosaic_frames",
+                                       []) or [])
+                _paths = list(getattr(self.capture, "mosaic_paths",
+                                      []) or [])
+                _ready = (_canvas is not None and not _canvas.isNull()
+                          and all((not _paths[i]) or
+                                  (_frames[i] is not None
+                                   and not _frames[i].isNull())
+                                  for i in range(min(2, len(_paths)))))
+                if _ready:
+                    tw, th = _canvas.width(), _canvas.height()
+                    _ov = self._cap_overlay_layer(tw, th)
+                    if _ov is None:
+                        self._cap_composite_img = _canvas
+                        self._cap_composite_t = now
+                        self._cap_composite_sig = sig
+                        self._note_gui_ms(_t0)
+                        return _canvas
+                    buffers = getattr(self, "_cap_composite_buffers",
+                                      None)
+                    if buffers is None:
+                        buffers = self._cap_composite_buffers = {}
+                    img = buffers.get((tw, th))
+                    if img is None or img.isNull():
+                        img = QImage(tw, th, QImage.Format_RGB32)
+                        img.setDevicePixelRatio(1.0)
+                        buffers[(tw, th)] = img
+                    ip = QPainter(img)
+                    try:
+                        ip.setRenderHint(
+                            QPainter.SmoothPixmapTransform, False)
+                        ip.drawImage(0, 0, _canvas)
+                        ip.drawImage(0, 0, _ov)
+                    finally:
+                        ip.end()
+                    self._cap_composite_img = img
+                    self._cap_composite_t = now
+                    self._cap_composite_sig = sig
+                    self._note_gui_ms(_t0)
+                    return img
+            if mosaic_on:
+                _eng = getattr(self, "_mosaic_engine", None)
+                tw, th = (_eng.canvas_size() if _eng is not None
+                          else (MOSAIC_CANVAS_W, MOSAIC_CANVAS_H))
             elif live:
                 tw, th = 1280, 720
             else:
@@ -11623,9 +11967,21 @@ class CronometroApp(QMainWindow):
             self._cap_composite_img = img
             self._cap_composite_t = now
             self._cap_composite_sig = sig
+            self._note_gui_ms(_t0)
             return img
         except Exception:
             return getattr(self, "_cap_composite_img", None)
+
+    def _note_gui_ms(self, t0):
+        try:
+            lst = getattr(self, "_gui_composite_ms", None)
+            if lst is None:
+                lst = self._gui_composite_ms = []
+            lst.append((time.perf_counter() - t0) * 1000)
+            if len(lst) > 240:
+                del lst[:120]
+        except Exception:
+            pass
 
     def _video_quality_limits(self):
         """Equilíbrio fluido: prioriza fluidez nas entradas de vídeo do Painel B."""
@@ -11687,7 +12043,7 @@ class CronometroApp(QMainWindow):
             pass
         self._cap_engine = engine
         self._cap_thread = thread
-        thread.start()
+        thread.start(QThread.Priority.HighPriority)
         return engine
 
     def _cap_engine_stop(self):
@@ -12031,7 +12387,12 @@ class CronometroApp(QMainWindow):
             getattr(stage, "mosaic_panel_playing", True))
 
     def _perf_diag_tick(self):
-        """Atualiza o diagnóstico discreto do Monitor B (1x/s)."""
+        """Diagnóstico + MODO PRODUÇÃO ADAPTATIVO (1x/s, v1.7.4).
+
+        Mede p95 do intervalo de apresentação e custo do composto
+        na GUI. Sobrecarga sustentada (2 s): canvas interno cai
+        100% -> 75% -> 50% (fluidez primeiro). Folga sustentada
+        (10 s): volta um nível. Sem mídia ao vivo, não mexe."""
         lbl = getattr(self, "lbl_perf_b", None)
         if lbl is None:
             return
@@ -12042,11 +12403,22 @@ class CronometroApp(QMainWindow):
                 recent = [t for t in (times or []) if now - t <= 2.0]
                 return len(recent) / 2.0
 
+            def _p95(vals):
+                v = sorted(vals or [])
+                return v[min(len(v) - 1, int(0.95 * len(v)))] if v else 0.0
+
             parts = []
+            p95s = []
+            ratios = []   # p95 / ritmo esperado (fonte 20 fps regular não é sobrecarga)
             eng = getattr(self, "_mosaic_engine", None)
             if getattr(self.capture, "mosaic_on", False) and eng:
+                p95 = _p95(eng.stats_present_ms[-90:])
+                if p95:
+                    p95s.append(p95)
+                    ratios.append(p95 / max(1.0, eng._pace_dt() * 1000))
                 parts.append(
                     f"mosaico {_fps(eng.stats_out_t):.0f} fps"
+                    f" · p95 {p95:.0f} ms"
                     f" · desc. {sum(eng.stats_frames_dropped)}")
             cap = getattr(self, "_cap_engine", None)
             if cap is not None:
@@ -12057,8 +12429,64 @@ class CronometroApp(QMainWindow):
                         parts.append(
                             f"{names[slot]} {f:.0f} fps"
                             f" · desc. {cap.stats_frames_dropped[slot]}")
+                # captura emite por slot; p95 dela não entra no
+                # adaptativo (quem manda é mosaico + custo GUI)
+            level = int(getattr(self, "_prod_level", 0) or 0)
+            gui_p95 = _p95(getattr(self, "_gui_composite_ms", [])[-90:])
+            # --- controlador adaptativo ---
+            # só em produção real (telão aberto): sem telão a
+            # qualidade fica total e nada oscila durante ajustes
+            live = (bool(parts)
+                    and bool(getattr(self, "capture_outputs", None))
+                    and (eng is None or _fps(eng.stats_out_t) >= 10))
+            if live and (p95s or gui_p95):
+                worst = max(ratios) if ratios else 1.0
+                over = worst > 1.6 or gui_p95 > 18
+                under = worst < 1.18 and gui_p95 < 7
+                self._prod_over = (int(getattr(self, "_prod_over", 0) or 0)
+                                   + 1) if over else 0
+                self._prod_under = (int(getattr(self, "_prod_under", 0)
+                                        or 0) + 1) if under else 0
+                if self._prod_over >= 8 and level < 2:
+                    level += 1
+                    self._prod_over = 0
+                    self._apply_prod_level(level)
+                elif self._prod_under >= 10 and level > 0:
+                    level -= 1
+                    self._prod_under = 0
+                    self._apply_prod_level(level)
+            if level:
+                parts.append(f"produção {int((1.0, 0.75, 0.5)[level] * 100)}%")
             lbl.setText("Monitor B: " + (" · ".join(parts)
                                          if parts else "—"))
+        except Exception:
+            pass
+
+    def _apply_prod_level(self, level):
+        """Aplica a escala do modo produção aos dois motores."""
+        level = max(0, min(2, int(level)))
+        self._prod_level = level
+        scale = (1.0, 0.75, 0.5)[level]
+        try:
+            eng = getattr(self, "_mosaic_engine", None)
+            if eng is not None:
+                w, h = eng.set_scale(scale)
+                self.capture.mosaic_space_w = list(
+                    eng.layout()[2])
+                self._cap_composite_t = 0.0
+        except Exception:
+            pass
+        try:
+            cap = getattr(self, "_cap_engine", None)
+            if cap is not None:
+                cap.set_scale(scale)
+        except Exception:
+            pass
+        try:
+            self._set_pvw_status(
+                "Modo produção Monitor B: "
+                + ("qualidade total" if level == 0 else
+                   f"fluidez priorizada ({int(scale * 100)}% interno)"))
         except Exception:
             pass
 
@@ -12073,6 +12501,12 @@ class CronometroApp(QMainWindow):
         thread.started.connect(engine.start)
         self._mosaic_engine = engine
         self._mosaic_thread = thread
+        try:  # modo produção já decidido vale p/ motor novo
+            _lvl = int(getattr(self, "_prod_level", 0) or 0)
+            if _lvl:
+                engine.set_scale((1.0, 0.75, 0.5)[_lvl])
+        except Exception:
+            pass
         engine.set_fit(getattr(self.capture, "mosaic_fit", "crop"))
         engine.set_enabled(bool(getattr(self.capture, "mosaic_on", False)))
         for i in range(MOSAIC_LANES):
@@ -12094,7 +12528,7 @@ class CronometroApp(QMainWindow):
             self.capture.mosaic_space_w = list(widths)
         except Exception:
             pass
-        thread.start()
+        thread.start(QThread.Priority.HighPriority)
         return engine
 
     def _mosaic_engine_set_lane(self, i, has_video):
@@ -12226,8 +12660,10 @@ class CronometroApp(QMainWindow):
         _x = 0.0
         shown = [sp for sp in order if visible[sp]]
         for pos, sp in enumerate(shown):
+            _cw = (canvas.width() if canvas is not None
+                   and not canvas.isNull() else MOSAIC_CANVAS_W)
             _wdt = w - _x if pos == len(shown) - 1 else \
-                widths[sp] / float(MOSAIC_CANVAS_W) * w
+                widths[sp] / float(_cw) * w
             rects[sp] = QRect(int(round(_x)), 0,
                               max(1, int(round(_wdt))), h)
             _x += _wdt
@@ -12965,9 +13401,12 @@ class CronometroApp(QMainWindow):
 
     def _mosaic_do_repaint(self):
         try:
-            pass  # assinatura do composto decide (v1.7.3)
             if hasattr(self, "preview_capture") and self.preview_capture:
-                self.preview_capture.update()
+                # PVW meia taxa com telão aberto (v1.7.4)
+                self._pvw_alt = not getattr(self, "_pvw_alt", False)
+                if not getattr(self, "capture_outputs", None) \
+                        or self._pvw_alt:
+                    self.preview_capture.update()
             for w in list(getattr(self, "capture_outputs", {}).values()):
                 w.update()
         except Exception:

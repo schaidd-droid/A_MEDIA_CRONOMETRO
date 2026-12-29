@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Testes v1.7.3 (Windows): sequência/loop do mosaico tocando
+"""Testes v1.7.4 (Windows): sequência/loop do mosaico tocando
 vídeos REAIS curtos até o fim (sem sinal simulado), watchdog
 de posição/wrap, câmera/vídeo da captura pelo motor (slot 0,
 redução por planos), dígitos do Monitor B iguais ao principal
@@ -43,7 +43,7 @@ def pump(ms=300):
         QTest.qWait(10)
 
 
-check("versão é 1.7.3", C.APP_VERSION == "1.7.3", C.APP_VERSION)
+check("versão é 1.7.4", C.APP_VERSION == "1.7.4", C.APP_VERSION)
 win = C.CronometroApp()
 win.resize(1440, 900)
 win.show()
@@ -210,4 +210,5 @@ print()
 if fails:
     print(f"{len(fails)} FALHA(S): {fails}")
     sys.exit(1)
-print("TODOS OK")
+print("TODOS OK", flush=True)
+os._exit(0)  # teardown headless (players/threads) não é o teste

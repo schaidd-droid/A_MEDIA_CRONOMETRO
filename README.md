@@ -15,6 +15,30 @@ tradução de avisos em 7 idiomas.
 - `build_mac.sh` — script para gerar a versão Mac (rodar num Mac).
 - Este `README.md`.
 
+## Novidade da v1.7.4 (sobre a v1.7.3) — entrega Windows
+
+**Produção máxima no Monitor B** (Alan: vários vídeos verticais
+carregados, frames retardados/picados). Medição da v1.7.3: cada
+vertical acordava o motor separadamente — 60 apresentações/s
+fora de fase para fontes de 30 fps, com composto escalado +
+texto de overlay + PVW + telão na GUI a cada uma.
+
+- **Pacing sincronizado:** as verticais (e câmera/fundo/vídeo
+  sobre) apresentam **juntas no ritmo da fonte** (~30/s,
+  deadline preciso, sem rajada de recuperação). Medido: p50
+  33,5 ms, p95 34,6 ms com 2×1080x1920 defasadas.
+- **Composto direto:** canvas do motor 1:1 + overlay
+  **cacheado** (texto só re-renderiza quando muda; sem overlay
+  o canvas vai direto, zero cópia). PVW em meia taxa quando o
+  telão está aberto — telão tem prioridade.
+- **Modo produção adaptativo automático:** se o p95 de
+  apresentação ou o custo da GUI estourarem, o canvas interno
+  cai para 75% e depois 50% (fluidez primeiro) e volta sozinho
+  quando folgar. Diagnóstico mostra fps, p95, descartes e o
+  nível do modo produção.
+- Buffers de conversão reutilizados; threads dos motores em
+  prioridade alta.
+
 ## Novidade da v1.7.3 (sobre a v1.7.2) — entrega Windows
 
 **Revisão profunda da reprodução do Monitor B** (pedido do Alan:
